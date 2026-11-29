@@ -14696,9 +14696,9 @@ lru-cache@^10.0.1, lru-cache@^10.2.0, lru-cache@^11.0.0, lru-cache@^11.1.0, lru-
   integrity sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==
 
 lucide-react@^1.0.0:
-  version "1.82.0"
-  resolved "https://registry.yarnpkg.com/lucide-react/-/lucide-react-1.82.0.tgz#705568c43c793de5a39ceee4024a7f7d2398f9b5"
-  integrity sha512-6jSApJxVZnyOGO5q7ygxiaVmzt87OtkfzpU5aD14ph32W78hBtmwEkVj2ehGyhfEynSM6TEEnFhPq24QhSOz6g==
+  version "1.84.0"
+  resolved "https://registry.yarnpkg.com/lucide-react/-/lucide-react-1.84.0.tgz#4670f76f76fb5b8f7827ee7d2d033977956f798f"
+  integrity sha512-kTIK/SVxMHW/d7hpjgleufRON3s6iWOvv7w9C8AeGQDYM4tDyWp58xltDHzlh7+x2uydNevrr7FgiAv0/dynLA==
 
 luxon@^3.7.2:
   version "3.7.2"
