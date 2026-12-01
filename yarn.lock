@@ -8525,17 +8525,17 @@
     "@walletconnect/window-getters" "^1.0.1"
     tslib "1.14.1"
 
-"@web3icons/common@0.11.56":
-  version "0.11.56"
-  resolved "https://registry.yarnpkg.com/@web3icons/common/-/common-0.11.56.tgz#a81108cfe5c49b0d322567306a65daed6a3dd027"
-  integrity sha512-WCRThRBjpMzF2aNGGOPGFPvRG9/jx2oyQbk0khvssjW60hPkpRORus5gcgzLCRtB5r6y0fjeykGWOfMAwYrjxA==
+"@web3icons/common@0.11.57":
+  version "0.11.57"
+  resolved "https://registry.yarnpkg.com/@web3icons/common/-/common-0.11.57.tgz#b48e9b1b4c5f57530efec76aaddc9c91131295da"
+  integrity sha512-NfMBtchsM+W2ER/tvPl4oI5/ONB/zFgogIhPjr4d/ynkCDzGUnaDaLlrn3bqCASYBwghIFlijM49BoQnS3fF0A==
 
 "@web3icons/react@^4.1.17":
-  version "4.1.27"
-  resolved "https://registry.yarnpkg.com/@web3icons/react/-/react-4.1.27.tgz#25b949a8925173a569d8ad8cf0102031dd38830d"
-  integrity sha512-KmXHSny1nsUDYbQHetJdSf2sLHAeXgq4YTQzRGR+NHaN3uT8CeoAmZ1DFyPy3Ay0BCOdwlqakqYSGURIbteehw==
+  version "4.1.28"
+  resolved "https://registry.yarnpkg.com/@web3icons/react/-/react-4.1.28.tgz#44d0ad047b1e14ecbb6a71d34b19e09d1c5d1b81"
+  integrity sha512-NxQin7myfDp2bsXrzALvRUaFZuocsYXojCKHUDl5LU1R8Ax2rH2oGxseFN7Dr4g/OUDCQmh/xWbiudwOozNNfw==
   dependencies:
-    "@web3icons/common" "0.11.56"
+    "@web3icons/common" "0.11.57"
 
 "@webassemblyjs/ast@1.14.1", "@webassemblyjs/ast@^1.14.1":
   version "1.14.1"
