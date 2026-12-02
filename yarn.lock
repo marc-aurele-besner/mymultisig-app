@@ -13093,9 +13093,9 @@ import-fresh@^3.3.0:
     resolve-from "^4.0.0"
 
 import-in-the-middle@^3.0.0:
-  version "3.7.0"
-  resolved "https://registry.yarnpkg.com/import-in-the-middle/-/import-in-the-middle-3.7.0.tgz#315474952815b2355ff1f719b48f18d8326dde5a"
-  integrity sha512-E+eunmEgK2Bd9nHQCR0IsG52TEaVzSZqRH4RLcEmcUazGAnjoyXDYsoGnf4OnggekXiG7Zz11XFh3gH+Br04Yw==
+  version "3.7.1"
+  resolved "https://registry.yarnpkg.com/import-in-the-middle/-/import-in-the-middle-3.7.1.tgz#f5fb3cc356761ba906bd8e6287d592b078d3693f"
+  integrity sha512-Bxnb2pIpS1C2PdtpQH6rar03EPLcOWUSb1xH+3MLKcEBwe/OiKide3RzMYbTAiasYjzJriehz5rdPZ5KFJSN6w==
   dependencies:
     cjs-module-lexer "^2.2.0"
     es-module-lexer "^3.0.4"
@@ -14910,9 +14910,9 @@ minimatch@^10.2.2, minimatch@^10.2.4:
     brace-expansion "^5.0.8"
 
 minimatch@^11.0.1, minimatch@^11.0.5:
-  version "11.0.9"
-  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.9.tgz#00d0088671fa0d872ba1e2578f5abf3be0fe878e"
-  integrity sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==
+  version "11.0.10"
+  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.10.tgz#082ab490cc2f93849ecd04eed8175060fdd7c5c8"
+  integrity sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==
   dependencies:
     "@isaacs/nonrecursive-glob-match" "^1.1.0"
     brace-expansion "^5.0.12"
@@ -15117,9 +15117,9 @@ neo-async@^2.6.2:
   integrity sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==
 
 netlify-cli@^27.0.0:
-  version "27.21.0"
-  resolved "https://registry.yarnpkg.com/netlify-cli/-/netlify-cli-27.21.0.tgz#c5ca5c3db931b12d5bd35934532b569f88c793cd"
-  integrity sha512-/mzpPmsmmHkRKH17YUcYv/5iUkN3YDtAn/3F5OC3zhklVlncMMw+02GoQX88JE2Q9f1EgVzEPtANBGGkU1cITQ==
+  version "27.22.0"
+  resolved "https://registry.yarnpkg.com/netlify-cli/-/netlify-cli-27.22.0.tgz#ae7c5d2257d648cc7d1ac48afdf8afd949d63c2b"
+  integrity sha512-9PmH/xOPNgyXgrW86T8yy5/jPAy0i6qxRBhezA61fPpM1gp9XS7tmTCfI0jLP9yIzDJqfnxGQmbrxj+0MV9rxA==
   dependencies:
     "@fastify/static" "^10.0.0"
     "@inquirer/prompts" "^8.7.2"
