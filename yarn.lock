@@ -4515,9 +4515,9 @@
     yargs "^17.6.0"
 
 "@netlify/build@^37.9.0":
-  version "37.10.2"
-  resolved "https://registry.yarnpkg.com/@netlify/build/-/build-37.10.2.tgz#de022891eebde2e3844b2062c6871fbb05b1b6ee"
-  integrity sha512-OQwPwlpKQGw/MKfi+aKG0e9t+1waTcoDv1Uq0qX10g3NELpJ0pQY30miXL12F9teGFgC8buoAyMalVQR4CKAww==
+  version "37.10.1"
+  resolved "https://registry.yarnpkg.com/@netlify/build/-/build-37.10.1.tgz#0e7f3a6814cc4839c8ae08eb38bf3a6d5502f10f"
+  integrity sha512-rN83I8rKTfkWqF4XXhQFl/h1r/W/BnFYIqjMUqxwCnOhB/30Hj1Yuzq1fcSrT4VHTAstFrT9gSFwqwLJBWOylw==
   dependencies:
     "@bugsnag/js" "^9.0.0"
     "@netlify/blobs" "^11.0.3"
@@ -4626,9 +4626,9 @@
     semver "^7.7.2"
 
 "@netlify/dev@^5.1.16":
-  version "5.2.6"
-  resolved "https://registry.yarnpkg.com/@netlify/dev/-/dev-5.2.6.tgz#76c33bafed6eeb7bc1b253f3e1cbc4ed41ec77ae"
-  integrity sha512-WoWLF3eRD+2VsrNIzNJQ3gwXYPM81Gjg9s8MPeyulpZLZ38dWDCDZ6MR5Ue4vqSKuNUfAHbychbnEaYNChHU5A==
+  version "5.2.5"
+  resolved "https://registry.yarnpkg.com/@netlify/dev/-/dev-5.2.5.tgz#e7d8ce97b23dcb23022356468115a231a535b4a0"
+  integrity sha512-wpgAUtje4rbemOGG2T67mg/hpzEEgljR4UyBDeJEFbaceuW6JS4ZQdJBSpfs+t4ytW+PXF7t7BcOHxbh8twg/Q==
   dependencies:
     "@netlify/ai" "^1.0.4"
     "@netlify/blobs" "11.1.12"
@@ -4641,7 +4641,7 @@
     "@netlify/images" "2.0.8"
     "@netlify/redirects" "4.1.5"
     "@netlify/runtime" "5.0.17"
-    "@netlify/server-dev" "0.1.11"
+    "@netlify/server-dev" "0.1.10"
     "@netlify/static" "4.0.1"
     ulid "^3.0.0"
 
@@ -4861,9 +4861,9 @@
     "@opentelemetry/sdk-trace-node" "2.12.0"
 
 "@netlify/plugins-list@^6.81.12":
-  version "6.81.16"
-  resolved "https://registry.yarnpkg.com/@netlify/plugins-list/-/plugins-list-6.81.16.tgz#404f87466f8e4738942990b0c975872d56e71ecb"
-  integrity sha512-+K5T0YZc1W0hjIiILt1p0/4eMWZOy1kkUJMdCAi4tR+NXVuYlUvMP9TCREF2mCVgdOsWZv6MZPXrMfAWtwl92w==
+  version "6.81.15"
+  resolved "https://registry.yarnpkg.com/@netlify/plugins-list/-/plugins-list-6.81.15.tgz#55c310cef73232bd1db57b76b82a2192ef8de7ee"
+  integrity sha512-d8jOgdb8l4TJvxQBsZpAatH0/Q2XjiCFgH+C2DPmOvYQnfTKj8rHwMqzQnOiwEzZzkD5w/IwIO/Y5p3xiORY5Q==
 
 "@netlify/redirect-matcher@^0.7.0":
   version "0.7.0"
@@ -4916,10 +4916,10 @@
     "@netlify/runtime-utils" "3.1.0"
     "@netlify/types" "3.3.1"
 
-"@netlify/server-dev@0.1.11", "@netlify/server-dev@^0.1.10":
-  version "0.1.11"
-  resolved "https://registry.yarnpkg.com/@netlify/server-dev/-/server-dev-0.1.11.tgz#ce91b45532d1f0843c124b217ccfc8b65fbcecc2"
-  integrity sha512-xX/dbkgDARzIp2bFNLoRJ5bArTqhiys1VPHLm4XpoAtC8x0N/Rgzzvqv6aQEwNjvgkVuuoZUBibQc3ms9yhvNw==
+"@netlify/server-dev@0.1.10", "@netlify/server-dev@^0.1.10":
+  version "0.1.10"
+  resolved "https://registry.yarnpkg.com/@netlify/server-dev/-/server-dev-0.1.10.tgz#77e8e6cb245148172b5069711b18af5a89c9afb8"
+  integrity sha512-YLy/fAEcpyDL+QF7NxGI8QKVg1dYAL5H85qpv76ngyGhZlO1Hy3juwlujQdGMIjwKizVQg2bg6egNEfIl1BrgQ==
   dependencies:
     "@netlify/dev-utils" "6.1.1"
     "@netlify/serverless-functions-api" "^2.21.2"
@@ -4933,9 +4933,9 @@
     "@netlify/types" "^2.8.0"
 
 "@netlify/serverless-functions-api@^2.21.2":
-  version "2.31.1"
-  resolved "https://registry.yarnpkg.com/@netlify/serverless-functions-api/-/serverless-functions-api-2.31.1.tgz#4ee9c653b8df46df86b22cd1444b18de866cfd23"
-  integrity sha512-PmHpFeuJGvd/UKoqwxmpsg7T0t9i1/NHXoD4HgzO2i31K8GvLgwaTmWq5NdRQqsyynb93ee1zUf23Mt6KQ0S/w==
+  version "2.31.0"
+  resolved "https://registry.yarnpkg.com/@netlify/serverless-functions-api/-/serverless-functions-api-2.31.0.tgz#2f009aa228e041e4b87faf8d4de6b580fb7b65f5"
+  integrity sha512-2e6RoBMQX55rZkid3GUmKGmD/3ctaTGpiUtg5P9ogxXfyibvgH3lG6c9T6fG5UEYT0Sudy/wabBmb2rRQ6iEkA==
   dependencies:
     "@netlify/types" "^2.8.0"
 
@@ -9414,9 +9414,9 @@ axobject-query@^4.1.0:
   integrity sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==
 
 b4a@^1.6.4, b4a@^1.8.1, b4a@^1.9.0:
-  version "1.9.1"
-  resolved "https://registry.yarnpkg.com/b4a/-/b4a-1.9.1.tgz#074631387a4c8a5de90ed2ef24b5dbe541bce9b2"
-  integrity sha512-wQ4kgHP47WD4hWCOU8O5F+uqRpalCJLHxWmuY8KSjg2TttSIe7UP/MRvXHQi7jiV5B6N0aVWnMEZed0rDYtGdg==
+  version "1.9.0"
+  resolved "https://registry.yarnpkg.com/b4a/-/b4a-1.9.0.tgz#6336313b6e76b299c397afa68676ec6ebc788845"
+  integrity sha512-dpfcF9fDNR6++cthXR67iyhgqWy9CBouAvIWhIntzBG6cvK/cnIPiZQjBwi/ZqjjBEDGfoNDtmB0kTjroOJ3pQ==
 
 babel-jest@30.5.2:
   version "30.5.2"
