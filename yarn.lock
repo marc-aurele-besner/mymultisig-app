@@ -21,7 +21,7 @@
     jsonpointer "^5.0.0"
     leven "^3.1.0"
 
-"@babel/code-frame@^7.0.0", "@babel/code-frame@^7.29.17", "@babel/code-frame@^7.29.7":
+"@babel/code-frame@^7.0.0", "@babel/code-frame@^7.16.0", "@babel/code-frame@^7.26.2", "@babel/code-frame@^7.29.17", "@babel/code-frame@^7.29.7":
   version "7.29.17"
   resolved "https://registry.yarnpkg.com/@babel/code-frame/-/code-frame-7.29.17.tgz#3a627119ecce63a24a9c2aca5eec7255365bbfed"
   integrity sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==
@@ -30,7 +30,7 @@
     js-tokens "^4.0.0"
     picocolors "^1.1.1"
 
-"@babel/code-frame@^7.10.4", "@babel/code-frame@^7.16.0", "@babel/code-frame@^7.26.2", "@babel/code-frame@^7.27.1":
+"@babel/code-frame@^7.10.4", "@babel/code-frame@^7.27.1":
   version "7.29.7"
   resolved "https://registry.yarnpkg.com/@babel/code-frame/-/code-frame-7.29.7.tgz#f2fbbfea87c44a21590ec515b778b2c26d8866e7"
   integrity sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==
@@ -686,12 +686,19 @@
     "@babel/template" "^8.1.5"
     "@babel/types" "^8.1.5"
 
-"@babel/parser@^7.1.0", "@babel/parser@^7.20.7", "@babel/parser@^7.22.5", "@babel/parser@^7.29.0", "@babel/parser@^7.29.12", "@babel/parser@^7.29.13":
+"@babel/parser@^7.1.0", "@babel/parser@^7.20.7", "@babel/parser@^7.29.13":
   version "7.29.15"
   resolved "https://registry.yarnpkg.com/@babel/parser/-/parser-7.29.15.tgz#2e2bcf6e51bfc99e1a00417f0a122ba27a441dba"
   integrity sha512-RpKWyisHoP81twtSCgmE02iU0RnPcq1DN5bBEbpUePrjA9Q3wXhufnCJrrayPpoZieqFh3zyZQqwtSK0gGccRA==
   dependencies:
     "@babel/types" "^7.29.15"
+
+"@babel/parser@^7.22.5", "@babel/parser@^7.29.0", "@babel/parser@^7.29.12", "@babel/parser@^7.29.15", "@babel/parser@^7.29.17", "@babel/parser@^7.29.7":
+  version "7.29.17"
+  resolved "https://registry.yarnpkg.com/@babel/parser/-/parser-7.29.17.tgz#23f02b48c533879bf26a076bdca9a6520d754468"
+  integrity sha512-I+0olVqWMm9bimQJc/5B3jn1nivNDXtnMtDVs07XdHzZLcWa2N/mlCTPmAsQg95QcKoXSuFD2Yz4fwdtoyk7DQ==
+  dependencies:
+    "@babel/types" "^7.29.17"
 
 "@babel/parser@^7.23.9", "@babel/parser@^7.27.2", "@babel/parser@^7.28.5":
   version "7.29.9"
@@ -706,13 +713,6 @@
   integrity sha512-VL220vXuyO2z3rNIQwY7ftj9UwpqOt+33sH+sBWkOekbsSR2g7EEMnOx24ZlCH0xOA3DM/33SifVFGbnJD8r/w==
   dependencies:
     "@babel/types" "^7.29.14"
-
-"@babel/parser@^7.29.15", "@babel/parser@^7.29.17", "@babel/parser@^7.29.7":
-  version "7.29.17"
-  resolved "https://registry.yarnpkg.com/@babel/parser/-/parser-7.29.17.tgz#23f02b48c533879bf26a076bdca9a6520d754468"
-  integrity sha512-I+0olVqWMm9bimQJc/5B3jn1nivNDXtnMtDVs07XdHzZLcWa2N/mlCTPmAsQg95QcKoXSuFD2Yz4fwdtoyk7DQ==
-  dependencies:
-    "@babel/types" "^7.29.17"
 
 "@babel/parser@^7.29.8":
   version "7.29.12"
@@ -2210,7 +2210,7 @@
     "@babel/types" "^8.1.5"
     obug "^3.0.0"
 
-"@babel/types@^7.0.0", "@babel/types@^7.20.7", "@babel/types@^7.28.2", "@babel/types@^7.28.5":
+"@babel/types@^7.0.0", "@babel/types@^7.20.7", "@babel/types@^7.28.2":
   version "7.29.15"
   resolved "https://registry.yarnpkg.com/@babel/types/-/types-7.29.15.tgz#92f0fa3501405b132ac7a5acd064052e8a455f09"
   integrity sha512-/XKpKDakL//LZ66bq1XsZOswuqeI5MZqPLDu18o3XdkU1fNJ7bdPtzgnc4ZNS+bBGHV0FJG8jjb8SwcC3nNVQQ==
@@ -2226,7 +2226,7 @@
     "@babel/helper-string-parser" "^7.29.7"
     "@babel/helper-validator-identifier" "^7.29.7"
 
-"@babel/types@^7.29.11", "@babel/types@^7.29.14", "@babel/types@^7.29.15", "@babel/types@^7.29.17", "@babel/types@^7.29.7", "@babel/types@^7.4.4":
+"@babel/types@^7.28.5", "@babel/types@^7.29.11", "@babel/types@^7.29.14", "@babel/types@^7.29.15", "@babel/types@^7.29.17", "@babel/types@^7.29.7", "@babel/types@^7.4.4":
   version "7.29.17"
   resolved "https://registry.yarnpkg.com/@babel/types/-/types-7.29.17.tgz#b3b9489d437876ae8147ddaec07a3866c9cd1d35"
   integrity sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==
@@ -3208,9 +3208,9 @@
     "@ethersproject/strings" "^5.8.0"
 
 "@fastify/accept-negotiator@^2.0.0":
-  version "2.1.2"
-  resolved "https://registry.yarnpkg.com/@fastify/accept-negotiator/-/accept-negotiator-2.1.2.tgz#68aad49195c577c3c598132924fa7da2498be58e"
-  integrity sha512-LV7MZqTwXTEt3GxBT6BU8ACztWnv++hSkMEsP3usIHiI0tA4F5EO4THhDCOr5J/ginM9DCnLCmZ6u3JLA9x8Iw==
+  version "2.1.3"
+  resolved "https://registry.yarnpkg.com/@fastify/accept-negotiator/-/accept-negotiator-2.1.3.tgz#2414de5c7c1240a60bdefb99fc665c651a4c2797"
+  integrity sha512-2TWaq8g+pFyA9qttbRVuYTV+sMmjqvGJo3aFjxatkq4eWE7RhoACHyymaa2ij+sceSAbxrp6+nNLb1obcTj+Qg==
 
 "@fastify/ajv-compiler@^4.0.5":
   version "4.0.8"
@@ -3222,9 +3222,9 @@
     fast-uri "^4.0.0"
 
 "@fastify/busboy@^3.1.1":
-  version "3.2.6"
-  resolved "https://registry.yarnpkg.com/@fastify/busboy/-/busboy-3.2.6.tgz#6a40992c41ccdc666dc80ff502858883cf7e63a8"
-  integrity sha512-UPXdyAMbz/gNvjS8HONpJR2TDaHM3wQKMtSRPFkoh2LTeRRtnm+ICVYKgBYkTwlPOVzDNynOd34EH8qapwfelQ==
+  version "3.2.7"
+  resolved "https://registry.yarnpkg.com/@fastify/busboy/-/busboy-3.2.7.tgz#72ec0098e6cc5ec3168bb57fb35640e09b7341b6"
+  integrity sha512-IVR+ecpSAJX1VOn0VsDccT8dIqgekrpzxgDrZxdZoz+DCYh3OyYyaBS52zsz+qu6ruPeMrFo2fjZoMvp8SLYnQ==
 
 "@fastify/deepmerge@^3.1.0":
   version "3.2.4"
@@ -4475,12 +4475,12 @@
   dependencies:
     "@netlify/api" "^15.1.6"
 
-"@netlify/api@^15.1.6":
-  version "15.1.6"
-  resolved "https://registry.yarnpkg.com/@netlify/api/-/api-15.1.6.tgz#43efd8352a4a7b16a6a65a97bb4cf1547faaa844"
-  integrity sha512-tkB+OsnDyvMykt9QzSgebkNIJzsPFnGKj2PKVXapJenMXCAHFstUwGEaNzk7t14hz5MxSu5IqpDbk1q3MHLeLg==
+"@netlify/api@^15.1.6", "@netlify/api@^15.1.7":
+  version "15.1.7"
+  resolved "https://registry.yarnpkg.com/@netlify/api/-/api-15.1.7.tgz#bf5df4d06a355b239159ef50e30f9bb8110da424"
+  integrity sha512-ktKk+FSVx2lefMnHiGzdghoE9zv8LtYpvtzOTv5tBGTs43KesMEJRcVmrFRo+VMWcN+FKG5K2zNhKLVPmm9hVw==
   dependencies:
-    "@netlify/open-api" "^2.63.1"
+    "@netlify/open-api" "^2.65.0"
     node-fetch "^3.0.0"
     picoquery "^2.5.0"
 
@@ -4514,22 +4514,22 @@
     yaml "^2.8.0"
     yargs "^17.6.0"
 
-"@netlify/build@^37.8.0":
-  version "37.8.0"
-  resolved "https://registry.yarnpkg.com/@netlify/build/-/build-37.8.0.tgz#abdb47e043c4e288176296cb2a2301e7c43058b6"
-  integrity sha512-lWSIPu10hl71nmTyDxBd+J5lMkFe0mtoKm2GNXp11zwMw8g+wP0T+oDHmvjsIyDPB2nahfjsMbR6KHftzyN1+A==
+"@netlify/build@^37.9.0":
+  version "37.10.2"
+  resolved "https://registry.yarnpkg.com/@netlify/build/-/build-37.10.2.tgz#de022891eebde2e3844b2062c6871fbb05b1b6ee"
+  integrity sha512-OQwPwlpKQGw/MKfi+aKG0e9t+1waTcoDv1Uq0qX10g3NELpJ0pQY30miXL12F9teGFgC8buoAyMalVQR4CKAww==
   dependencies:
     "@bugsnag/js" "^9.0.0"
     "@netlify/blobs" "^11.0.3"
     "@netlify/cache-utils" "^7.1.3"
-    "@netlify/config" "^25.7.0"
+    "@netlify/config" "^25.8.1"
     "@netlify/edge-bundler" "16.2.0"
-    "@netlify/functions-utils" "^7.1.22"
+    "@netlify/functions-utils" "^7.1.23"
     "@netlify/git-utils" "^7.1.1"
     "@netlify/opentelemetry-utils" "^4.0.1"
     "@netlify/plugins-list" "^6.81.12"
     "@netlify/run-utils" "^7.1.0"
-    "@netlify/zip-it-and-ship-it" "16.6.0"
+    "@netlify/zip-it-and-ship-it" "16.7.0"
     "@sindresorhus/slugify" "^2.0.0"
     ansis "^4.1.0"
     execa "^8.0.0"
@@ -4575,12 +4575,12 @@
   dependencies:
     "@netlify/runtime-utils" "3.1.0"
 
-"@netlify/config@^25.6.1", "@netlify/config@^25.6.2", "@netlify/config@^25.7.0":
-  version "25.7.0"
-  resolved "https://registry.yarnpkg.com/@netlify/config/-/config-25.7.0.tgz#e4b565dd558ac456877e648520c7ff7d37d882e5"
-  integrity sha512-I37jzaTzqo+9pL9ys97q2m8B5icPodipPYrlBm7Maa1mlMZsmgYE3gkbCqI3yunJEhtj6n4EdluSGFWlMWXUvQ==
+"@netlify/config@^25.6.1", "@netlify/config@^25.8.0", "@netlify/config@^25.8.1":
+  version "25.8.1"
+  resolved "https://registry.yarnpkg.com/@netlify/config/-/config-25.8.1.tgz#5746bdfecc351156c95beb532208e64ed18a795e"
+  integrity sha512-7WoWS5SGO8etrOXxe4QXiTx8+NAWfIXTqw+ShlbgaxSv+DlNctNQAUV0RpATRvdEAZOkQuusrmMxggJ/A210Wg==
   dependencies:
-    "@netlify/api" "^15.1.6"
+    "@netlify/api" "^15.1.7"
     "@netlify/headers-parser" "^10.1.1"
     "@netlify/redirect-parser" "^16.1.1"
     cron-parser "^5.0.0"
@@ -4626,9 +4626,9 @@
     semver "^7.7.2"
 
 "@netlify/dev@^5.1.16":
-  version "5.2.5"
-  resolved "https://registry.yarnpkg.com/@netlify/dev/-/dev-5.2.5.tgz#e7d8ce97b23dcb23022356468115a231a535b4a0"
-  integrity sha512-wpgAUtje4rbemOGG2T67mg/hpzEEgljR4UyBDeJEFbaceuW6JS4ZQdJBSpfs+t4ytW+PXF7t7BcOHxbh8twg/Q==
+  version "5.2.6"
+  resolved "https://registry.yarnpkg.com/@netlify/dev/-/dev-5.2.6.tgz#76c33bafed6eeb7bc1b253f3e1cbc4ed41ec77ae"
+  integrity sha512-WoWLF3eRD+2VsrNIzNJQ3gwXYPM81Gjg9s8MPeyulpZLZ38dWDCDZ6MR5Ue4vqSKuNUfAHbychbnEaYNChHU5A==
   dependencies:
     "@netlify/ai" "^1.0.4"
     "@netlify/blobs" "11.1.12"
@@ -4641,7 +4641,7 @@
     "@netlify/images" "2.0.8"
     "@netlify/redirects" "4.1.5"
     "@netlify/runtime" "5.0.17"
-    "@netlify/server-dev" "0.1.10"
+    "@netlify/server-dev" "0.1.11"
     "@netlify/static" "4.0.1"
     ulid "^3.0.0"
 
@@ -4714,12 +4714,12 @@
     source-map-support "^0.5.21"
     yauzl "^3.4.0"
 
-"@netlify/functions-utils@^7.1.22":
-  version "7.1.22"
-  resolved "https://registry.yarnpkg.com/@netlify/functions-utils/-/functions-utils-7.1.22.tgz#9b210e29b70e2f0a9a3026c0cc9d314e6f23c490"
-  integrity sha512-82m0Wa03gqxWxcw1XHozNpIdxrtCqtkVieQzsniuqGbvMqW7RxvbpwC/czEXvnBiI8TiWlq28Bu9Yuq71biQGA==
+"@netlify/functions-utils@^7.1.23":
+  version "7.1.23"
+  resolved "https://registry.yarnpkg.com/@netlify/functions-utils/-/functions-utils-7.1.23.tgz#245101e8648a87f36c7d448aa551325980e5d636"
+  integrity sha512-1EEJnOtKP7bwD0xdawdu2fwcA/1Zg9GOMofTfLaeUGajZzlhWhQKVMb/OjgJY4ocA1WAKiSSM8tajbABWWSHQw==
   dependencies:
-    "@netlify/zip-it-and-ship-it" "16.6.0"
+    "@netlify/zip-it-and-ship-it" "16.7.0"
     junk "^4.0.0"
 
 "@netlify/functions@6.1.2":
@@ -4839,10 +4839,10 @@
     "@netlify/local-functions-proxy-win32-ia32" "1.1.1"
     "@netlify/local-functions-proxy-win32-x64" "1.1.1"
 
-"@netlify/open-api@^2.63.1":
-  version "2.63.1"
-  resolved "https://registry.yarnpkg.com/@netlify/open-api/-/open-api-2.63.1.tgz#ea667eda5bf023aeb22fc3a45a676ebcb124c56a"
-  integrity sha512-u0IX6OE3ezwbfLjSVIvLpN+wSkMMoq8dXwKcI/EUSAEDMgQ7Rwy/MR47NsjgSKMTyFqmvseCzP0+dSM7J5gvjg==
+"@netlify/open-api@^2.65.0":
+  version "2.65.0"
+  resolved "https://registry.yarnpkg.com/@netlify/open-api/-/open-api-2.65.0.tgz#f0923e3c1955feb0bc62ea4b2a64a48a2c813426"
+  integrity sha512-xgQodcpnNexgLBY6z88jN5j4c3FTx+xboeB//E2MX2vcbrj9WkkX/Mre227q3fb9WQgpEIhB5W4HVVEfJCVFmw==
 
 "@netlify/opentelemetry-utils@^4.0.1":
   version "4.0.1"
@@ -4861,9 +4861,9 @@
     "@opentelemetry/sdk-trace-node" "2.12.0"
 
 "@netlify/plugins-list@^6.81.12":
-  version "6.81.15"
-  resolved "https://registry.yarnpkg.com/@netlify/plugins-list/-/plugins-list-6.81.15.tgz#55c310cef73232bd1db57b76b82a2192ef8de7ee"
-  integrity sha512-d8jOgdb8l4TJvxQBsZpAatH0/Q2XjiCFgH+C2DPmOvYQnfTKj8rHwMqzQnOiwEzZzkD5w/IwIO/Y5p3xiORY5Q==
+  version "6.81.16"
+  resolved "https://registry.yarnpkg.com/@netlify/plugins-list/-/plugins-list-6.81.16.tgz#404f87466f8e4738942990b0c975872d56e71ecb"
+  integrity sha512-+K5T0YZc1W0hjIiILt1p0/4eMWZOy1kkUJMdCAi4tR+NXVuYlUvMP9TCREF2mCVgdOsWZv6MZPXrMfAWtwl92w==
 
 "@netlify/redirect-matcher@^0.7.0":
   version "0.7.0"
@@ -4916,10 +4916,10 @@
     "@netlify/runtime-utils" "3.1.0"
     "@netlify/types" "3.3.1"
 
-"@netlify/server-dev@0.1.10", "@netlify/server-dev@^0.1.10":
-  version "0.1.10"
-  resolved "https://registry.yarnpkg.com/@netlify/server-dev/-/server-dev-0.1.10.tgz#77e8e6cb245148172b5069711b18af5a89c9afb8"
-  integrity sha512-YLy/fAEcpyDL+QF7NxGI8QKVg1dYAL5H85qpv76ngyGhZlO1Hy3juwlujQdGMIjwKizVQg2bg6egNEfIl1BrgQ==
+"@netlify/server-dev@0.1.11", "@netlify/server-dev@^0.1.10":
+  version "0.1.11"
+  resolved "https://registry.yarnpkg.com/@netlify/server-dev/-/server-dev-0.1.11.tgz#ce91b45532d1f0843c124b217ccfc8b65fbcecc2"
+  integrity sha512-xX/dbkgDARzIp2bFNLoRJ5bArTqhiys1VPHLm4XpoAtC8x0N/Rgzzvqv6aQEwNjvgkVuuoZUBibQc3ms9yhvNw==
   dependencies:
     "@netlify/dev-utils" "6.1.1"
     "@netlify/serverless-functions-api" "^2.21.2"
@@ -4933,9 +4933,9 @@
     "@netlify/types" "^2.8.0"
 
 "@netlify/serverless-functions-api@^2.21.2":
-  version "2.31.0"
-  resolved "https://registry.yarnpkg.com/@netlify/serverless-functions-api/-/serverless-functions-api-2.31.0.tgz#2f009aa228e041e4b87faf8d4de6b580fb7b65f5"
-  integrity sha512-2e6RoBMQX55rZkid3GUmKGmD/3ctaTGpiUtg5P9ogxXfyibvgH3lG6c9T6fG5UEYT0Sudy/wabBmb2rRQ6iEkA==
+  version "2.31.1"
+  resolved "https://registry.yarnpkg.com/@netlify/serverless-functions-api/-/serverless-functions-api-2.31.1.tgz#4ee9c653b8df46df86b22cd1444b18de866cfd23"
+  integrity sha512-PmHpFeuJGvd/UKoqwxmpsg7T0t9i1/NHXoD4HgzO2i31K8GvLgwaTmWq5NdRQqsyynb93ee1zUf23Mt6KQ0S/w==
   dependencies:
     "@netlify/types" "^2.8.0"
 
@@ -4956,10 +4956,10 @@
   resolved "https://registry.yarnpkg.com/@netlify/types/-/types-2.8.0.tgz#50832cc34ee6173d1c9efb35b09b84b17df603cc"
   integrity sha512-8/g0Pt6y6wXj5Ia5eeYLiXhRfWeqZXGXpGFeCiiQdUOem+FPtXdA4+YdGxqzWc7D0AvptKSO01KGeeVWHSu8Kg==
 
-"@netlify/zip-it-and-ship-it@16.6.0", "@netlify/zip-it-and-ship-it@^16.6.0":
-  version "16.6.0"
-  resolved "https://registry.yarnpkg.com/@netlify/zip-it-and-ship-it/-/zip-it-and-ship-it-16.6.0.tgz#9d2646ba53ad85a7432470fdb0b5a571bc4db38d"
-  integrity sha512-dr/7dI4lKXtz44wDEgzVZPUhly9aaUYmJHIY1B6PIrDzi0LIbS+nEbaiB7D1xce0/qLGqgscPrvZtdmA1pL7yA==
+"@netlify/zip-it-and-ship-it@16.7.0", "@netlify/zip-it-and-ship-it@^16.6.0", "@netlify/zip-it-and-ship-it@^16.7.0":
+  version "16.7.0"
+  resolved "https://registry.yarnpkg.com/@netlify/zip-it-and-ship-it/-/zip-it-and-ship-it-16.7.0.tgz#b0f2c7d02e2542ed165098667440efd0bccfc16a"
+  integrity sha512-TrVxHhCMj03z2kCOOUin2ILdK8ADdvt+7W4cpvOh/Ib0pssWKPrWXxLJQCpExKIpYhheK0iE6MOvDyCuz/GQdw==
   dependencies:
     "@babel/parser" "^7.22.5"
     "@babel/types" "^7.28.5"
@@ -6399,9 +6399,9 @@
     picomatch "^2.2.2"
 
 "@rollup/pluginutils@^5.1.3":
-  version "5.5.1"
-  resolved "https://registry.yarnpkg.com/@rollup/pluginutils/-/pluginutils-5.5.1.tgz#a6024861c0897668ef1e3911e52c2703da449237"
-  integrity sha512-P9ZvnfouRu4MSC+ilERaw6FmZs8zqKhpHxEs4aGDGWQAMzQGXnhvCSvoNwokfNvdt7t3Y5Y4p6gStQgezeIqug==
+  version "5.6.0"
+  resolved "https://registry.yarnpkg.com/@rollup/pluginutils/-/pluginutils-5.6.0.tgz#0f217edd82660c211a9c4f5e4715e2759593e95d"
+  integrity sha512-sHGIxCuydUbd2Rr3eg5TQqXSIA5Gi7esaC0T+v1Wr4n2jbJMXb9r133pRajV+5HM3dgr0bJIQQPO6ZxXabFTYQ==
   dependencies:
     "@types/estree" "^1.0.0"
     estree-walker "^2.0.2"
@@ -8296,52 +8296,52 @@
   resolved "https://registry.yarnpkg.com/@vitest/spy/-/spy-5.1.2.tgz#8b072c4c9981e180d67ea19edb234cc535362384"
   integrity sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==
 
-"@vue/compiler-core@3.5.46":
-  version "3.5.46"
-  resolved "https://registry.yarnpkg.com/@vue/compiler-core/-/compiler-core-3.5.46.tgz#04f34aab0bac41de0a2b323b1e879f13b474a611"
-  integrity sha512-yb+N8/mgBcoeqCJPVyJI/D3OphLrSMXnB3ZQUNmRLU/1fsMW4bFfdJWNi9oIj7+EA3ULKKkP7b/VCpcYQYeiuQ==
+"@vue/compiler-core@3.5.47":
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/compiler-core/-/compiler-core-3.5.47.tgz#cae38bbb89265ead825c218c79f7b06bfe9cf803"
+  integrity sha512-xbUKXtPx9xM48gdpGatozxMydqwwCxwa3N3HRH2bsDwlwgwVPPAY5Of7Zjn9tRuf1bQi9IrNEUvfriA7xYALhA==
   dependencies:
     "@babel/parser" "^7.29.12"
-    "@vue/shared" "3.5.46"
+    "@vue/shared" "3.5.47"
     entities "^7.0.1"
     estree-walker "^2.0.2"
-    source-map-js "^1.2.3"
+    source-map-js "^1.3.0"
 
-"@vue/compiler-dom@3.5.46":
-  version "3.5.46"
-  resolved "https://registry.yarnpkg.com/@vue/compiler-dom/-/compiler-dom-3.5.46.tgz#d5596e9d81aa66813f869989215bee482c7e4bbb"
-  integrity sha512-Bj3lCSw3DQnDRDxw115XqdLDd0+18Nftlgd8OXSGG+ud74hxJIE17eYrM+VWgQrTMsvJbLh9Hzf2MkwAzru36Q==
+"@vue/compiler-dom@3.5.47":
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/compiler-dom/-/compiler-dom-3.5.47.tgz#c679b5bb55d6d207bb8e7bab4652bb2f0f188c3c"
+  integrity sha512-FSRyMXkIo+qfYNAUFpPipSvXzsbH7uQ2cIcNIk4/kpcSwoy2osIIrVyuPNG1vW6Anvf6kU8Oib+iYs2hBRoikA==
   dependencies:
-    "@vue/compiler-core" "3.5.46"
-    "@vue/shared" "3.5.46"
+    "@vue/compiler-core" "3.5.47"
+    "@vue/shared" "3.5.47"
 
 "@vue/compiler-sfc@^3.5.32":
-  version "3.5.46"
-  resolved "https://registry.yarnpkg.com/@vue/compiler-sfc/-/compiler-sfc-3.5.46.tgz#c87c467b67d26f5dd333dc7db38f0edd70313463"
-  integrity sha512-hjUvMxGh+QIgegwksfp6BRBYleE/a8veZHvTR6sa+o+bM4HU+WnrUZlhN0X+pDcsl8Lhwmbu72xPvLMk3XUwog==
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/compiler-sfc/-/compiler-sfc-3.5.47.tgz#8f64a5a2af1004bfb8330ce975dec528687125d4"
+  integrity sha512-T2DRi7JtfgcHcrs8Anx3nR04DXmNvyQ63H6zAWCgKSybqZJFlH+U1A6tMwapFrxJLZC7fklLDP8C9BxIuLnHLQ==
   dependencies:
     "@babel/parser" "^7.29.12"
-    "@vue/compiler-core" "3.5.46"
-    "@vue/compiler-dom" "3.5.46"
-    "@vue/compiler-ssr" "3.5.46"
-    "@vue/shared" "3.5.46"
+    "@vue/compiler-core" "3.5.47"
+    "@vue/compiler-dom" "3.5.47"
+    "@vue/compiler-ssr" "3.5.47"
+    "@vue/shared" "3.5.47"
     estree-walker "^2.0.2"
     magic-string "^0.30.21"
     postcss "^8.5.32"
-    source-map-js "^1.2.3"
+    source-map-js "^1.3.0"
 
-"@vue/compiler-ssr@3.5.46":
-  version "3.5.46"
-  resolved "https://registry.yarnpkg.com/@vue/compiler-ssr/-/compiler-ssr-3.5.46.tgz#2714e14521695ad68f182fcd5b2dbef49a796f0c"
-  integrity sha512-qebChL3aP0m1k+TlSf+fZWvOwAf3flBCi5o+n01ykR3DX4mTIWheFltmoiQ12+z66/4cGeXqbB2P7sPWkGhQNQ==
+"@vue/compiler-ssr@3.5.47":
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/compiler-ssr/-/compiler-ssr-3.5.47.tgz#3def53899cb97d76b5319a867b1c0e0a69fb1b57"
+  integrity sha512-7Ck+2eIkftCCw/07GaGJhPoH5UB2GLmP4XQz5BjyVyuL0CEKw0WQvLVb0iTdhMsSdcvcWfKTC+/Tf/NJGOa27w==
   dependencies:
-    "@vue/compiler-dom" "3.5.46"
-    "@vue/shared" "3.5.46"
+    "@vue/compiler-dom" "3.5.47"
+    "@vue/shared" "3.5.47"
 
-"@vue/shared@3.5.46":
-  version "3.5.46"
-  resolved "https://registry.yarnpkg.com/@vue/shared/-/shared-3.5.46.tgz#9b96550648bbfe370b79d8d1a9b8a0624cd1f3a0"
-  integrity sha512-P1WePbdzHrcIciWtmY2Im9EFhdakd3rZxYqvalOa3SfoxtF35Q8Uhmj1tKn6bWP4utcOpN8ao6BoJUItq0Uf+g==
+"@vue/shared@3.5.47":
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/shared/-/shared-3.5.47.tgz#880f4aa0890806f88775595236c01feea4f16884"
+  integrity sha512-MrIBiAoWPEs9NBg2ZElTghaUMDfpVL+Zbogw31saY9vmHXShBncOAUzuYkAVASRWB3AsDhgCcn8L9LDG7Lez2Q==
 
 "@wagmi/connectors@8.2.5":
   version "8.2.5"
@@ -9414,9 +9414,9 @@ axobject-query@^4.1.0:
   integrity sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==
 
 b4a@^1.6.4, b4a@^1.8.1, b4a@^1.9.0:
-  version "1.9.0"
-  resolved "https://registry.yarnpkg.com/b4a/-/b4a-1.9.0.tgz#6336313b6e76b299c397afa68676ec6ebc788845"
-  integrity sha512-dpfcF9fDNR6++cthXR67iyhgqWy9CBouAvIWhIntzBG6cvK/cnIPiZQjBwi/ZqjjBEDGfoNDtmB0kTjroOJ3pQ==
+  version "1.9.1"
+  resolved "https://registry.yarnpkg.com/b4a/-/b4a-1.9.1.tgz#074631387a4c8a5de90ed2ef24b5dbe541bce9b2"
+  integrity sha512-wQ4kgHP47WD4hWCOU8O5F+uqRpalCJLHxWmuY8KSjg2TttSIe7UP/MRvXHQi7jiV5B6N0aVWnMEZed0rDYtGdg==
 
 babel-jest@30.5.2:
   version "30.5.2"
@@ -9558,9 +9558,9 @@ bare-buffer@^3.0.0:
   integrity sha512-J7JAMtFcCrE9/5BtnexA+iyxoZB23YYmY0UHxtAyYMt531pex700+phkJ0ofqczoJAzBYVo10ZivEkKgq/7dSQ==
 
 bare-events@^2.5.4, bare-events@^2.7.0:
-  version "2.10.2"
-  resolved "https://registry.yarnpkg.com/bare-events/-/bare-events-2.10.2.tgz#966398edb0b7572d95f63b21c1f23b00816710f0"
-  integrity sha512-0ztZmAVHMID0CDy0ubK19kSKm6SmCGkeQbefrl9EIKn/rU6RmbtSMRvxtGaq+1oWyRlZIsQPmLMpotluyOSazg==
+  version "2.10.3"
+  resolved "https://registry.yarnpkg.com/bare-events/-/bare-events-2.10.3.tgz#e3422a9e7e2fe5a99cc3b7a29c12401f0a89ccb2"
+  integrity sha512-FA6flBh37AHHzhKco3xneGIfGYaMiPw1D5mn7SlWkqV/QLLqi46ZOSzULnaiATntxshiB1OAdte+B1bHnIw38Q==
 
 bare-fs@^4.8.2:
   version "4.8.8"
@@ -9587,9 +9587,9 @@ bare-stream@^2.6.4:
     teex "^1.0.1"
 
 bare-url@^2.2.2:
-  version "2.5.8"
-  resolved "https://registry.yarnpkg.com/bare-url/-/bare-url-2.5.8.tgz#2e385d0a991252e90860705813ecbf98640b99a1"
-  integrity sha512-G5KTe5Bj6z5pqIxcn3lWlIFIv0rkXbccx0T0Xuf7t4RapfSWvFlcVbrwYXxFZ00PC4lp57OCIk6uXP/r3GbpDw==
+  version "2.7.0"
+  resolved "https://registry.yarnpkg.com/bare-url/-/bare-url-2.7.0.tgz#9b89a508a3f30f517b0a2235fc4b6fdd4ebddac0"
+  integrity sha512-48b3W9LRAceBrmsMr5IbSyC1MedLDfhOUOmpnBhCBNCPskfFf+2Ruo0uGn17BxfLTjBavg4bfAOZKRXWRAF1gg==
   dependencies:
     bare-buffer "^3.0.0"
     bare-path "^3.0.0"
@@ -11841,9 +11841,9 @@ fast-deep-equal@^3.1.1, fast-deep-equal@^3.1.3:
   integrity sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==
 
 fast-equals@^5.4.0:
-  version "5.4.6"
-  resolved "https://registry.yarnpkg.com/fast-equals/-/fast-equals-5.4.6.tgz#a95f1691990d949daa8dc26de8cc7cfe512b2f46"
-  integrity sha512-Fct9BhHNYUb/EcfCK9v/+17thDSkIveUASWpUeACQ2mOiCDKrJfjMb2yQLHSYzobH++NWmt3ioJN8tfPvIxb3A==
+  version "5.4.7"
+  resolved "https://registry.yarnpkg.com/fast-equals/-/fast-equals-5.4.7.tgz#9630a2fcec0ede234d32c0a8bb887b7b9daa95ac"
+  integrity sha512-32wX5YDaEU+ItZrNqUCbvD4SlZmM4PDlMFy6Wr0KHKTuz3eU3Ux2+ywBmk6YxCSBVqjOT0GMnoiFhaVEGJhmCA==
 
 fast-fifo@^1.3.2:
   version "1.3.2"
@@ -11878,9 +11878,9 @@ fast-json-stable-stringify@2.x, fast-json-stable-stringify@^2.0.0, fast-json-sta
   integrity sha512-lhd/wF+Lk98HZoTCtlVraHtfh5XYijIjalXck7saUtuanSDyLMxnHhSXEDJqHxD7msR8D0uCmqlkwjCV8xvwHw==
 
 fast-json-stringify@^7.0.0, fast-json-stringify@^7.3.0:
-  version "7.3.11"
-  resolved "https://registry.yarnpkg.com/fast-json-stringify/-/fast-json-stringify-7.3.11.tgz#a713097d81e41ef35cda17db2cb3ca53a00d2919"
-  integrity sha512-01gcb7fkqs9va8VKLcCPuQRr9cLULGPkm+0YSHg6L7+J5agcqG5IVOfeo9rhS7va/gqNR8w0ljpd6vmJwNhRIQ==
+  version "7.3.12"
+  resolved "https://registry.yarnpkg.com/fast-json-stringify/-/fast-json-stringify-7.3.12.tgz#8a95d9557ca83eeeae255249c7c1e0781ac3f843"
+  integrity sha512-o8lgW909IPeH9nontTtODLFYu18/YwyF8oJwuqtTj4mgOSXdYj5gcOR3Z4qqL9GCrxfL9xkfHj16mI0c90zXlQ==
   dependencies:
     "@fastify/merge-json-schemas" "^0.2.0"
     ajv "^8.12.0"
@@ -14943,18 +14943,18 @@ neo-async@^2.6.2:
   integrity sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==
 
 netlify-cli@^27.0.0:
-  version "27.22.0"
-  resolved "https://registry.yarnpkg.com/netlify-cli/-/netlify-cli-27.22.0.tgz#ae7c5d2257d648cc7d1ac48afdf8afd949d63c2b"
-  integrity sha512-9PmH/xOPNgyXgrW86T8yy5/jPAy0i6qxRBhezA61fPpM1gp9XS7tmTCfI0jLP9yIzDJqfnxGQmbrxj+0MV9rxA==
+  version "27.23.0"
+  resolved "https://registry.yarnpkg.com/netlify-cli/-/netlify-cli-27.23.0.tgz#c5b814fde399cc10024a30c73edc19e02b002995"
+  integrity sha512-/3H7Got0a+zZ3qqGHsbUkexkJ2C6OyNcfy1LsOR8QBQ7d4gEvCol1m6r2LQ26aMfl6DyO2IPEZ3lAxF/apmu0g==
   dependencies:
     "@fastify/static" "^10.0.0"
     "@inquirer/prompts" "^8.7.2"
     "@netlify/ai" "^1.0.2"
     "@netlify/api" "^15.1.6"
     "@netlify/blobs" "^11.1.9"
-    "@netlify/build" "^37.8.0"
+    "@netlify/build" "^37.9.0"
     "@netlify/build-info" "^11.3.1"
-    "@netlify/config" "^25.6.2"
+    "@netlify/config" "^25.8.0"
     "@netlify/dev" "^5.1.16"
     "@netlify/dev-utils" "^6.1.1"
     "@netlify/edge-bundler" "^16.2.0"
@@ -14966,7 +14966,7 @@ netlify-cli@^27.0.0:
     "@netlify/redirect-matcher" "^0.7.0"
     "@netlify/redirect-parser" "^16.1.1"
     "@netlify/server-dev" "^0.1.10"
-    "@netlify/zip-it-and-ship-it" "^16.6.0"
+    "@netlify/zip-it-and-ship-it" "^16.7.0"
     "@opentelemetry/api" "~1.9.0"
     "@pnpm/tabtab" "^0.5.4"
     ansi-escapes "^7.3.0"
@@ -17380,7 +17380,7 @@ source-list-map@^2.0.0:
   resolved "https://registry.yarnpkg.com/source-list-map/-/source-list-map-2.0.1.tgz#3993bd873bfc48479cca9ea3a547835c7c154b34"
   integrity sha512-qnQ7gVMxGNxsiL4lEuJwe/To8UnK7fAnmbGEEH8RpLouuKbeEm0lhbQVFIrNSuB+G7tVrAlVsZgETT5nljf+Iw==
 
-source-map-js@^1.2.1, source-map-js@^1.2.3, source-map-js@^1.2.4:
+source-map-js@^1.2.1, source-map-js@^1.2.4, source-map-js@^1.3.0:
   version "1.3.0"
   resolved "https://registry.yarnpkg.com/source-map-js/-/source-map-js-1.3.0.tgz#4456112bd033ae3ed9feaa584bec4f08a409b727"
   integrity sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==
