@@ -2178,10 +2178,10 @@
     hashery "^1.5.1"
     keyv "^5.6.0"
 
-"@channlize/core@0.10.2":
-  version "0.10.2"
-  resolved "https://registry.yarnpkg.com/@channlize/core/-/core-0.10.2.tgz#9a94b0a3a72c9816e76cca796effe6f613a9f47d"
-  integrity sha512-KkBQc+8sXoMeLNuTTKxhX6gJzyU2NqMIZS9TRl7QAkTDVEvzu3QRS19wqip/mr9+ntKs/x/kL9k+aFNEc2nZpg==
+"@channlize/core@0.11.0":
+  version "0.11.0"
+  resolved "https://registry.yarnpkg.com/@channlize/core/-/core-0.11.0.tgz#7ee8fe7b9f4ab2f7f8ea47b99bff7e59e1e61883"
+  integrity sha512-l2dtQnA1G73NgVn4EWaCmkLiAZTNr3WAPFwXNTWRQpZvlPcdCeJ95+Faj4puJG6EMGEdmql9TYpaD3pibfFtSQ==
   dependencies:
     cross-fetch "^4.0.0"
 
