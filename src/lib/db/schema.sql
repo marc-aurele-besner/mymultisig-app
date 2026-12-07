@@ -343,3 +343,57 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_api_keys_hash
 
 CREATE INDEX IF NOT EXISTS idx_agent_api_keys_owner
   ON agent_api_keys (LOWER(owner_address));
+
+-- Wallets that connected to the app. One row per address (lowercased),
+-- created or refreshed on every successful SIWE sign-in (see
+-- src/lib/db/users.ts). Every other table keeps its address columns; the
+-- user_id foreign keys below are added alongside them so admin views can
+-- join activity to a user without LOWER() address matching.
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  address TEXT NOT NULL,
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  sign_in_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_address ON users (address);
+
+-- Relations from users to multisigs, transaction requests and signatures.
+-- Nullable with ON DELETE SET NULL: rows written before the users table
+-- existed, or by a caller whose user row could not be written, stay valid.
+ALTER TABLE multisig_wallets
+  ADD COLUMN IF NOT EXISTS created_by_user_id UUID REFERENCES users (id) ON DELETE SET NULL;
+ALTER TABLE multisig_requests
+  ADD COLUMN IF NOT EXISTS submitter_user_id UUID REFERENCES users (id) ON DELETE SET NULL;
+ALTER TABLE multisig_requests
+  ADD COLUMN IF NOT EXISTS executed_by_user_id UUID REFERENCES users (id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_multisig_wallets_created_by_user ON multisig_wallets (created_by_user_id);
+CREATE INDEX IF NOT EXISTS idx_multisig_requests_submitter_user ON multisig_requests (submitter_user_id);
+CREATE INDEX IF NOT EXISTS idx_multisig_requests_executed_by_user ON multisig_requests (executed_by_user_id);
+
+-- Who signed which request. The signatures themselves stay in
+-- multisig_requests.signatures (the blob the contract consumes); this table
+-- records the user behind each off-chain signature so a user's signing
+-- history is one indexed lookup. Rows go away with their request, and a
+-- signature reset (signatures -> []) deletes the request's rows.
+CREATE TABLE IF NOT EXISTS request_signatures (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  request_id UUID NOT NULL REFERENCES multisig_requests (id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  signed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_request_signatures_request_user
+  ON request_signatures (request_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_request_signatures_user ON request_signatures (user_id);
+
+-- Backfill: every address that already submitted a request has signed in
+-- with SIWE, so it becomes a user and its requests point at it.
+INSERT INTO users (address)
+  SELECT DISTINCT LOWER(submitter) FROM multisig_requests WHERE submitter <> ''
+  ON CONFLICT (address) DO NOTHING;
+UPDATE multisig_requests r SET submitter_user_id = u.id
+  FROM users u
+  WHERE r.submitter_user_id IS NULL AND u.address = LOWER(r.submitter);
