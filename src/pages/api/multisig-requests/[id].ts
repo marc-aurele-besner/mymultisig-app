@@ -4,6 +4,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { getDb } from '../../../lib/db/neon'
 import { multisigRequests, multisigWallets } from '../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../lib/db/mappers'
+import { clearRequestSignatures, ensureUserId, recordRequestSignature } from '../../../lib/db/users'
 import { cascadeInvalidate } from '../../../lib/api/cascade'
 import { notifyThresholdReached } from '../../../lib/email/notifier'
 import { explorerUrlForChain } from '../../../lib/notifications/chains'
@@ -49,7 +50,7 @@ const getHandler = async (req: NextApiRequest, res: NextApiResponse) => {
   })
 }
 
-const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _address, id) => {
+const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAddress, id) => {
   const db = getDb()
   const existingRows = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   if (existingRows.length === 0) {
@@ -85,6 +86,14 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _address
   if (signaturesError != null) return res.status(409).json({ message: signaturesError })
   const nextRequest = keepSignatureBlob(existing, patch)
 
+  const execFlipped = nextExecuted && !existing.isExecuted
+  const signaturesReset =
+    Array.isArray(patch.signatures) && (patch.signatures as unknown[]).length === 0 && existing.signatures.length > 0
+  const newSignatureCount = Array.isArray(patch.signatures) ? (patch.signatures as unknown[]).length : null
+  const signatureAdded = newSignatureCount != null && newSignatureCount > existing.signatures.length
+  // The caller is the user behind an added signature or the execution.
+  const callerUserId = execFlipped || signatureAdded ? await ensureUserId(callerAddress) : null
+
   await db
     .update(multisigRequests)
     .set({
@@ -95,9 +104,13 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _address
       isExecuted: nextExecuted,
       isSuccessful: nextSuccessful,
       isActive: (patch.isActive as boolean) ?? existing.isActive ?? true,
-      isCancelled: nextCancelled
+      isCancelled: nextCancelled,
+      ...(execFlipped && callerUserId != null ? { executedByUserId: callerUserId } : {})
     })
     .where(eq(multisigRequests.id, id))
+
+  if (signaturesReset) await clearRequestSignatures(id)
+  else if (signatureAdded && callerUserId != null) await recordRequestSignature(id, callerUserId)
 
   // Server-side cascade invalidation. The client previously ran the
   // Zustand-only cancelStaleRequests; now we mirror the invalidation
@@ -110,9 +123,6 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _address
   //     carried through PATCH (the dedicated /reset endpoint also runs
   //     cascade; this catches PATCH-based resets too).
   let cascade: { cancelledIds: string[] } = { cancelledIds: [] }
-  const execFlipped = nextExecuted && !existing.isExecuted
-  const signaturesReset =
-    Array.isArray(patch.signatures) && (patch.signatures as unknown[]).length === 0 && existing.signatures.length > 0
   if (execFlipped || signaturesReset) {
     const walletRows = await db
       .select({ nonce: multisigWallets.nonce })
@@ -131,7 +141,6 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _address
     )
   }
 
-  const newSignatureCount = Array.isArray(patch.signatures) ? (patch.signatures as unknown[]).length : null
   if (execFlipped) {
     await trackTransactionExecuted({
       requestId: id,

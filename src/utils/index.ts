@@ -14,6 +14,7 @@ export {
   listMultiSigWallets,
   listPublicAddressBook,
   listSavedContracts,
+  listUsers,
   patchMultiSigRequest,
   patchMultiSigWallet,
   removeAddressBookEntry,
