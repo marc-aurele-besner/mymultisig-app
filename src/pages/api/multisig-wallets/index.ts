@@ -4,6 +4,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { getDb } from '../../../lib/db/neon'
 import { multisigWallets } from '../../../lib/db/schema'
 import { rowToMultiSig } from '../../../lib/db/mappers'
+import { ensureUserId } from '../../../lib/db/users'
 import { trackMultisigCreated } from '../../../lib/channlize/events'
 import { parseBody, parseQueryString, withSession, withVerifiedAs } from '../../../lib/api/middleware'
 
@@ -16,7 +17,7 @@ import { parseBody, parseQueryString, withSession, withVerifiedAs } from '../../
 // — splitting them on the HTTP verb keeps the URL flat while staying honest
 // about the payload each call expects.
 
-const upsertHandler = withSession(async (req, res) => {
+const upsertHandler = withSession(async (req, res, callerAddress) => {
   const db = getDb()
   const doc = parseBody(req) as Record<string, unknown>
   const existing = await db
@@ -46,7 +47,9 @@ const upsertHandler = withSession(async (req, res) => {
     version: String(doc.version),
     address: String(doc.address),
     ...walletPatch,
-    isDeployed: Boolean(doc.isDeployed ?? true)
+    isDeployed: Boolean(doc.isDeployed ?? true),
+    // The connected wallet that saved the multisig first.
+    createdByUserId: await ensureUserId(callerAddress)
   })
   await trackMultisigCreated({
     address: String(doc.address),

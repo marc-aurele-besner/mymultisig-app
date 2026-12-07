@@ -7,6 +7,7 @@ import { rowToMultiSigRequest } from '../../../../lib/db/mappers'
 import { cascadeInvalidate } from '../../../../lib/api/cascade'
 import { parseIdParam, withVerifiedAsOwner } from '../../../../lib/api/middleware'
 import { trackTransactionReset } from '../../../../lib/channlize/events'
+import { clearRequestSignatures } from '../../../../lib/db/users'
 
 // POST /api/multisig-requests/[id]/reset
 // Wipe the signature arrays on a stored request so it can be re-signed from
@@ -40,6 +41,7 @@ const resetHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, _addres
     .update(multisigRequests)
     .set({ signatures: [], ownerSigners: [] })
     .where(eq(multisigRequests.id, id))
+  await clearRequestSignatures(id)
 
   const cascade = await cascadeInvalidate(
     {
