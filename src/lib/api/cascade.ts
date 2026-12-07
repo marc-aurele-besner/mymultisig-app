@@ -29,10 +29,10 @@
 // pinnedNonceNumeric (numeric cast) — a text comparison would rank '10'
 // below '9'.
 
-import { and, eq, isNull, sql, SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql, SQL } from 'drizzle-orm'
 
 import { getDb } from '../db/neon'
-import { multisigRequests } from '../db/schema'
+import { multisigRequests, requestSignatures } from '../db/schema'
 
 export type CascadeTrigger = 'executed' | 'failed' | 'reset' | 'cancelled'
 
@@ -109,5 +109,15 @@ export const cascadeInvalidate = async (
     )
     .returning({ id: multisigRequests.id })
 
-  return { cancelledIds: cancelled.map((row) => row.id) }
+  // The cancelled rows lost their signatures, so their signer links go too.
+  const cancelledIds = cancelled.map((row) => row.id)
+  if (cancelledIds.length > 0) {
+    try {
+      await db.delete(requestSignatures).where(inArray(requestSignatures.requestId, cancelledIds))
+    } catch (e) {
+      console.error('cascade signature cleanup failed', (e as Error).message)
+    }
+  }
+
+  return { cancelledIds }
 }
