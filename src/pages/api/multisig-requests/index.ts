@@ -4,6 +4,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { getDb } from '../../../lib/db/neon'
 import { multisigRequests, multisigWallets } from '../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../lib/db/mappers'
+import { ensureUserId, recordRequestSignature } from '../../../lib/db/users'
 import { parseBody, parseQueryString, withSession, withVerifiedAs } from '../../../lib/api/middleware'
 import { resolveReader, withSignatureAccess } from '../../../lib/api/signatureAccess'
 import { explorerUrlForChain } from '../../../lib/notifications/chains'
@@ -32,7 +33,7 @@ import { pinnedNonceNumeric } from '../../../lib/api/cascade'
 // deliberately absent).
 const createHandler = withVerifiedAs(
   (req) => (parseBody(req) as { submitter?: string }).submitter,
-  async (req, res) => {
+  async (req, res, callerAddress) => {
     const db = getDb()
     const body = parseBody(req) as Record<string, unknown>
     const doc: Record<string, unknown> = { ...body }
@@ -74,6 +75,7 @@ const createHandler = withVerifiedAs(
       }
     }
 
+    const submitterUserId = await ensureUserId(callerAddress)
     const inserted = await db
       .insert(multisigRequests)
       .values({
@@ -108,10 +110,16 @@ const createHandler = withVerifiedAs(
           return null
         })(),
         dateCancelled: '',
-        cancelledBy: ''
+        cancelledBy: '',
+        submitterUserId
       })
       .returning({ id: multisigRequests.id })
     const insertedId = inserted[0]?.id
+
+    // A submitter that signs while proposing is the request's first signer.
+    if (insertedId != null && submitterUserId != null && ((doc.signatures as string[]) ?? []).length > 0) {
+      await recordRequestSignature(insertedId, submitterUserId)
+    }
 
     if (insertedId != null) {
       await trackTransactionCreated({

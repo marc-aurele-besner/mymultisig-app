@@ -5,6 +5,7 @@ import { parseSiweMessage, validateSiweMessage } from 'viem/siwe'
 import { parseBody } from '../../../lib/api/middleware'
 import { readNonce, setSession } from '../../../lib/auth/siwe'
 import { trackWalletConnected } from '../../../lib/channlize/events'
+import { recordUserSignIn } from '../../../lib/db/users'
 
 // Verifies an EIP-4361 (SIWE) message signed by the connected wallet and
 // grants an HttpOnly session cookie. EOA signatures only, matching the
@@ -37,6 +38,7 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
     }
 
     setSession(res, parsed.address)
+    await recordUserSignIn(parsed.address)
     await trackWalletConnected({ address: parsed.address })
     return res.status(200).json({ address: parsed.address.toLowerCase() })
   } catch {

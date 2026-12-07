@@ -9,6 +9,16 @@ import { bigint, boolean, integer, jsonb, pgTable, serial, text, timestamp, uuid
 // JSONB columns get a $type<T> hint so callers see a useful type rather
 // than `unknown`.
 
+// Wallets that connected to the app (one row per lowercased address),
+// refreshed on every SIWE sign-in. See src/lib/db/users.ts.
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  address: text('address').notNull(),
+  firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  signInCount: integer('sign_in_count').notNull().default(0)
+})
+
 export const multisigRequests = pgTable('multisig_requests', {
   id: uuid('id').primaryKey().defaultRandom(),
   multiSigAddress: text('multi_sig_address').notNull(),
@@ -32,6 +42,8 @@ export const multisigRequests = pgTable('multisig_requests', {
   // it. cancelled_by carries 'cascade' or the owner's wallet address.
   dateCancelled: text('date_cancelled').notNull().default(''),
   cancelledBy: text('cancelled_by').notNull().default(''),
+  submitterUserId: uuid('submitter_user_id').references(() => users.id, { onDelete: 'set null' }),
+  executedByUserId: uuid('executed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow()
 })
 
@@ -51,7 +63,21 @@ export const multisigWallets = pgTable('multisig_wallets', {
   isDeployed: boolean('is_deployed').default(true),
   walletType: text('wallet_type').notNull().default('simple'),
   allowOnlyOwnerRequest: boolean('allow_only_owner_request').notNull().default(false),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow()
+})
+
+// The user behind each off-chain signature on a request. The signature
+// bytes stay in multisig_requests.signatures; this is the relation only.
+export const requestSignatures = pgTable('request_signatures', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  requestId: uuid('request_id')
+    .notNull()
+    .references(() => multisigRequests.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  signedAt: timestamp('signed_at', { withTimezone: true }).notNull().defaultNow()
 })
 
 // Email notification recipient for one owner wallet. See schema.sql for the

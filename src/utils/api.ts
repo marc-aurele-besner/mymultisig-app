@@ -201,6 +201,8 @@ export const revokeAgentApiKey = (id: string) =>
 
 export const listPublicAddressBook = () => fetchJson('/api/admin/public-address-book', { method: 'GET' })
 
+export const listUsers = () => fetchJson('/api/admin/users', { method: 'GET' })
+
 // --- Legacy callers --------------------------------------------------------
 // Pre-existing single-purpose endpoints that pre-date the dedicated-API
 // refactor. They do their own key management server-side and need no SIWE
