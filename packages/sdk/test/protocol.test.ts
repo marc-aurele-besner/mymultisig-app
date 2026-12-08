@@ -90,18 +90,59 @@ describe('combineSignatures', () => {
     expect(combineSignatures('0.1.3', [ownerA.address, ownerB.address], [sigA, sigB])).toBe(`0x${'a'.repeat(130)}${'b'.repeat(130)}`)
   })
 
-  it('ABI-encodes (owner, sig)[] on 0.5.0 wallets', () => {
-    const blob = combineSignatures('0.5.0', [ownerA.address, ownerB.address], [sigA, sigB])
-    const [decoded] = decodeAbiParameters(
+  const decode = (blob: `0x${string}`) =>
+    decodeAbiParameters(
       [{ type: 'tuple[]', components: [{ name: 'owner', type: 'address' }, { name: 'sig', type: 'bytes' }] }],
       blob
+    )[0]
+  // Addresses chosen so a case-sensitive string compare orders them wrongly:
+  // Checksummed 'a' (0x61) sorts after 'B' (0x42) as a string, but 0xa0.. < 0xB0.. as numbers.
+  const LOW = '0xa000000000000000000000000000000000000002' as const
+  const HIGH = '0xB000000000000000000000000000000000000004' as const
+  const sigC = `0x${'c'.repeat(130)}`
+
+  it('ABI-encodes (owner, sig)[] on 0.5.0 wallets, sorted ascending with sigs kept paired', () => {
+    // ownerA (0xf39F...) > ownerB (0x7099...), so the input is unsorted.
+    const decoded = decode(combineSignatures('0.5.0', [ownerA.address, ownerB.address], [sigA, sigB]))
+    expect(decoded.map((d) => d.owner)).toEqual([ownerB.address, ownerA.address])
+    expect(decoded.map((d) => d.sig)).toEqual([sigB, sigA])
+  })
+
+  it('sorts mixed-case addresses numerically, not as strings', () => {
+    expect(HIGH < LOW).toBe(true) // the plain string compare would get it wrong
+    const decoded = decode(combineSignatures('0.5.0', [HIGH, LOW], [sigA, sigB]))
+    expect(decoded.map((d) => d.owner.toLowerCase())).toEqual([LOW.toLowerCase(), HIGH.toLowerCase()])
+    expect(decoded.map((d) => d.sig)).toEqual([sigB, sigA])
+  })
+
+  it('leaves already-sorted input unchanged', () => {
+    const decoded = decode(combineSignatures('0.5.0', [ownerB.address, ownerA.address], [sigB, sigA]))
+    expect(decoded.map((d) => d.owner)).toEqual([ownerB.address, ownerA.address])
+    expect(decoded.map((d) => d.sig)).toEqual([sigB, sigA])
+  })
+
+  it('keeps a duplicated owner once (the first entry, case-insensitive)', () => {
+    const decoded = decode(
+      combineSignatures('0.5.0', [ownerA.address, ownerB.address, ownerA.address.toLowerCase()], [sigA, sigB, sigC])
     )
-    expect(decoded.map((d) => d.owner)).toEqual([ownerA.address, ownerB.address])
-    expect(decoded.map((d) => d.sig)).toEqual([sigA, sigB])
+    expect(decoded.map((d) => d.owner)).toEqual([ownerB.address, ownerA.address])
+    expect(decoded.map((d) => d.sig)).toEqual([sigB, sigA])
+  })
+
+  it('throws when owners and signatures differ in length', () => {
+    expect(() => combineSignatures('0.5.0', [ownerA.address], [sigA, sigB])).toThrow(/owners for 2 signatures/)
+  })
+
+  it('keeps the legacy output in signing order whatever the owners', () => {
+    const ab = combineSignatures('0.1.3', [ownerA.address, ownerB.address], [sigA, sigB])
+    const ba = combineSignatures('0.1.3', [ownerB.address, ownerA.address], [sigB, sigA])
+    expect(ab).toBe(`0x${'a'.repeat(130)}${'b'.repeat(130)}`)
+    expect(ba).toBe(`0x${'b'.repeat(130)}${'a'.repeat(130)}`)
   })
 
   it('returns 0x with no signatures', () => {
     expect(combineSignatures('0.5.0', [], [])).toBe('0x')
+    expect(combineSignatures('0.1.3', [], [])).toBe('0x')
   })
 })
 
