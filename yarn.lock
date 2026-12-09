@@ -4840,9 +4840,9 @@
     "@netlify/local-functions-proxy-win32-x64" "1.1.1"
 
 "@netlify/open-api@^2.65.0":
-  version "2.66.0"
-  resolved "https://registry.yarnpkg.com/@netlify/open-api/-/open-api-2.66.0.tgz#8432640e876b966fc8708473d8a0cccbf7515d91"
-  integrity sha512-iwpvnlL2N4PNa0iR5Qfy8dUwHdgUWbthrimG3dKQg8VS3+XxLg4G2axzcxJOvdgDNIOS1BKTjhlHMarq0SMKVA==
+  version "2.65.0"
+  resolved "https://registry.yarnpkg.com/@netlify/open-api/-/open-api-2.65.0.tgz#f0923e3c1955feb0bc62ea4b2a64a48a2c813426"
+  integrity sha512-xgQodcpnNexgLBY6z88jN5j4c3FTx+xboeB//E2MX2vcbrj9WkkX/Mre227q3fb9WQgpEIhB5W4HVVEfJCVFmw==
 
 "@netlify/opentelemetry-utils@^4.0.1":
   version "4.0.1"
