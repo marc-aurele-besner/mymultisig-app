@@ -16840,9 +16840,9 @@ requires-port@^1.0.0:
   integrity sha512-KigOCHcocU3XODJxsu8i/j8T9tzT4adHiecwORRQ0ZZFcp7ahwXuRU1m+yuO90C5ZUyGeGfocHDI14M3L3yDAQ==
 
 resend@^6.17.2:
-  version "6.42.0"
-  resolved "https://registry.yarnpkg.com/resend/-/resend-6.42.0.tgz#bed81c5c792daf51364781702c3973a1413d46bd"
-  integrity sha512-MYvFgBHSIIyRcPzHGGenvSsGlwmhU24bYwgipz/SKeOBLIiTWeTojxtFWxev83rKE6x5Zj+TDbk/cZLJDmRrzQ==
+  version "6.43.0"
+  resolved "https://registry.yarnpkg.com/resend/-/resend-6.43.0.tgz#e757d6e589734d3fae95a8af4d19d6dda91bae0d"
+  integrity sha512-Ft1H/9pmuI3yvXZWNo45lre69Uwh3sWdDatApZ97nmVQZU5b4zxUaoXC0Y6/Ta+mrmASZaLDSwT0kO3ijRDDkQ==
   dependencies:
     postal-mime "2.7.6"
     standardwebhooks "1.1.1"
