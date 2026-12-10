@@ -34,6 +34,22 @@ const nextConfig = {
     { source: '/useYourMultiSig', destination: '/open-multisig', permanent: true },
     { source: '/importMultiSig', destination: '/import-multisig', permanent: true }
   ],
+  // Edge-cache the static home page so visitors do not wait on a cold Next.js
+  // function. Netlify-CDN-Cache-Control only applies to Netlify's CDN, so the
+  // browser-facing Cache-Control is untouched. A new deploy invalidates the
+  // edge cache automatically. Only '/' is listed: nothing user- or chain-
+  // dependent may be cached here.
+  headers: async () => [
+    {
+      source: '/',
+      headers: [
+        {
+          key: 'Netlify-CDN-Cache-Control',
+          value: 'public, max-age=300, stale-while-revalidate=86400'
+        }
+      ]
+    }
+  ],
   // mymultisig-contract ships its constants as raw .ts
   transpilePackages: ['mymultisig-contract'],
   webpack: (config) => {
