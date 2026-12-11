@@ -14980,9 +14980,9 @@ neo-async@^2.6.2:
   integrity sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==
 
 netlify-cli@^27.0.0:
-  version "27.23.1"
-  resolved "https://registry.yarnpkg.com/netlify-cli/-/netlify-cli-27.23.1.tgz#08ba3d92e9c8dae20bda0de58413971ada7ec63d"
-  integrity sha512-w2Dhd4j5G6xvOqVUCUAl4fJikj8Iy8vx0rM9zqMlLej9jqgvSumBETkrJYhasnhX5V//fxjACijeIRyLUHtZKg==
+  version "27.25.0"
+  resolved "https://registry.yarnpkg.com/netlify-cli/-/netlify-cli-27.25.0.tgz#a27dff833452c4cda63a60532d8ea325517692ee"
+  integrity sha512-q0sYY52mkETnUt51rVs+R6aaBOpvAD2Ends4qyXuxv3Q3W1/kOzcl2WcS+6TxIZzD05p4aCN8PHqVkqJuGrP1w==
   dependencies:
     "@fastify/static" "^10.0.0"
     "@inquirer/prompts" "^8.7.2"
