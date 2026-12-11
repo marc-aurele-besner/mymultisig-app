@@ -50,6 +50,18 @@ const nextConfig = {
       ]
     }
   ],
+  // Build tools that Next's server trace pulls into the Netlify function
+  // (storybook, next-pwa, netlify-cli and ts-jest dev dependencies). Nothing
+  // the app runs at request time loads them.
+  outputFileTracingExcludes: {
+    '*': [
+      'node_modules/webpack/**',
+      'node_modules/@esbuild/**',
+      'node_modules/esbuild/**',
+      'node_modules/terser/**',
+      'node_modules/uglify-js/**'
+    ]
+  },
   // mymultisig-contract ships its constants as raw .ts
   transpilePackages: ['mymultisig-contract'],
   webpack: (config) => {
