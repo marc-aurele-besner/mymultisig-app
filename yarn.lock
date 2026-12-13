@@ -7156,9 +7156,9 @@
   integrity sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==
 
 "@storybook/addon-a11y@^11.0.0":
-  version "11.0.4"
-  resolved "https://registry.yarnpkg.com/@storybook/addon-a11y/-/addon-a11y-11.0.4.tgz#7a44c56403d6b52eb53c5b2575c64c7ac7447c11"
-  integrity sha512-8xfQd7OPnVwWCCWOaGKn3vkIHttHJZ9Y+5Vbq16yxNcQ6IV9jhiAmvnni6kMSki+EfvDSA8q3GdeibmhplpFWA==
+  version "11.0.5"
+  resolved "https://registry.yarnpkg.com/@storybook/addon-a11y/-/addon-a11y-11.0.5.tgz#2b6452a5a157685ef8703eeb6ed0c5c413a3a83d"
+  integrity sha512-8jO/Y4x1JMP+gEIFRFx+dus85Iq1Jf/bPrdK8YvO3a1Hk/bhDBd2fR8cQX78kG3KeHMKNdaWCSA5Mw8n4KaMqQ==
   dependencies:
     axe-core "^4.2.0"
 
