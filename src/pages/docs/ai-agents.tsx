@@ -52,7 +52,8 @@ const Page: React.FC = () => {
         }}
         related={[
           { title: 'Propose, sign, and execute transactions', href: '/docs/propose-sign-execute' },
-          { title: 'Create a multisig', href: '/docs/create-a-multisig' }
+          { title: 'Multisig wallets for AI agents', href: '/use-cases/ai-agent-wallet' },
+          { title: 'REST API reference', href: '/docs/api-reference' }
         ]}
       >
         <GuideSection title='How the agent gets its powers'>

@@ -46,7 +46,8 @@ const Page: React.FC = () => {
         }}
         related={[
           { title: 'Create a multisig', href: '/docs/create-a-multisig' },
-          { title: 'What is a multisig?', href: '/docs/what-is-a-multisig' }
+          { title: 'Multisig nonces and the request queue', href: '/docs/multisig-nonce-and-queue' },
+          { title: 'Contract errors and their fixes', href: '/docs/contract-errors' }
         ]}
       >
         <GuideSection title='How approval works'>

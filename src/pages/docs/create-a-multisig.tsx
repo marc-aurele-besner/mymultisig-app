@@ -61,7 +61,8 @@ const Page: React.FC = () => {
         }}
         related={[
           { title: 'Propose, sign, and execute transactions', href: '/docs/propose-sign-execute' },
-          { title: 'What is a multisig?', href: '/docs/what-is-a-multisig' }
+          { title: 'Simple or Extended wallet: which to choose', href: '/docs/simple-vs-extended' },
+          { title: 'Multisig threshold calculator', href: '/multisig-threshold-calculator' }
         ]}
       >
         <GuideSection title='Before you start'>
