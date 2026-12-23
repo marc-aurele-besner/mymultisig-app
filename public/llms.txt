@@ -1,6 +1,6 @@
 # MyMultiSig
 
-> MyMultiSig (https://mymultisig.app) is an open-source multi-signature smart-contract wallet for EVM chains (Ethereum, Sepolia, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain, Gnosis). A wallet has a set of owners and a threshold: a transaction executes on-chain only once `threshold` owners have signed it. Owners sign off-chain (EIP-712); the app stores the queue of pending requests and any owner can execute once enough signatures are collected.
+> MyMultiSig (https://mymultisig.app) is an open-source, non-custodial multi-signature smart-contract wallet for EVM chains. It is live on the Sepolia testnet; Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis are planned. The contracts have not been professionally audited. A wallet has a set of owners and a threshold: a transaction executes on-chain only once `threshold` owners have signed it. Owners sign off-chain (EIP-712); the app stores the queue of pending requests and any owner can execute once enough signatures are collected.
 
 Key facts for agents:
 
@@ -53,7 +53,40 @@ Key facts for agents:
 - [Import an existing multisig](https://mymultisig.app/docs/import-a-multisig): add a deployed wallet by address.
 - [Manage a multisig with AI agents](https://mymultisig.app/docs/ai-agents): API keys, MCP server, CLI and SDK.
 - [Get started](https://mymultisig.app/get-started): checklist from connecting a wallet to the first executed transaction.
-- [Supported networks](https://mymultisig.app/networks): every chain with a factory, mainnets and testnets.
+- [Networks](https://mymultisig.app/networks): where a factory is live, its address, and which networks are planned.
+- [All reference articles in one file](https://mymultisig.app/llms-full.txt): the articles below as Markdown.
+
+### Run a wallet
+
+- [Nonces and the request queue](https://mymultisig.app/docs/multisig-nonce-and-queue): why executing or cancelling one request cancels others.
+- [Add, remove or replace owners](https://mymultisig.app/docs/manage-owners-and-threshold): the four owner actions and the safe order to do them in.
+- [An owner lost their key](https://mymultisig.app/docs/lost-owner-key): which setups survive it and how to replace the owner.
+- [Simple or Extended](https://mymultisig.app/docs/simple-vs-extended): features of each wallet type.
+- [Threshold calculator](https://mymultisig.app/multisig-threshold-calculator): keys you can lose, keys an attacker needs, and the odds of both.
+
+### Protect it
+
+- [Custody, audits and trust](https://mymultisig.app/docs/security-model): what the project can and cannot do, known limits of version 0.5.0, and what happens if the site goes offline.
+- [Timelock, guard and allowlist](https://mymultisig.app/docs/timelock-guard-allowlist): onchain controls of Extended wallets.
+- [Daily spending limits](https://mymultisig.app/docs/spending-limits): how they work and why to leave them off on 0.5.0 wallets.
+- [Session keys](https://mymultisig.app/docs/session-keys): temporary signers with limits on contracts, functions, time and native coin.
+
+### Build on it
+
+- [EIP-712 signatures](https://mymultisig.app/docs/eip-712-signatures): struct fields per wallet version, domain and verification.
+- [Sign messages with EIP-1271](https://mymultisig.app/docs/eip-1271-message-signing)
+- [ERC-4337](https://mymultisig.app/docs/erc-4337-multisig): UserOperations, bundlers and paymasters.
+- [TypeScript SDK](https://mymultisig.app/docs/typescript-sdk)
+- [Contract errors](https://mymultisig.app/docs/contract-errors): every custom error with its 4-byte selector, meaning and fix.
+- [REST API reference](https://mymultisig.app/docs/api-reference): endpoints, scopes and access.
+
+### Use cases
+
+- [All use cases](https://mymultisig.app/use-cases): [DAO treasury](https://mymultisig.app/use-cases/dao-treasury), [startup](https://mymultisig.app/use-cases/startup-treasury), [AI agent](https://mymultisig.app/use-cases/ai-agent-wallet), [family or friends](https://mymultisig.app/use-cases/shared-family-wallet), [smart contract admin](https://mymultisig.app/use-cases/contract-admin).
+
+### Compare
+
+- [All comparisons](https://mymultisig.app/compare): [MyMultiSig vs Safe](https://mymultisig.app/compare/safe), [multisig vs MPC](https://mymultisig.app/compare/mpc-wallet), [multisig vs a hardware wallet](https://mymultisig.app/compare/single-key-wallet).
 
 ## Product pages
 
@@ -68,7 +101,9 @@ Key facts for agents:
 - **Do all owners have to approve?** No. Only as many as the wallet's threshold, for example 2 of 3.
 - **Is it audited?** No. The contracts are open source but have not been professionally audited.
 - **Does it cost anything?** The app is free to use. You pay the network's fee (gas) to create the wallet and to send each approved transaction.
-- **Networks:** Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis, plus testnets (practice networks with free coins) such as Sepolia.
+- **Networks:** live on Sepolia, a testnet with free coins. Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis are planned. Current state: https://mymultisig.app/networks.
+- **Can the project move or freeze my funds?** No. Each wallet is a standalone contract with no admin key and no upgrade path.
+- **What if an owner loses their key?** The wallet works as long as the other owners can reach the threshold. A 2-of-3 survives one lost key; a 2-of-2 does not.
 - **Glossary:** plain definitions of wallet, key, network, native coin, gas, signature, onchain, owner, threshold, execute and testnet are at https://mymultisig.app/docs#glossary.
 
 ## Source
