@@ -1,7 +1,7 @@
 import { BaseError, ContractFunctionRevertedError } from 'viem'
 
 // Friendly copy for the MyMultiSig / MyMultiSigExtended / factory custom errors.
-const ERROR_MESSAGES: Record<string, string> = {
+export const ERROR_MESSAGES: Record<string, string> = {
   NotOwner: 'The connected wallet is not an owner of this multisig.',
   InvalidOwner: 'One of the signatures does not come from a current owner.',
   InvalidSignatures: 'The collected signatures do not satisfy the threshold.',
@@ -12,6 +12,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   CannotRemoveOwnerBelowThreshold: 'Removing this owner would leave fewer owners than the threshold.',
   ThresholdMustBeGreaterThanZero: 'The threshold must be at least 1.',
   ThresholdMustBeLessOrEqualToOwnerCount: 'The threshold cannot exceed the number of owners.',
+  OwnerToRemoveMustBeOwner: 'The address to remove is not a current owner.',
   OldOwnerMustBeOwner: 'The address to replace is not a current owner.',
   NewOwnerMustNotBeOwner: 'The replacement address is already an owner.',
   NewOwnerMustNotBeZero: 'The replacement address cannot be the zero address.',
@@ -40,6 +41,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   AlreadyScheduled: 'This transaction is already scheduled.',
   NotScheduled: 'This transaction was never scheduled (or was already cancelled).',
   ScheduleExpired: 'The scheduled transaction expired (validUntil passed) before it was executed.',
+  ScheduleNonceNotCurrent: 'A scheduled transaction must be signed for the wallet’s current nonce.',
   NotSensitive: 'This call is not sensitive; execute it directly instead of scheduling it.',
   ZeroDelayForSensitive: 'The timelock is disabled; set a delay before scheduling.',
   DelayTooLong: 'The requested timelock delay exceeds the maximum the wallet accepts.',
@@ -48,6 +50,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   TargetNotAllowed: 'The target address is not on the wallet’s allowlist.',
   TargetIsZeroAddress: 'The target cannot be the zero address.',
   DailySpendingLimitExceeded: 'This transfer exceeds what remains of the owner’s daily spending allowance.',
+  AllowanceDataNotAllowed: 'A daily allowance only sends the native coin; calls with data need the full threshold.',
+  AllowanceSelfCallNotAllowed: 'A daily allowance cannot call the wallet itself.',
+  AllowanceTargetNotAllowed: 'A daily allowance cannot pay a module or the ERC-4337 EntryPoint.',
   AllowanceLimitNotSet: 'The connected owner has no daily spending allowance on this wallet.',
   AllowanceRequiresSingleSigner: 'Allowance transfers take exactly one signature, from the sending owner.',
   ModuleAlreadyEnabled: 'This module is already enabled.',
@@ -59,6 +64,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   InvalidModuleOperation: 'Modules may only CALL, or DELEGATECALL into the wallet itself.',
   NotEntryPoint: 'Only the ERC-4337 EntryPoint can call this function.',
   InvalidNonce: 'The transaction nonce does not match the wallet’s current nonce.',
+  ArrayLengthMismatch: 'The batch lists have different lengths; each call needs a target, value, data and gas.',
+  TxSuccessRequired:
+    'The inner call failed without a reason, and the wallet is set to revert in that case. The nonce was not used, so the signatures stay valid.',
+  ReentrancyGuardReentrantCall: 'A contract tried to call back into the wallet during an execution.',
   BatchCallFailed: 'A step of the atomic batch failed, so the whole batch reverted.',
   MessageNotSigned: 'This message was never signed by the wallet.',
   // EntryPoint v0.7 custom errors (the bundler surfaces these when the
