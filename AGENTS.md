@@ -37,20 +37,23 @@ yarn build            # production build (next build --webpack)
 yarn storybook        # Storybook on port 6006
 yarn packages:build   # build sdk -> mcp -> cli
 yarn packages:test    # vitest in sdk, mcp, cli
+yarn test:factory     # vitest for the in-app factory deployment
+yarn artifacts:factory <tag|commit>  # rebuild the factory bytecode from mymultisig-contract (Node 22+)
 ```
 
 Serve a finished build with `npx next start`, not `yarn start` (`yarn start` runs `start.sh`, which pulls, installs and builds).
 
 ## Verifying a change
 
-Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) runs the first four steps below on every pull request.
+Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) runs `yarn test:factory` and the first three steps below on every pull request.
 
 1. `yarn packages:build` and `yarn packages:test` — required whenever `packages/` or protocol code changes.
 2. `diff -r plugins/mymultisig/skills plugins/mymultisig-skills/skills` — must print nothing.
 3. `yarn build` — the main gate; it type-checks the app.
-4. `npx tsc --noEmit` — type check of the app alone.
-5. `npx eslint <changed files>` — lint-staged runs `eslint --fix` on staged `src/**` files at commit time.
-6. `yarn workspace mymultisig-sdk typecheck` (or `mymultisig-mcp`, `mymultisig-cli`) — type check of one package.
+4. `yarn test:factory` — required when the in-app factory deployment changes.
+5. `npx tsc --noEmit` — type check of the app alone.
+6. `npx eslint <changed files>` — lint-staged runs `eslint --fix` on staged `src/**` files at commit time.
+7. `yarn workspace mymultisig-sdk typecheck` (or `mymultisig-mcp`, `mymultisig-cli`) — type check of one package.
 
 Known gaps: `yarn prettier` already reports unformatted files on `main`, and `npx jest` is not wired into CI (the only Jest-style test is `src/utils/formatNativeAmount.test.ts`). Do not reformat untouched files. Compare against `origin/main` before blaming your change for a failure there.
 
