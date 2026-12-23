@@ -9,6 +9,7 @@ import ConnectedWallet from './ConnectedWallet'
 import HeroQuorum from './HeroQuorum'
 import Term from '../common/Term'
 import useConnectModal from '../../states/connectModal'
+import { liveNetworkNames, plannedNetworkNames } from '../../constants/liveNetworks'
 import { AddIcon, ArrowForwardIcon, CheckIcon, WalletIcon, ExternalLinkIcon } from '../icons/ChakraIcons'
 
 const GITHUB_APP_URL = 'https://github.com/marc-aurele-besner/mymultisig-app'
@@ -112,7 +113,7 @@ export const faqItems = [
   },
   {
     q: 'Which networks does MyMultiSig support?',
-    a: 'Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis, plus their testnets (practice networks with free coins) such as Sepolia. The same open-source contract is deployed on every network.'
+    a: `You can create a wallet on ${liveNetworkNames} today. Planned networks: ${plannedNetworkNames}. The app can already connect to those, but the project has not deployed its contracts there yet.`
   },
   {
     q: 'Does approving a transaction cost gas (a network fee)?',
@@ -121,6 +122,14 @@ export const faqItems = [
   {
     q: 'Can an AI agent use a MyMultiSig wallet?',
     a: 'Yes. Claude, Cursor or any MCP client can check balances, propose transactions and approve as an owner through the MyMultiSig MCP server, CLI, SDK or a scoped API key. The approval rule is built into the wallet itself, so an agent cannot move funds alone.'
+  },
+  {
+    q: 'What happens if an owner loses their key?',
+    a: 'The wallet keeps working as long as the remaining owners can reach the threshold. A 2-of-3 wallet survives one lost key, and the other two owners can replace it. A 2-of-2 wallet does not: its funds would be stuck.'
+  },
+  {
+    q: 'Can MyMultiSig access or freeze my funds?',
+    a: 'No. It is non-custodial: each wallet is a contract that only its owners control, with no admin key and no upgrade path. The site stores the queue of requests and signatures, not keys or funds.'
   },
   {
     q: 'Is the project audited?',
@@ -176,8 +185,8 @@ const Welcome: React.FC = () => {
               funds. It is not a place to earn interest.
             </p>
             <p className="mt-1.5 text-muted-foreground">
-              Example: two co-founders make a 2-of-2 wallet. Either one can propose a payment, and it only goes out
-              once both have approved.
+              Example: three co-founders make a 2-of-3 wallet. Any one can propose a payment, it goes out once two
+              have approved, and one lost key does not lock them out.
             </p>
           </motion.div>
           <motion.div
@@ -339,6 +348,21 @@ const Welcome: React.FC = () => {
             Want more detail?{' '}
             <Link href="/docs/what-is-a-multisig" className="text-primary underline-offset-4 hover:underline">
               Read the full multisig guide
+            </Link>
+            , see{' '}
+            <Link href="/use-cases" className="text-primary underline-offset-4 hover:underline">
+              what people use it for
+            </Link>
+            , try the{' '}
+            <Link
+              href="/multisig-threshold-calculator"
+              className="text-primary underline-offset-4 hover:underline"
+            >
+              threshold calculator
+            </Link>
+            , check how it{' '}
+            <Link href="/compare" className="text-primary underline-offset-4 hover:underline">
+              compares
             </Link>{' '}
             or browse{' '}
             <Link href="/docs" className="text-primary underline-offset-4 hover:underline">

@@ -9,7 +9,7 @@ const Page: React.FC = () => {
 export async function getStaticProps() {
   return {
     props: {
-      title: 'Create a multisig wallet on Ethereum and EVM · MyMultiSig',
+      title: 'Create a multisig wallet on EVM networks · MyMultiSig',
       description:
         'Deploy a new multisig wallet on Ethereum or any supported EVM network. Choose the owners, set the approval threshold, and create your shared wallet in minutes.',
       path: '/create-multisig'

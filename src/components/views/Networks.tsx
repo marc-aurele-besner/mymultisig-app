@@ -4,9 +4,20 @@ import { motion } from 'framer-motion'
 import { AddIcon, ExternalLinkIcon } from '../icons/ChakraIcons'
 import NetworkIcon from '../icons/NetworkIcon'
 import PageHero from '../layout/PageHero'
+import AddressRow from '../common/AddressRow'
 import TestnetFaucet from '../common/TestnetFaucet'
 import networks, { DEFAULT_CHAIN } from '../../constants/networks'
+import {
+  factoryAddressOn,
+  hasLiveMainnet,
+  isRetiredChain,
+  liveNetworks,
+  otherTestnets,
+  plannedNetworks
+} from '../../constants/liveNetworks'
+import { getNetworkStatus } from '../../constants/networkStatus'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -26,7 +37,7 @@ const itemVariants = {
 }
 
 const mainnets = networks.filter((chain) => !chain.testnet)
-const testnets = networks.filter((chain) => chain.testnet)
+const testnets = networks.filter((chain) => chain.testnet && !isRetiredChain(chain.id))
 
 const requestNetworkUrl =
   'https://github.com/marc-aurele-besner/mymultisig-app/issues/new' +
@@ -38,10 +49,7 @@ const requestNetworkUrl =
 // Testnets grouped under the mainnet they belong to. A testnet shares its
 // mainnet's mark, so the hero shows each mark once and names the testnets.
 const TESTNETS_OF: Record<number, number[]> = {
-  1: [11155111, 5],
-  137: [80001],
-  10: [420],
-  42161: [421613],
+  1: [11155111],
   43114: [43113],
   56: [97],
   100: [10200]
@@ -58,7 +66,7 @@ const families = mainnets.map((chain) => ({
 const NetworkFamilies: React.FC = () => (
   <ul
     className='flex flex-col rounded-xl border border-border bg-card p-2 shadow-[0_0_80px_-24px] shadow-primary/25'
-    aria-label='Supported networks and their testnets'
+    aria-label='Networks and their status'
   >
     {families.map(({ chain, testnets: family }, index) => (
       <motion.li
@@ -73,14 +81,23 @@ const NetworkFamilies: React.FC = () => (
         </span>
         <span className='min-w-0 flex-1 truncate text-sm font-semibold text-foreground'>{chain.name}</span>
         <span className='flex flex-wrap justify-end gap-1'>
-          {family.map((testnet) => (
-            <span
-              key={testnet.id}
-              className='rounded-full border border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground'
-            >
-              {testnet.name.replace(chain.name, '').trim() || testnet.name}
-            </span>
-          ))}
+          {[chain, ...family]
+            .filter((item) => item === chain || getNetworkStatus(item.id) === 'active')
+            .map((item) => {
+              const live = getNetworkStatus(item.id) === 'active'
+              return (
+                <span
+                  key={item.id}
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 font-mono text-[10px]',
+                    live ? 'border-primary/50 text-primary' : 'border-border text-muted-foreground'
+                  )}
+                >
+                  {item === chain ? '' : `${item.name} `}
+                  {live ? 'live' : 'planned'}
+                </span>
+              )
+            })}
         </span>
       </motion.li>
     ))}
@@ -105,6 +122,12 @@ const NetworkGrid: React.FC<{ chains: typeof networks }> = ({ chains }) => (
         <p className="text-sm text-muted-foreground">
           Native currency: <span className="font-mono text-xs">{chain.nativeCurrency.symbol}</span>
         </p>
+        {liveNetworks.includes(chain) && factoryAddressOn(chain.id) != null && (
+          <div className="text-sm text-muted-foreground">
+            Wallet factory
+            <AddressRow full address={factoryAddressOn(chain.id) as string} />
+          </div>
+        )}
         {chain.blockExplorers?.default && (
           <a
             href={chain.blockExplorers.default.url}
@@ -126,12 +149,17 @@ const Networks: React.FC = () => {
     <div className="flex w-full flex-col gap-10 md:gap-12">
       <PageHero
         eyebrow="SUPPORTED NETWORKS"
-        title={`One multisig, ${mainnets.length} EVM mainnets`}
+        title={
+          hasLiveMainnet
+            ? `Live on ${liveNetworks.length} EVM networks`
+            : `Live on ${liveNetworks.map((chain) => chain.name).join(', ')}, mainnets next`
+        }
         lead={
           <>
-            MyMultiSig deploys the same open-source contract on every supported network, so a wallet works the same
-            way on Ethereum as it does on Polygon, Arbitrum, or Gnosis. Testnets are first-class: try the full
-            create, sign, and execute flow with free test funds before committing real assets.
+            A wallet can be created wherever the MyMultiSig factory contract is deployed. Today that is{' '}
+            {liveNetworks.map((chain) => chain.name).join(', ')}
+            {hasLiveMainnet ? '' : ', a testnet where coins are free'}. {plannedNetworks.length} more networks are
+            planned. The wallet contract is the same everywhere.
           </>
         }
         actions={
@@ -159,21 +187,41 @@ const Networks: React.FC = () => {
       >
         <motion.section variants={itemVariants} className="flex flex-col gap-4">
           <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
-            Mainnets ({mainnets.length})
+            Live now ({liveNetworks.length})
           </h2>
-          <NetworkGrid chains={mainnets} />
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            The factory is deployed, so you can create and use a multisig today. New here? Start on{' '}
+            {DEFAULT_CHAIN.name}: a testnet is a practice copy of a network whose coins have no value and are handed out
+            for free by faucets.
+          </p>
+          <TestnetFaucet chainId={DEFAULT_CHAIN.id} className="max-w-2xl" />
+          <NetworkGrid chains={liveNetworks} />
         </motion.section>
 
         <motion.section variants={itemVariants} className="flex flex-col gap-4">
           <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
-            Testnets ({testnets.length})
+            Planned ({plannedNetworks.length})
           </h2>
           <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            A testnet is a practice copy of a network. It runs the same contracts, but its coins have no value and
-            are handed out for free by faucets, so a mistake costs nothing. New here? Start on {DEFAULT_CHAIN.name}.
+            The app can connect to these networks, but the project has not deployed its factory there yet. A
+            professional audit comes before any mainnet release. See{' '}
+            <Link href="/docs/security-model" className="text-primary underline-offset-4 hover:underline">
+              custody, audits and trust
+            </Link>
+            .
           </p>
-          <TestnetFaucet chainId={DEFAULT_CHAIN.id} className="max-w-2xl" />
-          <NetworkGrid chains={testnets} />
+          <NetworkGrid chains={plannedNetworks} />
+        </motion.section>
+
+        <motion.section variants={itemVariants} className="flex flex-col gap-4">
+          <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
+            Other testnets ({otherTestnets.length})
+          </h2>
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            Selectable in the app, with no factory from the project. You can deploy one yourself from the network
+            selector.
+          </p>
+          <NetworkGrid chains={otherTestnets} />
         </motion.section>
       </motion.div>
 
