@@ -4,6 +4,7 @@ import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { MultiSig, WalletType } from '../models/MultiSigs'
 import { resolveOwnerCalls, takesPrevOwner, withOwnerCalls } from '@mymultisig/protocol'
 import { gteVersion, hasUnrestrictedAllowance } from './contractVersions'
+import { UNKNOWN_MODULE_MESSAGE, isKnownModule, moduleAckToken } from './moduleSafety'
 
 // Every admin operation is an onlyThis function: the multisig calls itself, so
 // these are encoded as self-call requests and go through the normal
@@ -89,6 +90,11 @@ export type AdminActionContext = {
   walletVersion?: string
   // getOwners() in on-chain order; needed for prevOwner on 0.5.3 wallets.
   owners?: readonly string[]
+  // The wallet's chain; picks the known module list.
+  chainId?: number
+  // moduleAckToken() of the module the user acknowledged enabling although it
+  // is not known; '' or undefined when the override is not ticked.
+  moduleAck?: string
 }
 
 export type AdminRequest = {
@@ -510,10 +516,12 @@ export const ADMIN_ACTIONS: AdminActionDefinition[] = [
     fields: [{ key: 'module', label: 'Module', placeholder: 'Module address (0x...)', kind: 'address' }],
     describe: (v) => `Enable module ${v.module} (bypasses the signature threshold)`,
     buildArgs: (v) => [v.module],
-    validate: (v) => {
+    validate: (v, d) => {
       if (!isAddress(v.module)) return 'Enter a valid module address'
       if (v.module.toLowerCase() === ZERO_ADDRESS) return 'The wallet rejects the zero address as a module'
-      return null
+      if (isKnownModule(d.chainId, v.module)) return null
+      const required = moduleAckToken(d.chainId, d.walletAddress ?? '', [v.module])
+      return d.moduleAck === required ? null : UNKNOWN_MODULE_MESSAGE
     }
   },
   {

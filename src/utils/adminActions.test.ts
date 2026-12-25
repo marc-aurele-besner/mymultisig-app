@@ -9,6 +9,10 @@ import {
   decodeSelfCall,
   validateAdminAction
 } from './adminActions'
+import { SESSION_KEY_MODULE_ADDRESS } from '../constants/abi/sessionKeyModule'
+import { KNOWN_MODULES } from '../constants/knownModules'
+import networks from '../constants/networks'
+import { UNKNOWN_MODULE_MESSAGE, enabledModules, isKnownModule, keepModuleAck, moduleAckToken } from './moduleSafety'
 
 const abi = MyMultiSigExtended as Abi
 const WALLET = '0x1111111111111111111111111111111111111111'
@@ -124,5 +128,77 @@ describe('owner changes across the prevOwner cutoff', () => {
     expect(
       validateAdminAction(removeOwner, values, ctx({ ...base, walletVersion: '0.5.3', owners: [WALLET, CAROL] }))
     ).toMatch(/not an owner/)
+  })
+})
+
+describe('enableModule known module list', () => {
+  const enableModule = action('enableModule')
+  const CHAIN = 11155111
+  const UNLISTED_CHAIN = 31337
+  const UNKNOWN = '0x3333333333333333333333333333333333333333'
+  const check = (module: string, over: Partial<AdminActionContext> = {}) =>
+    validateAdminAction(enableModule, { module }, ctx({ chainId: CHAIN, ...over }))
+  const ackFor = (module: string) => moduleAckToken(CHAIN, WALLET, [module])
+
+  it('passes a known address without the override', () => {
+    expect(check(SESSION_KEY_MODULE_ADDRESS)).toBeNull()
+    expect(check(SESSION_KEY_MODULE_ADDRESS.toLowerCase())).toBeNull()
+  })
+
+  it('lists the session-key module on every network the app supports', () => {
+    for (const chain of networks) expect(isKnownModule(chain.id, SESSION_KEY_MODULE_ADDRESS)).toBe(true)
+    expect(Object.keys(KNOWN_MODULES)).toHaveLength(networks.length)
+  })
+
+  it('refuses an unknown address without the override and passes it with it', () => {
+    expect(check(UNKNOWN)).toBe(UNKNOWN_MODULE_MESSAGE)
+    expect(check(UNKNOWN, { moduleAck: ackFor(UNKNOWN) })).toBeNull()
+  })
+
+  it('clears the override when the address changes', () => {
+    const other = '0x4444444444444444444444444444444444444444'
+    expect(check(other, { moduleAck: ackFor(UNKNOWN) })).toBe(UNKNOWN_MODULE_MESSAGE)
+    const cleared = keepModuleAck(ackFor(UNKNOWN), ackFor(other))
+    expect(cleared).toBe('')
+    // Going back to the first address asks again.
+    expect(check(UNKNOWN, { moduleAck: keepModuleAck(cleared, ackFor(UNKNOWN)) })).toBe(UNKNOWN_MODULE_MESSAGE)
+  })
+
+  it('treats the same address on another chain as unknown', () => {
+    expect(isKnownModule(UNLISTED_CHAIN, SESSION_KEY_MODULE_ADDRESS)).toBe(false)
+    expect(check(SESSION_KEY_MODULE_ADDRESS, { chainId: UNLISTED_CHAIN })).toBe(UNKNOWN_MODULE_MESSAGE)
+    expect(check(SESSION_KEY_MODULE_ADDRESS, { chainId: undefined })).toBe(UNKNOWN_MODULE_MESSAGE)
+    // An override given on one chain does not carry over.
+    expect(check(UNKNOWN, { chainId: UNLISTED_CHAIN, moduleAck: ackFor(UNKNOWN) })).toBe(UNKNOWN_MODULE_MESSAGE)
+  })
+
+  it('refuses the zero address even with the override', () => {
+    const zero = '0x0000000000000000000000000000000000000000'
+    expect(check(zero, { moduleAck: ackFor(zero) })).toMatch(/zero address/)
+  })
+
+  it('finds enableModule in calldata written with uppercase hex digits', () => {
+    const upper = (data: string) => `0x${data.slice(2).toUpperCase()}`
+    const enable = encodeFunctionData({ abi, functionName: 'enableModule', args: [UNKNOWN] })
+    const batches = (['multiRequest', 'multiRequestStrict'] as const).map((functionName) =>
+      encodeFunctionData({ abi, functionName, args: [[WALLET], [0n], [enable], [75000n]] })
+    )
+
+    for (const data of [enable, ...batches]) {
+      expect(enabledModules([{ to: WALLET, data: upper(data) }], WALLET)).toEqual([UNKNOWN])
+    }
+  })
+
+  it('finds enableModule in self-calls, including nested batches', () => {
+    const enable = (module: string) =>
+      encodeFunctionData({ abi, functionName: 'enableModule', args: [module] })
+    const batch = (functionName: 'multiRequest' | 'multiRequestStrict', to: string, data: `0x${string}`) =>
+      encodeFunctionData({ abi, functionName, args: [[to], [0n], [data], [75000n]] })
+
+    expect(enabledModules([{ to: WALLET, data: enable(UNKNOWN) }], WALLET)).toEqual([UNKNOWN])
+    const nested = batch('multiRequest', WALLET, batch('multiRequestStrict', WALLET, enable(UNKNOWN)))
+    expect(enabledModules([{ to: WALLET, data: nested }], WALLET)).toEqual([UNKNOWN])
+    expect(enabledModules([{ to: BOB, data: enable(UNKNOWN) }], WALLET)).toEqual([])
+    expect(enabledModules([{ to: WALLET, data: '0x' }], WALLET)).toEqual([])
   })
 })

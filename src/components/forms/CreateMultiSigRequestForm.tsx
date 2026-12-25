@@ -32,6 +32,7 @@ import { AddIcon, DeleteIcon } from '../icons/ChakraIcons'
 import useContracts from '../../states/contracts'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useWalletType from '../../hooks/useWalletType'
+import useModuleAck from '../../hooks/useModuleAck'
 import useAdvancedFeatures from '../../hooks/useAdvancedFeatures'
 import useEntryPointNonce from '../../hooks/useEntryPointNonce'
 import useBundlerConfig from '../../states/bundlerConfig'
@@ -43,6 +44,8 @@ import truncateAddress from '../../utils/truncateAddress'
 import { signatureCount } from '../../utils/requestSignatures'
 import { walletHref } from '../shell/navigation'
 import { buildRawSignatureFromFunction } from '../../utils/buildFunctionSignature'
+import { enabledModules, isKnownModule } from '../../utils/moduleSafety'
+import UnknownModuleOverride from '../common/UnknownModuleOverride'
 import { isModernWallet } from '../../utils/contractVersions'
 
 interface CreateMultiSigRequestFormProps {
@@ -475,6 +478,20 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
               ? 'The amount exceeds the wallet balance.'
               : null
   const sendAmountMissing = simpleSend && isAddress(steps[0].to) && (!isUint(steps[0].value) || steps[0].value === '0')
+  // Raw calldata or a saved ABI can also enable a module, so every self-call
+  // is decoded and held to the same rule as the admin form.
+  const modulesToEnable = enabledModules(
+    steps.map((s) => ({ to: s.to, data: encodeStepData(s, abiForStep(s)) ?? '0x' })),
+    multiSigAddress
+  )
+  const enablesZeroModule = modulesToEnable.some((m) => /^0x0{40}$/i.test(m))
+  const unknownModules = modulesToEnable.filter((m) => !/^0x0{40}$/i.test(m) && !isKnownModule(chainId, m))
+  const moduleOverride = useModuleAck(chainId, multiSigAddress, unknownModules)
+  const moduleError = enablesZeroModule
+    ? 'The wallet rejects the zero address as a module.'
+    : unknownModules.length > 0 && !moduleOverride.checked
+      ? 'Confirm the unknown module above to sign.'
+      : null
   // Bundler mode is single-step only (the wallet's execute(to,value,data)
   // entry can't carry a multiRequest sequence) and disables EIP-712-only
   // options (validUntil, operation, pinned nonce).
@@ -484,6 +501,7 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
     walletVersion != null &&
     stepData != null &&
     tokenError == null &&
+    moduleError == null &&
     !sendAmountMissing &&
     description.trim() !== '' &&
     expiryValid &&
@@ -1108,6 +1126,13 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
                 </dd>
               </div>
             </dl>
+            {unknownModules.length > 0 && (
+              <UnknownModuleOverride
+                modules={unknownModules}
+                checked={moduleOverride.checked}
+                onChange={moduleOverride.setChecked}
+              />
+            )}
             <div className='flex flex-col gap-1.5 border-t border-border pt-4'>
               {ready && signArgs != null && bundlerModeEffective && entryPoint != null ? (
                 <SignUserOp
@@ -1160,7 +1185,7 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
                             ? ownerCallError
                             : firstInvalidIndex !== -1
                             ? `${isBatch ? `Step ${firstInvalidIndex + 1}` : 'The request'} ${stepError(steps[firstInvalidIndex], firstInvalidIndex)}.`
-                            : 'Add a description so the other owners know what this request does.'}
+                            : (moduleError ?? 'Add a description so the other owners know what this request does.')}
                     </p>
                   </div>
                 </Fragment>
