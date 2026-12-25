@@ -1,4 +1,4 @@
-import { decodeFunctionData, Abi } from 'viem'
+import { decodeFunctionData, encodeFunctionData, Abi } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import {
@@ -6,6 +6,7 @@ import {
   ALLOWLIST_LOCKOUT_MESSAGE,
   AdminActionContext,
   buildAdminRequest,
+  decodeSelfCall,
   validateAdminAction
 } from './adminActions'
 
@@ -88,5 +89,40 @@ describe('setAllowedTarget lockout protection', () => {
     expect(validateAdminAction(disableAllowlist, {}, locked)).toBe(ALLOWLIST_LOCKOUT_MESSAGE)
     expect(validateAdminAction(addOwner, { owner: BOB }, locked)).toBe(ALLOWLIST_LOCKOUT_MESSAGE)
     expect(validateAdminAction(addOwner, { owner: BOB }, ctx())).toBeNull()
+  })
+})
+
+describe('owner changes across the prevOwner cutoff', () => {
+  const CAROL = '0x3333333333333333333333333333333333333333'
+  const owners = [WALLET, BOB, CAROL]
+  const removeOwner = action('removeOwner')
+  const replaceOwner = action('replaceOwner')
+  const data = (version: string, id = removeOwner) =>
+    buildAdminRequest(id, { owner: BOB, oldOwner: BOB, newOwner: WALLET }, ctx({ walletVersion: version, owners }))
+      .data
+
+  it('keeps the published calldata before 0.5.3', () => {
+    expect(data('0.5.2')).toBe(encodeFunctionData({ abi, functionName: 'removeOwner', args: [BOB] }))
+    expect(data('0.5.2', replaceOwner)).toBe(
+      encodeFunctionData({ abi, functionName: 'replaceOwner', args: [BOB, WALLET] })
+    )
+  })
+
+  it('passes the previous owner from 0.5.3 and hides it when decoding', () => {
+    const built = data('0.5.3')
+    expect(built.slice(0, 10)).toBe('0xfbe5ce0a')
+    expect(built.toLowerCase()).toContain(WALLET.slice(2))
+    expect(decodeSelfCall(built)?.args).toEqual([BOB])
+    expect(decodeSelfCall(data('0.5.2'))?.args).toEqual([BOB])
+  })
+
+  it('waits for the version and owners, and refuses a stranger', () => {
+    const values = { owner: BOB }
+    const base = { threshold: 1, ownerCount: 3 }
+    expect(validateAdminAction(removeOwner, values, ctx(base))).toMatch(/version/)
+    expect(validateAdminAction(removeOwner, values, ctx({ ...base, walletVersion: '0.5.3' }))).toMatch(/owners/)
+    expect(
+      validateAdminAction(removeOwner, values, ctx({ ...base, walletVersion: '0.5.3', owners: [WALLET, CAROL] }))
+    ).toMatch(/not an owner/)
   })
 })

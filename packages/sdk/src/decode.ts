@@ -1,7 +1,12 @@
 import { decodeFunctionData, erc20Abi, formatEther, maxUint256, type Abi } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
+import { withOwnerCalls } from './protocol/owners'
+
 type Address = `0x${string}`
+
+// Decodes both the owner-only and the prevOwner forms of the owner calls.
+const walletAbi = withOwnerCalls(MyMultiSigExtended as Abi, 'both')
 
 export type DecodedCall = {
   kind: 'native-transfer' | 'wallet-admin' | 'erc20' | 'contract-call'
@@ -33,6 +38,20 @@ const CONTROL_FUNCTIONS = new Set([
 const stringify = (value: unknown): string =>
   typeof value === 'bigint' ? value.toString() : Array.isArray(value) ? `[${value.map(stringify).join(', ')}]` : String(value)
 
+// Names the arguments of the owner calls, so prevOwner (a list pointer) is not
+// read as the owner being changed.
+const describeArgs = (functionName: string, args: readonly unknown[]): string => {
+  const names =
+    functionName === 'replaceOwner'
+      ? ['prevOwner', 'oldOwner', 'newOwner']
+      : functionName === 'removeOwner' || functionName === 'takeOverOwnership'
+        ? ['prevOwner', 'owner']
+        : null
+  return names != null && args.length === names.length
+    ? args.map((arg, i) => `${names[i]}: ${stringify(arg)}`).join(', ')
+    : args.map(stringify).join(', ')
+}
+
 // Best-effort, offline description of what a request does. Never a substitute
 // for simulating it, but enough to flag the obviously dangerous shapes.
 export const describeCall = (
@@ -55,12 +74,12 @@ export const describeCall = (
 
   if (request.to.toLowerCase() === wallet.toLowerCase()) {
     try {
-      const { functionName, args } = decodeFunctionData({ abi: MyMultiSigExtended as Abi, data: request.data })
+      const { functionName, args } = decodeFunctionData({ abi: walletAbi, data: request.data })
       if (CONTROL_FUNCTIONS.has(functionName))
         warnings.push(`Changes wallet control or security settings (${functionName}).`)
       return {
         kind: 'wallet-admin',
-        summary: `Wallet self-call ${functionName}(${(args ?? []).map(stringify).join(', ')})${valueText}`,
+        summary: `Wallet self-call ${functionName}(${describeArgs(functionName, args ?? [])})${valueText}`,
         functionName,
         args,
         warnings

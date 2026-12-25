@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useAccount, useChainId, useChains, usePublicClient } from 'wagmi'
 import { parseAbi, type Abi } from 'viem'
+import { takesPrevOwner, withOwnerCalls } from '@mymultisig/protocol'
 import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { Button } from '@/components/ui/button'
@@ -45,7 +46,7 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const nativeSymbol = chain?.nativeCurrency.symbol ?? 'ETH'
-  const { multiSigDetails } = useMultiSigDetails(multiSigAddress, address ?? '0x')
+  const { multiSigDetails, onChainOwners } = useMultiSigDetails(multiSigAddress, address ?? '0x')
   const { walletType } = useWalletType(multiSigAddress)
   const { supportsAdvanced, allowedTargetsEnabled, selfAllowedTarget } = useAdvancedFeatures(multiSigAddress)
   const [actionId, setActionId] = useState<string>('')
@@ -60,9 +61,10 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
   // Wallet ABIs HexSelectorInput can name for the user. The base wallet covers
   // every wallet; the Extended ABIs add the 0.5.0-only surface that the
   // timelock-sensitive-selector action is most likely to flip on.
-  const walletAbis: Abi[] = walletType === 'extended'
-    ? [MyMultiSigExtended as Abi, MyMultiSig as Abi]
-    : [MyMultiSig as Abi]
+  const ownerCallShape = takesPrevOwner(multiSigDetails?.version) ? 'prevOwner' : 'owner'
+  const walletAbis: Abi[] = (
+    walletType === 'extended' ? [MyMultiSigExtended as Abi, MyMultiSig as Abi] : [MyMultiSig as Abi]
+  ).map((walletAbi) => withOwnerCalls(walletAbi, ownerCallShape))
 
   const details: AdminActionContext = {
     threshold: multiSigDetails?.threshold ?? 1,
@@ -70,7 +72,8 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
     walletAddress: multiSigAddress,
     allowlistEnabled: supportsAdvanced ? allowedTargetsEnabled : undefined,
     selfAllowed: supportsAdvanced ? selfAllowedTarget : undefined,
-    walletVersion: multiSigDetails?.version
+    walletVersion: multiSigDetails?.version,
+    owners: onChainOwners
   }
   const lockedOut = isLockedOutByAllowlist(details)
   const validationError = action ? validateAdminAction(action, values, details) : null
