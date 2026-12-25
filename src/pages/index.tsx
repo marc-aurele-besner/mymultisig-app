@@ -5,6 +5,7 @@ import { useAccount } from 'wagmi'
 
 import Inbox from '../components/views/Inbox'
 import Welcome, { faqItems } from '../components/views/Welcome'
+import { liveNetworkNames } from '../constants/liveNetworks'
 import useHasMounted from '../hooks/useHasMounted'
 
 const siteUrl = 'https://mymultisig.app'
@@ -48,8 +49,7 @@ const structuredData = {
       applicationSubCategory: 'Multisig wallet',
       operatingSystem: 'Web',
       browserRequirements: 'Requires an Ethereum wallet such as MetaMask, Coinbase Wallet or a WalletConnect wallet.',
-      description:
-        'Open-source multisig wallet for Ethereum and other EVM networks. Owners sign requests offchain (EIP-712) and any owner executes once the approval threshold is met.',
+      description: `Open-source multisig wallet for EVM networks, live on ${liveNetworkNames}. Owners sign requests offchain (EIP-712) and any owner executes once the approval threshold is met.`,
       featureList: [
         'Create a multisig wallet with any set of owners and an approval threshold',
         'Propose transactions and collect gas-free EIP-712 signatures',
@@ -103,9 +103,8 @@ const Page: React.FC = () => {
 export async function getStaticProps() {
   return {
     props: {
-      title: 'MyMultiSig — Open-source EVM Multisig Wallet',
-      description:
-        'Create and manage shared multisig wallets on Ethereum and other EVM networks. Open-source, gas-conscious, and enforced onchain — no single key can move the funds.',
+      title: 'MyMultiSig: open-source multisig wallet for EVM networks',
+      description: `Create a shared crypto wallet that no single key can spend from. Open source, free approvals, built for people and AI agents. Live on ${liveNetworkNames}.`,
       path: '/'
     }
   }

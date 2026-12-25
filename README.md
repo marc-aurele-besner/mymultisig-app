@@ -50,15 +50,11 @@ The safest setup is a threshold the agent can't reach alone. For example, in a 2
 
 ## Supported Networks
 
-- Ethereum: Mainnet, Sepolia, Goerli
-- Polygon: Mainnet, Mumbai
-- Optimism: Mainnet, Goerli
-- Arbitrum: One, Goerli
-- Avalanche: C-Chain, Fuji
-- BNB Chain: Mainnet, Testnet
-- Gnosis: Mainnet, Chiado
+- **Live** (factory deployed): Sepolia testnet
+- **Planned** (selectable, no project factory yet): Ethereum, Polygon, OP Mainnet, Arbitrum One, Avalanche, BNB Smart Chain, Gnosis
+- **Other testnets** (selectable, deploy your own factory): Avalanche Fuji, BNB Smart Chain Testnet, Gnosis Chiado
 
-(Driven by `src/constants/networks.ts` and factory addresses from `mymultisig-contract`.)
+Current state and factory addresses: [mymultisig.app/networks](https://mymultisig.app/networks). Driven by `src/constants/networks.ts` and the factory addresses from `mymultisig-contract`.
 
 ## Tech Stack
 

@@ -33,6 +33,8 @@ interface GuideLayoutProps {
   // Closing call to action: the thing the guide just explained how to do.
   cta?: GuideCta
   related?: RelatedGuide[]
+  // Index the page belongs to; defaults to the guides
+  back?: { label: string; href: string }
   children: React.ReactNode
 }
 
@@ -85,6 +87,7 @@ const GuideLayout: React.FC<GuideLayoutProps> = ({
   updated,
   cta = DEFAULT_CTA,
   related,
+  back = { label: 'All guides', href: '/docs' },
   children
 }) => {
   return (
@@ -92,11 +95,11 @@ const GuideLayout: React.FC<GuideLayoutProps> = ({
       <article className="flex w-full max-w-[760px] flex-col gap-8 py-4 md:py-8">
         <div>
           <Link
-            href="/docs"
+            href={back.href}
             className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
             <ArrowBackIcon boxSize={14} className="shrink-0" />
-            All guides
+            {back.label}
           </Link>
           <p className="mb-3 font-mono text-xs tracking-[0.2em] text-primary">{kicker}</p>
           <h1 className="mb-4 font-display text-3xl font-bold leading-tight tracking-tight text-foreground md:text-4xl">

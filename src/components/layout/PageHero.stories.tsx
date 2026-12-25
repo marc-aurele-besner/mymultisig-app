@@ -17,7 +17,7 @@ export const Basic: StoryFn<typeof PageHero> = (args: React.ComponentProps<typeo
 )
 Basic.args = {
   eyebrow: 'SUPPORTED NETWORKS',
-  title: 'One multisig, 7 EVM mainnets',
+  title: 'Live on Sepolia, mainnets next',
   lead: 'The same open-source contract on every supported network.',
   visual: <div className='h-48 rounded-xl border border-border bg-card' />
 }

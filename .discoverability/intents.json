@@ -1,0 +1,389 @@
+[
+  {
+    "url": "/",
+    "intent": "open-source multisig wallet",
+    "intentType": "commercial",
+    "pageType": "home",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/about",
+    "intent": "who makes MyMultiSig",
+    "intentType": "navigational",
+    "pageType": "company",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/agents",
+    "intent": "multisig MCP server, CLI and API for AI agents",
+    "intentType": "commercial",
+    "pageType": "product",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/compare",
+    "intent": "multisig wallet alternatives",
+    "intentType": "commercial",
+    "pageType": "hub",
+    "skill": "comparison-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/compare/mpc-wallet",
+    "intent": "multisig vs MPC wallet",
+    "intentType": "commercial",
+    "pageType": "comparison",
+    "skill": "comparison-pages",
+    "sources": ["vendor documentation"],
+    "status": "live"
+  },
+  {
+    "url": "/compare/safe",
+    "intent": "MyMultiSig vs Safe",
+    "intentType": "commercial",
+    "pageType": "comparison",
+    "skill": "alternative-pages",
+    "sources": ["docs.safefoundation.org"],
+    "status": "live"
+  },
+  {
+    "url": "/compare/single-key-wallet",
+    "intent": "multisig vs hardware wallet",
+    "intentType": "commercial",
+    "pageType": "comparison",
+    "skill": "comparison-pages",
+    "sources": ["vendor documentation"],
+    "status": "live"
+  },
+  {
+    "url": "/contact",
+    "intent": "contact MyMultiSig",
+    "intentType": "navigational",
+    "pageType": "company",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/create-multisig",
+    "intent": "create a multisig wallet online",
+    "intentType": "transactional",
+    "pageType": "app",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/docs",
+    "intent": "MyMultiSig guides and documentation",
+    "intentType": "navigational",
+    "pageType": "hub",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/ai-agents",
+    "intent": "how to connect an AI agent to a multisig",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/api-reference",
+    "intent": "MyMultiSig REST API endpoints and scopes",
+    "intentType": "informational",
+    "pageType": "reference",
+    "skill": "api-discoverability",
+    "sources": ["public/openapi.json"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/contract-errors",
+    "intent": "MyMultiSig revert reason and error selector lookup",
+    "intentType": "informational",
+    "pageType": "troubleshooting",
+    "skill": "troubleshooting-pages",
+    "sources": ["mymultisig-contract ABI"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/create-a-multisig",
+    "intent": "how to create a multisig",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/eip-1271-message-signing",
+    "intent": "sign a message with a contract wallet, EIP-1271",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "how-to-pages",
+    "sources": ["MyMultiSigExtended.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/eip-712-signatures",
+    "intent": "verify EIP-712 multisig signatures",
+    "intentType": "informational",
+    "pageType": "reference",
+    "skill": "reference-tables",
+    "sources": ["packages/sdk", "MyMultiSig.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/erc-4337-multisig",
+    "intent": "ERC-4337 multisig smart account",
+    "intentType": "informational",
+    "pageType": "reference",
+    "skill": "reference-tables",
+    "sources": ["MyMultiSigExtended.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/import-a-multisig",
+    "intent": "how to import an existing multisig",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/lost-owner-key",
+    "intent": "multisig owner lost their key",
+    "intentType": "informational",
+    "pageType": "troubleshooting",
+    "skill": "problem-solution-pages",
+    "sources": ["MyMultiSig.sol", "MyMultiSigExtended.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/manage-owners-and-threshold",
+    "intent": "how to add, remove or replace a multisig owner",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "how-to-pages",
+    "sources": ["MyMultiSig.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/multisig-nonce-and-queue",
+    "intent": "why was my multisig request cancelled, multisig nonce",
+    "intentType": "informational",
+    "pageType": "troubleshooting",
+    "skill": "troubleshooting-pages",
+    "sources": ["src/lib/api/cascade.ts", "MyMultiSigExtended.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/propose-sign-execute",
+    "intent": "how to propose, sign and execute a multisig transaction",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/security-model",
+    "intent": "is MyMultiSig safe and audited",
+    "intentType": "commercial",
+    "pageType": "trust",
+    "skill": "trust-signals",
+    "sources": ["mymultisig-contract", "SECURITY.md"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/session-keys",
+    "intent": "session keys for a multisig",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "how-to-pages",
+    "sources": ["src/utils/sessionKeys.ts"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/simple-vs-extended",
+    "intent": "MyMultiSig Simple or Extended wallet",
+    "intentType": "commercial",
+    "pageType": "comparison",
+    "skill": "comparison-pages",
+    "sources": ["mymultisig-contract ABI"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/spending-limits",
+    "intent": "multisig daily spending limit",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "how-to-pages",
+    "sources": ["MyMultiSigExtended.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/timelock-guard-allowlist",
+    "intent": "multisig timelock, guard and allowlist",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "how-to-pages",
+    "sources": ["MyMultiSigExtended.sol"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/typescript-sdk",
+    "intent": "create a multisig from TypeScript",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "how-to-pages",
+    "sources": ["packages/sdk"],
+    "status": "live"
+  },
+  {
+    "url": "/docs/what-is-a-multisig",
+    "intent": "what is a multisig",
+    "intentType": "informational",
+    "pageType": "guide",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/get-started",
+    "intent": "guided first multisig checklist",
+    "intentType": "transactional",
+    "pageType": "app",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/import-multisig",
+    "intent": "add a multisig by its address",
+    "intentType": "transactional",
+    "pageType": "app",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/integration",
+    "intent": "integrate MyMultiSig contracts and npm packages",
+    "intentType": "informational",
+    "pageType": "integration",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/multisig-threshold-calculator",
+    "intent": "how many owners and signatures should a multisig have",
+    "intentType": "informational",
+    "pageType": "tool",
+    "skill": "calculator-generation",
+    "sources": ["src/utils/thresholdMath.ts"],
+    "status": "live"
+  },
+  {
+    "url": "/networks",
+    "intent": "which networks does MyMultiSig support and what is the factory address",
+    "intentType": "navigational",
+    "pageType": "reference",
+    "skill": "indexability",
+    "sources": ["mymultisig-contract", "src/constants/networks.ts"],
+    "status": "live"
+  },
+  {
+    "url": "/open-multisig",
+    "intent": "open a saved multisig in MyMultiSig",
+    "intentType": "navigational",
+    "pageType": "app",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/privacy",
+    "intent": "MyMultiSig privacy policy",
+    "intentType": "navigational",
+    "pageType": "legal",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/terms",
+    "intent": "MyMultiSig terms",
+    "intentType": "navigational",
+    "pageType": "legal",
+    "skill": "existing",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/use-cases",
+    "intent": "what is a multisig used for",
+    "intentType": "informational",
+    "pageType": "hub",
+    "skill": "use-case-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/use-cases/ai-agent-wallet",
+    "intent": "give an AI agent a crypto wallet safely",
+    "intentType": "commercial",
+    "pageType": "use-case",
+    "skill": "use-case-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/use-cases/contract-admin",
+    "intent": "multisig as smart contract owner",
+    "intentType": "informational",
+    "pageType": "use-case",
+    "skill": "use-case-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/use-cases/dao-treasury",
+    "intent": "multisig for a DAO treasury",
+    "intentType": "commercial",
+    "pageType": "use-case",
+    "skill": "use-case-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/use-cases/shared-family-wallet",
+    "intent": "shared crypto wallet for a couple or family",
+    "intentType": "commercial",
+    "pageType": "use-case",
+    "skill": "use-case-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  },
+  {
+    "url": "/use-cases/startup-treasury",
+    "intent": "multisig for a startup",
+    "intentType": "commercial",
+    "pageType": "use-case",
+    "skill": "use-case-pages",
+    "sources": ["app copy"],
+    "status": "live"
+  }
+]

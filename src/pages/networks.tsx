@@ -2,16 +2,16 @@ import React from 'react'
 import Head from 'next/head'
 
 import Networks from '../components/views/Networks'
-import networks from '../constants/networks'
+import { factoryAddressOn, liveNetworkNames, liveNetworks, plannedNetworks } from '../constants/liveNetworks'
 
 const structuredData = {
   '@context': 'https://schema.org',
   '@type': 'ItemList',
-  name: 'EVM networks supported by MyMultiSig',
-  itemListElement: networks.map((chain, index) => ({
+  name: 'Networks where MyMultiSig is live',
+  itemListElement: liveNetworks.map((chain, index) => ({
     '@type': 'ListItem',
     position: index + 1,
-    name: chain.name
+    name: `${chain.name} (chain ID ${chain.id}), factory ${factoryAddressOn(chain.id)}`
   }))
 }
 
@@ -27,14 +27,10 @@ const Page: React.FC = () => {
 }
 
 export async function getStaticProps() {
-  const mainnetNames = networks
-    .filter((chain) => !chain.testnet)
-    .map((chain) => chain.name)
-    .join(', ')
   return {
     props: {
-      title: 'Supported EVM networks for multisig wallets · MyMultiSig',
-      description: `Deploy a multisig on ${networks.length} EVM networks, including ${mainnetNames}. Same contract on every chain.`,
+      title: 'Supported EVM networks and factory addresses · MyMultiSig',
+      description: `Where you can create a MyMultiSig wallet: live on ${liveNetworkNames}, with ${plannedNetworks.length} more networks planned. Chain IDs, factory addresses and faucets.`,
       path: '/networks'
     }
   }

@@ -47,7 +47,7 @@ Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) ru
 
 1. `yarn packages:build` and `yarn packages:test` — required whenever `packages/` or protocol code changes.
 2. `diff -r plugins/mymultisig/skills plugins/mymultisig-skills/skills` — must print nothing.
-3. `yarn build` — the main gate; it type-checks the app.
+3. `yarn build` — the main gate; it type-checks the app. CI then serves the build and runs `scripts/check_discoverability.py` against `.discoverability/baseline.json`; it fails on a lost page, title, canonical or structured data. For an intended change, refresh the baseline (command in `.discoverability/profile.md`).
 4. `npx tsc --noEmit` — type check of the app alone.
 5. `npx eslint <changed files>` — lint-staged runs `eslint --fix` on staged `src/**` files at commit time.
 6. `yarn workspace mymultisig-sdk typecheck` (or `mymultisig-mcp`, `mymultisig-cli`) — type check of one package.
@@ -61,6 +61,8 @@ Known gaps: `yarn prettier` already reports unformatted files on `main`, and `np
 - Match the surrounding code for naming and imports; keep changes scoped to the task.
 - Navigation destinations are defined once in `src/components/shell/navigation.ts`; add new ones there.
 - Show addresses with `AddressRow`, not raw hex.
+- Articles (`/docs/*` reference pages, `/use-cases/*`, `/compare/*`) are data in `src/content/`: metadata in `catalog.ts`, text in `articles/`. The sitemap, `/llms-full.txt`, the docs hub and the command palette pick them up. A new standalone page goes in `src/content/siteRoutes.ts`; add either kind to `public/llms.txt` and `.discoverability/intents.json` by hand.
+- Say a network is supported only through `src/constants/liveNetworks.ts` (live means the factory is deployed), never as a hard-coded list.
 - Contract writes go through a domain hook that delegates to `useFinalizeTransaction`; after on-chain success, update Neon through a typed helper in `src/utils/api.ts`, then Zustand.
 - API routes wrap auth with `withSession` / `withVerifiedAs` / `withVerifiedAsOwner` from `src/lib/api/middleware.ts`. Agent API keys (`Authorization: Bearer mms_…`) work only on routes that opt in with `apiKeyScope`.
 - Use `useChainId()` + `useChains()` for network context and `useReadContracts` for batched reads.
