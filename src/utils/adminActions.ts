@@ -2,13 +2,17 @@ import { encodeFunctionData, decodeFunctionData, Abi } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { MultiSig, WalletType } from '../models/MultiSigs'
+import { findPrevOwner, resolveOwnerCalls, takesPrevOwner, withOwnerCalls } from '@mymultisig/protocol'
 import { gteVersion, hasUnrestrictedAllowance } from './contractVersions'
 
 // Every admin operation is an onlyThis function: the multisig calls itself, so
 // these are encoded as self-call requests and go through the normal
 // sign -> execute pipeline.
 
-const abi = MyMultiSigExtended as Abi
+// Owner calls in their owner-only form (what wallets before 0.5.3 take);
+// resolveOwnerCalls adds prevOwner for the newer ones.
+const abi = withOwnerCalls(MyMultiSigExtended as Abi, 'owner')
+const decodeAbi = withOwnerCalls(MyMultiSigExtended as Abi, 'both')
 
 // 'duration' / 'ethers' / 'selector' are friendly variants of the raw
 // 'seconds' / 'wei' / 'bytes4' inputs — the AdminActionForm renders them as
@@ -83,6 +87,8 @@ export type AdminActionContext = {
   selfAllowed?: boolean
   // Deployed wallet version (e.g. '0.5.0'); gates the version-specific rules.
   walletVersion?: string
+  // getOwners() in on-chain order; needed for prevOwner on 0.5.3 wallets.
+  owners?: readonly string[]
 }
 
 export type AdminRequest = {
@@ -118,6 +124,32 @@ const isUint = (value: string) => /^\d+$/.test(value)
 const isBytes4 = (value: string) => /^0x[a-fA-F0-9]{8}$/.test(value)
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 const sameAddress = (a?: string, b?: string) => a != null && b != null && a.toLowerCase() === b.toLowerCase()
+
+// removeOwner / replaceOwner changed shape in 0.5.3: don't encode until the
+// version is known, and on those wallets until the owner list is too.
+const ownerListError = (ctx: AdminActionContext, owner: string): string | null => {
+  if (ctx.walletVersion == null) return 'Reading the wallet version…'
+  if (!takesPrevOwner(ctx.walletVersion)) return null
+  if (ctx.owners == null) return 'Reading the current owners…'
+  return ctx.owners.some((o) => sameAddress(o, owner)) ? null : `${owner} is not an owner of this wallet`
+}
+
+const ownerChangeRequest = (
+  functionName: 'removeOwner' | 'replaceOwner',
+  args: string[],
+  description: string,
+  ctx: AdminActionContext
+): AdminRequest => {
+  const data = encodeFunctionData({ abi, functionName, args })
+  const wallet = ctx.walletAddress ?? ZERO_ADDRESS
+  const [resolved] = resolveOwnerCalls({
+    version: ctx.walletVersion,
+    wallet,
+    owners: ctx.owners,
+    calls: [{ to: wallet, data }]
+  })
+  return { data: resolved, description }
+}
 
 // Deployed 0.5.0 wallets check the target allowlist on every exec path,
 // including calls to the wallet itself. Once the allowlist is on without the
@@ -175,8 +207,9 @@ export const ADMIN_ACTIONS: AdminActionDefinition[] = [
       if (!isAddress(v.owner)) return 'Enter a valid owner address'
       if (d.ownerCount - 1 < d.threshold)
         return `Removing an owner would leave ${d.ownerCount - 1} owners below the threshold of ${d.threshold}. Lower the threshold first.`
-      return null
-    }
+      return ownerListError(d, v.owner)
+    },
+    build: (v, d) => ownerChangeRequest('removeOwner', [v.owner], `Remove owner ${v.owner}`, d)
   },
   {
     id: 'replaceOwner',
@@ -190,11 +223,18 @@ export const ADMIN_ACTIONS: AdminActionDefinition[] = [
     ],
     describe: (v) => `Replace owner ${v.oldOwner} with ${v.newOwner}`,
     buildArgs: (v) => [v.oldOwner, v.newOwner],
-    validate: (v) => {
+    validate: (v, d) => {
       if (!isAddress(v.oldOwner) || !isAddress(v.newOwner)) return 'Enter valid owner addresses'
       if (v.oldOwner.toLowerCase() === v.newOwner.toLowerCase()) return 'The new owner must differ from the old owner'
-      return null
-    }
+      return ownerListError(d, v.oldOwner)
+    },
+    build: (v, d) =>
+      ownerChangeRequest(
+        'replaceOwner',
+        [v.oldOwner, v.newOwner],
+        `Replace owner ${v.oldOwner} with ${v.newOwner}`,
+        d
+      )
   },
   {
     id: 'changeThreshold',
@@ -531,9 +571,15 @@ export const buildAdminRequest = (
 
 // Decodes a self-call payload against the Extended ABI (a superset of the
 // simple wallet's functions). Returns null for data that is not an admin call.
+// Both forms of removeOwner / replaceOwner come back without prevOwner (a list
+// pointer, not something to show), so args line up with the action's fields.
 export const decodeSelfCall = (data: `0x${string}`): { functionName: string; args?: readonly unknown[] } | null => {
   try {
-    return decodeFunctionData({ abi, data })
+    const { functionName, args } = decodeFunctionData({ abi: decodeAbi, data })
+    const hasPrevOwner =
+      (functionName === 'removeOwner' && args?.length === 2) ||
+      (functionName === 'replaceOwner' && args?.length === 3)
+    return { functionName, args: hasPrevOwner ? args?.slice(1) : args }
   } catch {
     return null
   }
