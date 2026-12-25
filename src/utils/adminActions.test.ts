@@ -177,6 +177,18 @@ describe('enableModule known module list', () => {
     expect(check(zero, { moduleAck: ackFor(zero) })).toMatch(/zero address/)
   })
 
+  it('finds enableModule in calldata written with uppercase hex digits', () => {
+    const upper = (data: string) => `0x${data.slice(2).toUpperCase()}`
+    const enable = encodeFunctionData({ abi, functionName: 'enableModule', args: [UNKNOWN] })
+    const batches = (['multiRequest', 'multiRequestStrict'] as const).map((functionName) =>
+      encodeFunctionData({ abi, functionName, args: [[WALLET], [0n], [enable], [75000n]] })
+    )
+
+    for (const data of [enable, ...batches]) {
+      expect(enabledModules([{ to: WALLET, data: upper(data) }], WALLET)).toEqual([UNKNOWN])
+    }
+  })
+
   it('finds enableModule in self-calls, including nested batches', () => {
     const enable = (module: string) =>
       encodeFunctionData({ abi, functionName: 'enableModule', args: [module] })

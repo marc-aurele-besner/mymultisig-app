@@ -31,7 +31,9 @@ export const enabledModules = (calls: readonly Call[], wallet: string): string[]
     if (to.toLowerCase() !== wallet.toLowerCase()) return []
     let decoded: { functionName: string; args?: readonly unknown[] }
     try {
-      decoded = decodeFunctionData({ abi: MyMultiSigExtended as Abi, data: data as `0x${string}` })
+      // viem matches the selector as a lowercase string, but pasted calldata may
+      // use uppercase hex, which the wallet reads as the same bytes.
+      decoded = decodeFunctionData({ abi: MyMultiSigExtended as Abi, data: data.toLowerCase() as `0x${string}` })
     } catch {
       return []
     }
