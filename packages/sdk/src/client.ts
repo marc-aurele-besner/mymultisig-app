@@ -21,7 +21,14 @@ import {
   readWallet,
   type ExecutionOutcome
 } from './onchain'
-import { combineSignatures, type ExecTransactionArgs, type WalletType } from './protocol'
+import {
+  checkOwnerCalls,
+  combineSignatures,
+  resolveOwnerCalls,
+  type ExecTransactionArgs,
+  type OwnerCallProblem,
+  type WalletType
+} from './protocol'
 import { requestTypedData, signRequest, verifyRequestSignatures, type SignatureCheck } from './signing'
 import type { StoredRequest, StoredWallet, WalletInfo } from './types'
 
@@ -61,6 +68,17 @@ export type RequestStatus = {
 
 const REDACTED_MESSAGE =
   'The API only shares collected signatures with owners of this wallet. Use an API key or private key of an owner.'
+
+// Whether the owner list moved under a request that has not executed yet.
+const staleOwnerCall = (wallet: WalletInfo, request: StoredRequest): OwnerCallProblem | null =>
+  request.isExecuted || request.isCancelled
+    ? null
+    : checkOwnerCalls({
+        version: wallet.version,
+        wallet: wallet.address,
+        owners: wallet.owners,
+        call: request.request
+      })
 
 const isPinned = (args: { txnNonce?: string }) => args.txnNonce != null && args.txnNonce !== ''
 
@@ -305,10 +323,13 @@ export class MyMultiSigClient {
     const checks = await verifyRequestSignatures(typedData, request.ownerSigners, request.signatures, wallet.owners)
     const validSignatures = checks.filter((c) => c.status === 'valid' || c.status === 'unverifiable').length
     const me = this.account?.address.toLowerCase()
+    const decoded = describeCall(wallet.address, request.request)
+    const stale = staleOwnerCall(wallet, request)
+    if (stale) decoded.warnings.push(stale.message)
     return {
       request,
       wallet,
-      decoded: describeCall(wallet.address, request.request),
+      decoded,
       signatures: checks,
       validSignatures,
       threshold: wallet.threshold,
@@ -318,6 +339,7 @@ export class MyMultiSigClient {
         !request.isExecuted &&
         !request.isCancelled &&
         request.request.mode !== 'userop' &&
+        !stale?.blocking &&
         validSignatures >= wallet.threshold,
       signaturesRedacted,
       links: {
@@ -359,7 +381,14 @@ export class MyMultiSigClient {
     if (input.value != null && !/^\d+$/.test(input.value)) throw new Error('value must be a decimal string in wei')
     const wallet = await this.getWallet(input.chainId, input.wallet)
     const to = getAddress(input.to)
-    const data = (input.data ?? '0x') as Hex
+    // 0.5.3 wallets: fill in prevOwner on removeOwner / replaceOwner from the
+    // chain (batches included). Older wallets get the calldata untouched.
+    const [data] = resolveOwnerCalls({
+      version: wallet.version,
+      wallet: wallet.address,
+      owners: wallet.owners,
+      calls: [{ to, data: (input.data ?? '0x') as Hex }]
+    })
     const value = input.value ?? '0'
     const txnGas = input.txnGas ?? (await this.estimateTxnGas(input.chainId, wallet.address, to, BigInt(value), data)).toString()
     const args: ExecTransactionArgs = {
@@ -452,6 +481,9 @@ export class MyMultiSigClient {
     if (request.isCancelled) throw new Error('Request was cancelled')
     if (request.request.mode === 'userop') throw new Error('UserOp requests are sent through a bundler from the app.')
     if (status.signaturesRedacted) throw new Error(REDACTED_MESSAGE)
+    // Said first: it is why the request has to be created again.
+    const stale = staleOwnerCall(wallet, request)
+    if (stale?.blocking) throw new Error(stale.message)
     const bad = status.signatures.filter((c) => c.status === 'mismatch' || c.status === 'not-owner')
     if (bad.length > 0) throw new Error(`Invalid signatures on request: ${bad.map((b) => `${b.signer}: ${b.status}`).join(', ')}`)
     if (!status.readyToExecute)
