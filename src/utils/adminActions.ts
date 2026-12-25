@@ -2,7 +2,7 @@ import { encodeFunctionData, decodeFunctionData, Abi } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { MultiSig, WalletType } from '../models/MultiSigs'
-import { findPrevOwner, resolveOwnerCalls, takesPrevOwner, withOwnerCalls } from '@mymultisig/protocol'
+import { resolveOwnerCalls, takesPrevOwner, withOwnerCalls } from '@mymultisig/protocol'
 import { gteVersion, hasUnrestrictedAllowance } from './contractVersions'
 
 // Every admin operation is an onlyThis function: the multisig calls itself, so

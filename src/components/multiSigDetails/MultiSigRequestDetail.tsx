@@ -136,6 +136,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           threshold={multiSigDetails.threshold}
           onDelete={() => setIsDeleted(true)}
           onReset={() => setIsReset(true)}
+          blocked={staleOwners?.blocking}
         />
       </Fragment>
     )
@@ -411,7 +412,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   multiSigAddress={requestDetails.multiSigAddress}
                   request={requestDetails}
                   txHash={txHash}
-                  thresholdReached={thresholdReached && !signaturesRedacted && !staleOwners?.blocking}
+                  thresholdReached={thresholdReached && !signaturesRedacted}
+                  blocked={staleOwners?.blocking}
                 />
               )}
               <ActionRow
