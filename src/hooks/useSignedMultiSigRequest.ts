@@ -43,7 +43,7 @@ const useSignedMultiSigRequest = (
     'Successfully Signing MultiSig Request',
     'You signed the MultiSig request successfully.'
   )
-  const { walletType, isFetched: walletTypeFetched } = useWalletType(multiSigAddress)
+  const { walletType, status: walletTypeStatus, retry: retryWalletType } = useWalletType(multiSigAddress)
   const walletVersion = multiSigDetails ? String(multiSigDetails[1]) : undefined
 
   const isNumber = (value: string | number): boolean =>
@@ -57,7 +57,7 @@ const useSignedMultiSigRequest = (
   // The struct the wallet's typehash binds depends on its deployed version
   // (0.5.0 adds validUntil, and operation on Extended), so signing must wait
   // until both the on-chain details and the wallet type probe have answered.
-  const typedDataReady = multiSigDetails != null && walletTypeFetched
+  const typedDataReady = multiSigDetails != null && walletType != null
   const typedData = buildTransactionTypedData({
     domain: {
       name: multiSigDetails ? String(multiSigDetails[0]) : 'MyMultiSigFactory',
@@ -183,6 +183,9 @@ const useSignedMultiSigRequest = (
     isSuccess,
     prepareError: !valueAndGasCheck ? null : 'Invalid value or gas',
     error,
+    walletTypeStatus,
+    retryWalletType,
+    isReady: typedDataReady,
     // No-op until the wallet's version/type are known — signing the wrong
     // struct shape would produce a signature the wallet rejects.
     signTypedData: () => {

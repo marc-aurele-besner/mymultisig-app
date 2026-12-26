@@ -18,6 +18,7 @@ import CancelRequestButton from './CancelRequestButton'
 import ScheduledExecutionPanel from './ScheduledExecutionPanel'
 import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
+import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
 import useMultiSigRequestDetails from '../../hooks/useMultiSigRequestDetails'
@@ -84,10 +85,16 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
     requestDetails != null ? requestDetails.multiSigAddress : '0x',
     address
   )
-  const { supportsHybrid, txHash, approvedOwners, isValid, walletVersion, refetchApprovals } = useRequestApprovalState(
-    requestDetails != null ? requestDetails.multiSigAddress : '0x',
-    requestDetails
-  )
+  const {
+    supportsHybrid,
+    txHash,
+    approvedOwners,
+    isValid,
+    walletVersion,
+    walletTypeStatus,
+    retryWalletType,
+    refetchApprovals
+  } = useRequestApprovalState(requestDetails != null ? requestDetails.multiSigAddress : '0x', requestDetails)
 
   const deleted = useDeleteMultiSigRequest(multiSigRequestId, multiSigRequestId, isDeleted)
   const { setSelectedMultiSigTransactionRequest } = useMultiSigs()
@@ -385,6 +392,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                 </Callout>
               )}
               {staleCallout}
+              {/* On-chain approvals and the timelock stay hidden until the type is known. */}
+              <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />
               {thresholdReached && !isExpired && !staleOwners?.blocking && (
                 <ActionRow
                   title='Execute this request'
@@ -403,6 +412,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       args={requestDetails.request}
                       requestDetails={requestDetails}
                       existingRequestId={requestDetails.id}
+                      showWalletTypeNotice={false}
                     />
                   )}
                 </ActionRow>
@@ -435,6 +445,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                     description={requestDetails.description}
                     requestDetails={requestDetails}
                     existingRequestId={requestDetails.id}
+                    showWalletTypeNotice={false}
                   />
                 )}
               </ActionRow>

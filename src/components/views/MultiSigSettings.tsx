@@ -19,6 +19,7 @@ import MultiSigRpcPanel from '../multiSigDetails/MultiSigRpcPanel'
 import { hasUnrestrictedAllowance, isModernWallet } from '../../utils/contractVersions'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useWalletType from '../../hooks/useWalletType'
+import WalletTypeNotice from '../common/WalletTypeNotice'
 import useAdminEventSync from '../../hooks/useAdminEventSync'
 import useMultiSigs from '../../states/multiSigs'
 import { useAddressLabels } from '../../states/addressBook'
@@ -60,7 +61,7 @@ const MultiSigSettings: React.FC<MultiSigSettingsProps> = ({ multiSigAddress }) 
   const chainId = useChainId()
   const { labelFor } = useAddressLabels(chainId)
   const { multiSigDetails, data, onChainOwners, refetchOwners } = useMultiSigDetails(multiSigAddress, address ?? '0x')
-  const { walletType } = useWalletType(multiSigAddress)
+  const { walletType, status: walletTypeStatus, retry: retryWalletType } = useWalletType(multiSigAddress)
   const { multiSigs } = useMultiSigs()
   useAdminEventSync(multiSigAddress, refetchOwners)
   const stored = multiSigs.find((m) => m.address.toLowerCase() === multiSigAddress.toLowerCase())
@@ -117,6 +118,8 @@ const MultiSigSettings: React.FC<MultiSigSettingsProps> = ({ multiSigAddress }) 
         </nav>
 
         <div className='flex min-w-0 flex-col gap-4'>
+          {/* The Simple / Extended sections below wait for a known type. */}
+          {section !== 'connection' && <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />}
           {section === 'owners' && (
             <>
               <SectionCard
@@ -155,6 +158,7 @@ const MultiSigSettings: React.FC<MultiSigSettingsProps> = ({ multiSigAddress }) 
           )}
 
           {section === 'governance' &&
+            walletType != null &&
             (extended ? (
               <>
                 <ExtendedGovernancePanel multiSigAddress={multiSigAddress} owners={owners} />
@@ -170,7 +174,7 @@ const MultiSigSettings: React.FC<MultiSigSettingsProps> = ({ multiSigAddress }) 
 
           {section === 'signing' && (
             <>
-              {extended ? (
+              {walletType == null ? null : extended ? (
                 <SpendingAllowancePanel multiSigAddress={multiSigAddress} />
               ) : (
                 <Locked title='Spending allowances need an Extended wallet'>
@@ -200,6 +204,7 @@ const MultiSigSettings: React.FC<MultiSigSettingsProps> = ({ multiSigAddress }) 
           )}
 
           {section === 'sessions' &&
+            walletType != null &&
             (extended ? (
               <SessionKeysPanel multiSigAddress={multiSigAddress} owners={owners} />
             ) : (
@@ -210,6 +215,7 @@ const MultiSigSettings: React.FC<MultiSigSettingsProps> = ({ multiSigAddress }) 
             ))}
 
           {section === 'aa' &&
+            walletType != null &&
             (extended ? (
               <>
                 <AccountAbstractionPanel multiSigAddress={multiSigAddress} />

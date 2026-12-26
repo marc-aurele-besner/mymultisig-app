@@ -36,7 +36,7 @@ const useRequestApprovalState = (multiSigAddress: `0x${string}`, request: MultiS
     abi: MyMultiSigExtended as JsonFragment[]
   }
   const enabled = request != null && multiSigAddress !== '0x'
-  const { walletType, isFetched: walletTypeFetched } = useWalletType(multiSigAddress)
+  const { walletType, status: walletTypeStatus, retry: retryWalletType } = useWalletType(multiSigAddress)
 
   const { data: currentNonce } = useReadContract({
     ...base,
@@ -51,7 +51,7 @@ const useRequestApprovalState = (multiSigAddress: `0x${string}`, request: MultiS
   const walletVersion = versionData != null ? String(versionData) : undefined
   const modern = isModernWallet(walletVersion)
   const isExtended = walletType === 'extended'
-  const shapeKnown = walletVersion != null && walletTypeFetched
+  const shapeKnown = walletVersion != null && walletType != null
 
   const txnNonce =
     request?.request.txnNonce != null && request.request.txnNonce !== ''
@@ -119,6 +119,8 @@ const useRequestApprovalState = (multiSigAddress: `0x${string}`, request: MultiS
     isValid: isValid as boolean | undefined,
     txnNonce,
     walletVersion,
+    walletTypeStatus,
+    retryWalletType,
     refetchApprovals
   }
 }
