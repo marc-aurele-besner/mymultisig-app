@@ -98,7 +98,12 @@ export const keepSignatureBlob = (
 ): Record<string, unknown> => {
   const stored = (existing.request ?? {}) as Record<string, unknown>
   if (patch.request == null || typeof patch.request !== 'object') return stored
-  const next = patch.request as Record<string, unknown>
+  // A patch built from a copy read before the request was scheduled must not
+  // drop the recorded schedule nonce.
+  const next: Record<string, unknown> = {
+    ...(stored.scheduledNonce != null ? { scheduledNonce: stored.scheduledNonce } : {}),
+    ...(patch.request as Record<string, unknown>)
+  }
   const isReset = Array.isArray(patch.signatures) && patch.signatures.length === 0
   if (!isReset && blobOf(next) === '' && blobOf(stored) !== '') return { ...next, signatures: blobOf(stored) }
   return next

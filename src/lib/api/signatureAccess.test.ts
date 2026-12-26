@@ -115,6 +115,12 @@ describe('keepSignatureBlob', () => {
     expect(next.executionTxHash).toBe('0x1')
   })
 
+  it('keeps a recorded schedule nonce a stale patch does not carry', () => {
+    const scheduled = { ...existing, request: { ...existing.request, scheduledNonce: '4' } }
+    expect(keepSignatureBlob(scheduled, { request: { ...request.request } }).scheduledNonce).toBe('4')
+    expect(keepSignatureBlob(scheduled, { request: { scheduledNonce: '6' } }).scheduledNonce).toBe('6')
+  })
+
   it('lets a reset clear the blob', () => {
     expect(
       keepSignatureBlob(existing, { request: { ...request.request, signatures: '' }, signatures: [] }).signatures
