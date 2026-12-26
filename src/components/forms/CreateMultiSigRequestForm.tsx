@@ -1056,7 +1056,7 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
                       </div>
                     </div>
                   )}
-                  {walletType !== 'extended' && (
+                  {walletType === 'simple' && (
                     <p className='text-xs text-muted-foreground'>
                       Pinning a nonce, DELEGATECALL and bundler submission need an Extended wallet.
                     </p>

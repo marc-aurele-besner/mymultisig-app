@@ -4,6 +4,7 @@ import { LoadingDots } from '@/components/ui/loading-dots'
 import { MultiSigExecTransactionArgs, MultiSigTransactionRequest } from '../../models/MultiSigs'
 import useSignedMultiSigRequest from '../../hooks/useSignedMultiSigRequest'
 import WalletActionNotice from './WalletActionNotice'
+import WalletTypeNotice from '../common/WalletTypeNotice'
 
 interface MultiSigListProps {
   multiSigAddress: `0x${string}`
@@ -12,6 +13,8 @@ interface MultiSigListProps {
   requestDetails?: MultiSigTransactionRequest
   existingRequestId?: string
   onSaved?: (request: MultiSigTransactionRequest) => void
+  // False where the surrounding view already explains an unknown wallet type.
+  showWalletTypeNotice?: boolean
 }
 
 const SignRequest: React.FC<MultiSigListProps> = ({
@@ -20,7 +23,8 @@ const SignRequest: React.FC<MultiSigListProps> = ({
   description,
   requestDetails,
   existingRequestId,
-  onSaved
+  onSaved,
+  showWalletTypeNotice = true
 }) => {
   const {
     isPrepareError,
@@ -32,6 +36,9 @@ const SignRequest: React.FC<MultiSigListProps> = ({
     saveState,
     saveError,
     retrySave,
+    isReady,
+    walletTypeStatus,
+    retryWalletType,
     reset
   } = useSignedMultiSigRequest(multiSigAddress, args, description, requestDetails, existingRequestId, { onSaved })
 
@@ -71,10 +78,11 @@ const SignRequest: React.FC<MultiSigListProps> = ({
           if (isError) reset()
           signTypedData()
         }}
-        disabled={isPrepareError || isPending || isSuccess}
+        disabled={!isReady || isPrepareError || isPending || isSuccess}
       >
         {isPending ? 'Confirm in your wallet…' : isError ? 'Try again' : 'Sign transaction request'}
       </Button>
+      {showWalletTypeNotice && <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />}
       {isPrepareError && <p className='text-xs text-muted-foreground'>Enter a valid value and gas to sign.</p>}
       {isError && <WalletActionNotice error={error} action='signature' onDismiss={() => reset()} />}
     </div>

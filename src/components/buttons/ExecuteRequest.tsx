@@ -4,19 +4,23 @@ import { Textarea } from '@/components/ui/textarea'
 import { MultiSigExecTransactionArgs, MultiSigTransactionRequest } from '../../models/MultiSigs'
 import useExecTransaction from '../../hooks/useExecTransaction'
 import WalletActionNotice from './WalletActionNotice'
+import WalletTypeNotice from '../common/WalletTypeNotice'
 
 interface ExecuteRequestProps {
   multiSigAddress: `0x${string}`
   args: MultiSigExecTransactionArgs
   requestDetails: MultiSigTransactionRequest
   existingRequestId: string
+  // False where the surrounding view already explains an unknown wallet type.
+  showWalletTypeNotice?: boolean
 }
 
 const ExecuteRequest: React.FC<ExecuteRequestProps> = ({
   multiSigAddress,
   args,
   requestDetails,
-  existingRequestId
+  existingRequestId,
+  showWalletTypeNotice = true
 }) => {
   const {
     preparationError,
@@ -26,7 +30,10 @@ const ExecuteRequest: React.FC<ExecuteRequestProps> = ({
     isPending,
     isSuccess,
     writeContract,
-    reset
+    reset,
+    isReady,
+    walletTypeStatus,
+    retryWalletType
   } = useExecTransaction(
     args,
     multiSigAddress,
@@ -60,10 +67,11 @@ const ExecuteRequest: React.FC<ExecuteRequestProps> = ({
           if (isError) reset()
           writeContract()
         }}
-        disabled={isPending || isSuccess}
+        disabled={!isReady || isPending || isSuccess}
       >
         {isPending ? 'Confirm in your wallet…' : isError ? 'Try again' : 'Execute transaction request'}
       </Button>
+      {showWalletTypeNotice && <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />}
       {isError && <WalletActionNotice error={error} action="execution" onDismiss={() => reset()} />}
     </div>
   )

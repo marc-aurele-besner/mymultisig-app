@@ -14,7 +14,6 @@ import useWalletType from './useWalletType'
 import useMultiSigs from '../states/multiSigs'
 import { patchMultiSigRequest } from '../utils'
 import { applyAdminActionToMultiSig } from '../utils/adminActions'
-import { isModernWallet } from '../utils/contractVersions'
 import persistMultiSigWalletPatch from '../utils/persistWallet'
 
 // Every outcome event any wallet generation can emit: the Extended ABI is a
@@ -38,7 +37,7 @@ const useExecTransaction = (
   const { notificationInfo, notificationError, notificationSuccess } = useNotification()
   const notificationEndOfLife = useNotificationWarning('Wallet approaching end of life')
   const { updateMultiSigTransactionRequest, updateMultiSig, multiSigs, multiSigTransactionRequests } = useMultiSigs()
-  const { walletType, isFetched: walletTypeFetched } = useWalletType(multiSigAddress)
+  const { walletType, status: walletTypeStatus, retry: retryWalletType } = useWalletType(multiSigAddress)
   const { data: versionData } = useReadContract({
     chainId: chain?.id,
     address: multiSigAddress,
@@ -47,7 +46,6 @@ const useExecTransaction = (
     query: { enabled: multiSigAddress !== '0x' }
   })
   const walletVersion = versionData != null ? String(versionData) : undefined
-  const modern = isModernWallet(walletVersion)
   const isExtended = walletType === 'extended'
   // The overload per wallet generation lives in the shared protocol module so
   // agent tooling (SDK, MCP server, CLI) executes the exact same call.
@@ -62,7 +60,7 @@ const useExecTransaction = (
   // The right overload is only known once the wallet's version and type have
   // been read; block execution until then rather than sending a call the
   // wallet would reject.
-  const overloadReady = versionData != null && (!modern || walletTypeFetched)
+  const overloadReady = versionData != null && walletType != null
   const preparationError = null
   const preparationIsError = false
   const {
@@ -204,7 +202,13 @@ const useExecTransaction = (
     writeContract: () => {
       if (overloadReady) writeContract()
     },
-    writeContractAsync,
+    writeContractAsync: async () => {
+      if (!overloadReady) throw new Error('The wallet version and type are not known yet.')
+      return writeContractAsync()
+    },
+    walletTypeStatus,
+    retryWalletType,
+    isReady: overloadReady,
     reset,
     status,
     dataFinal,
