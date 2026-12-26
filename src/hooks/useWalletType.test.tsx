@@ -25,7 +25,8 @@ import useSignedMultiSigRequest from './useSignedMultiSigRequest'
 import useExecTransaction from './useExecTransaction'
 import useRequestApprovalState from './useRequestApprovalState'
 import { detectWalletType } from '../utils/walletType'
-import type { MultiSigTransactionRequest } from '../models/MultiSigs'
+import useMultiSigs from '../states/multiSigs'
+import type { MultiSig, MultiSigTransactionRequest, WalletType } from '../models/MultiSigs'
 
 const WALLET = '0x1111111111111111111111111111111111111111'
 const OWNER = '0x2222222222222222222222222222222222222222'
@@ -124,6 +125,12 @@ const request: MultiSigTransactionRequest['request'] = {
   signatures: ''
 }
 
+// A server render reads the store's initial state, so seed that object.
+const store = (walletType?: WalletType) => {
+  useMultiSigs.getInitialState().multiSigs = walletType ? [{ address: WALLET, walletType } as unknown as MultiSig] : []
+}
+afterEach(() => store())
+
 describe('wallet type on a direct load', () => {
   it('is detected while another component still has no address', async () => {
     const { load } = await setup(wallet(true))
@@ -206,5 +213,43 @@ describe('while the type is unknown', () => {
     expect(approval.walletTypeStatus).toBe('failed')
     expect(approval.txHash).toBeUndefined()
     expect(approval.supportsHybrid).toBe(false)
+  })
+})
+
+describe('a stored type while the probe fails', () => {
+  const down = () => setup(wallet(true), [selector('allowOnlyOwnerRequest()')])
+  const existing = { id: '1', request } as MultiSigTransactionRequest
+
+  it("does not unlock anything when it is 'simple'", async () => {
+    store('simple')
+    const { load, mutations } = await down()
+    const signing = await load(() => useSignedMultiSigRequest(WALLET, request, 'test'))
+    expect(signing.walletTypeStatus).toBe('failed')
+    signing.signTypedData()
+    const execution = await load(() => useExecTransaction(request, WALLET, existing, '1'))
+    execution.writeContract()
+    await expect(execution.writeContractAsync()).rejects.toThrow('not known')
+    expect((await load(() => useRequestApprovalState(WALLET, existing))).txHash).toBeUndefined()
+    expect(mutations()).toBe(0)
+  })
+
+  it("is handled as Extended when it is 'advanced'", async () => {
+    store('advanced')
+    const { load } = await down()
+    const result = await load(() => useWalletType(WALLET))
+    expect(result.walletType).toBe('extended')
+    expect(result.status).toBe('known')
+  })
+
+  it("is handled as Extended when it is 'extended'", async () => {
+    store('extended')
+    const { load } = await down()
+    expect((await load(() => useWalletType(WALLET))).walletType).toBe('extended')
+  })
+
+  it("is overridden by a live verdict", async () => {
+    store('extended')
+    const { load } = await setup(wallet(false))
+    expect((await load(() => useWalletType(WALLET))).walletType).toBe('simple')
   })
 })
