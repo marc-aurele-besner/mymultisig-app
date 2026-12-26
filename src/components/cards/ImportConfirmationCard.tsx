@@ -9,6 +9,7 @@ import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useWalletType from '../../hooks/useWalletType'
 import { MultiSig } from '../../models/MultiSigs'
 import useMultiSigs from '../../states/multiSigs'
+import WalletTypeNotice from '../common/WalletTypeNotice'
 import { createMultiSigWallet } from '../../utils'
 
 interface ImportConfirmationCardProps {
@@ -29,12 +30,17 @@ const ImportConfirmationCard: React.FC<ImportConfirmationCardProps> = ({
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const { data, isLoading, error, isSuccess } = useMultiSigDetails(multiSigAddress, address)
-  const { walletType, allowOnlyOwnerRequest, isFetched: isTypeFetched } = useWalletType(multiSigAddress)
+  const {
+    walletType,
+    allowOnlyOwnerRequest,
+    status: walletTypeStatus,
+    retry: retryWalletType
+  } = useWalletType(multiSigAddress)
   const { addMultiSig, multiSigs } = useMultiSigs()
   const [imported, setImported] = useState(false)
 
   useEffect(() => {
-    if (imported || !chain || !isTypeFetched || data == null || data.length !== 6) return
+    if (imported || !chain || walletType == null || data == null || data.length !== 6) return
     if (multiSigs.some((m) => m.address.toLowerCase() === multiSigAddress.toLowerCase())) {
       setImported(true)
       return
@@ -63,7 +69,7 @@ const ImportConfirmationCard: React.FC<ImportConfirmationCardProps> = ({
     addMultiSig(newMultiSig)
     void createMultiSigWallet(newMultiSig)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imported, chain, isTypeFetched, data, multiSigAddress])
+  }, [imported, chain, walletType, data, multiSigAddress])
 
   return (
     <Fragment>
@@ -72,6 +78,7 @@ const ImportConfirmationCard: React.FC<ImportConfirmationCardProps> = ({
           <LoadingDots label='Reading the multisig contract...' />
         </div>
       )}
+      {isSuccess && !imported && <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />}
       {error && <p className='text-sm font-semibold text-destructive'>Error: {error.message}</p>}
       {isSuccess && imported && (
         <div className='flex w-full flex-col gap-4'>

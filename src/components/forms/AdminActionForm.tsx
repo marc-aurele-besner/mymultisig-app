@@ -14,9 +14,11 @@ import DurationInput from '../inputs/DurationInput'
 import EthersInput from '../inputs/EthersInput'
 import HexSelectorInput from '../inputs/HexSelectorInput'
 import SignRequest from '../buttons/SignRequest'
+import UnknownModuleOverride from '../common/UnknownModuleOverride'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useWalletType from '../../hooks/useWalletType'
 import useAdvancedFeatures from '../../hooks/useAdvancedFeatures'
+import useModuleAck from '../../hooks/useModuleAck'
 import {
   adminActionsFor,
   buildAdminRequest,
@@ -28,6 +30,7 @@ import {
   AdminActionContext,
   AdminRequest
 } from '../../utils/adminActions'
+import { isKnownModule } from '../../utils/moduleSafety'
 
 interface AdminActionFormProps {
   multiSigAddress: `0x${string}`
@@ -66,7 +69,17 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
     walletType === 'extended' ? [MyMultiSigExtended as Abi, MyMultiSig as Abi] : [MyMultiSig as Abi]
   ).map((walletAbi) => withOwnerCalls(walletAbi, ownerCallShape))
 
+  // A well-formed, non-zero module address the app does not know on this chain.
+  const typedModule = action?.id === 'enableModule' ? (values.module ?? '') : ''
+  const unknownModules =
+    /^0x[a-fA-F0-9]{40}$/.test(typedModule) && typedModule !== ZERO_ADDRESS && !isKnownModule(chainId, typedModule)
+      ? [typedModule]
+      : []
+  const moduleOverride = useModuleAck(chainId, multiSigAddress, unknownModules)
+
   const details: AdminActionContext = {
+    chainId,
+    moduleAck: moduleOverride.ack,
     threshold: multiSigDetails?.threshold ?? 1,
     ownerCount: multiSigDetails?.ownerCount ?? 1,
     walletAddress: multiSigAddress,
@@ -261,6 +274,13 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
                       />
                     </div>
                   )
+                )}
+                {unknownModules.length > 0 && (
+                  <UnknownModuleOverride
+                    modules={unknownModules}
+                    checked={moduleOverride.checked}
+                    onChange={moduleOverride.setChecked}
+                  />
                 )}
                 {fieldsFilled && validationError != null && (
                   <p className='text-sm text-destructive'>{validationError}</p>
