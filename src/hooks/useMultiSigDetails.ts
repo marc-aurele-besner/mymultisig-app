@@ -1,4 +1,5 @@
 import { useChainId, useChains, useReadContract, useReadContracts } from 'wagmi'
+import { isAddress } from 'viem'
 import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 
 import { MultiSigOnChainData } from '../models/MultiSigs'
@@ -17,7 +18,7 @@ const useMultiSigDetails = (multiSigAddress: `0x${string}`, address: `0x${string
   const { data: ownersData, refetch: refetchOwners } = useReadContract({
     ...myMultiSig,
     functionName: 'getOwners',
-    query: { enabled: multiSigAddress !== '0x', retry: false }
+    query: { enabled: isAddress(multiSigAddress), retry: false }
   })
   const onChainOwners =
     ownersData != null ? (ownersData as readonly string[]).map(String) : undefined
@@ -54,7 +55,9 @@ const useMultiSigDetails = (multiSigAddress: `0x${string}`, address: `0x${string
       // batch rather than returning per-call {result, status} wrappers.
       allowFailure: false,
       query: {
-        enabled: true
+        // Callers pass '0x' until the address is known. Reads are batched into one
+        // multicall, where an invalid target fails every other read in the batch.
+        enabled: isAddress(multiSigAddress)
       }
     })
 
