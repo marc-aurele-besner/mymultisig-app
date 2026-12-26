@@ -42,6 +42,8 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "test-storybook": "lerna run test-storybook",
+    "test:factory": "vitest run src/utils/factoryDeploy.test.ts",
+    "artifacts:factory": "node scripts/regenerate-factory-artifacts.mjs",
     "packages:build": "yarn workspace mymultisig-sdk build && yarn workspace mymultisig-mcp build && yarn workspace mymultisig-cli build",
     "packages:test": "yarn workspace mymultisig-sdk test && yarn workspace mymultisig-mcp test && yarn workspace mymultisig-cli test"
   },
@@ -143,6 +145,7 @@
     "tsc": "^2.0.4",
     "turbo": "^2.7.2",
     "typescript": "^6.0.3",
+    "vitest": "^5.0.0",
     "zustand": "^5.0.9"
   },
   "resolutions": {

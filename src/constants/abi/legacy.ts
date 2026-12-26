@@ -4,8 +4,6 @@ export {
   LegacyTransactionFailedEvent,
   LegacyHashFragments,
   LegacyWalletErrors,
-  LegacyFactoryDeployAbi,
-  LEGACY_FACTORY_DEPLOY_VERSION,
   LegacyCreateExtendedFragment,
   LegacyMyMultiSigCreatedEvent
 } from '@mymultisig/protocol'

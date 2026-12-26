@@ -13,7 +13,8 @@ import NetworkIcon from '../icons/NetworkIcon'
 import contractConstants from 'mymultisig-contract/constants'
 import useDeployFactory, { DEPLOY_STEP_LABELS } from '../../hooks/useDeployFactory'
 import deployArtifacts from '../../constants/factoryDeployArtifacts.json'
-import { LEGACY_FACTORY_DEPLOY_VERSION } from '../../constants/abi/legacy'
+import { FACTORY_DEPLOYMENT_PLAN, PREDICTED_FACTORY_ADDRESS } from '../../utils/factoryDeploy'
+import AddressRow from '../common/AddressRow'
 import useMultiSigs from '../../states/multiSigs'
 import { persistFactory } from '../../utils/accountSync'
 import { type NetworkStatus } from '../../constants/networkStatus'
@@ -36,8 +37,8 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
   const { isConnected, address } = useAccount()
   const currentChainId = useChainId()
   const { switchChain, isPending: isSwitching } = useSwitchChain()
-  const { deploy, reset, isPending, isRunning, step, totalSteps, isDeployed, deployedAddress, hash } =
-    useDeployFactory(chain.name)
+  const { deploy, reset, error, isPending, isRunning, step, totalSteps, isDeployed, deployedAddress, hash } =
+    useDeployFactory(chain.id, chain.name)
   const { addMultiSigFactory, multiSigFactory } = useMultiSigs()
 
   const onCorrectChain = currentChainId === chain.id
@@ -53,7 +54,7 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
           chainName: chain.name,
           address: deployedAddress,
           name: contractConstants.CONTRACT_FACTORY_NAME,
-          version: LEGACY_FACTORY_DEPLOY_VERSION,
+          version: deployArtifacts.factoryVersion,
           multiSigCount: 0
         }
         addMultiSigFactory(factory)
@@ -67,7 +68,7 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
     'https://github.com/marc-aurele-besner/mymultisig-contract/issues/new' +
     `?title=${encodeURIComponent(`Register MyMultiSigFactory deployment on ${chain.name}`)}` +
     `&body=${encodeURIComponent(
-      `Network: ${chain.name} (chainId ${chain.id})\nFactory address: ${deployedAddress ?? ''}\nLast deployment tx: ${hash ?? ''}\n\nDeployed from mymultisig.app (deployers + factory) with the bytecode built from ${deployArtifacts.sourceCommit}.`
+      `Network: ${chain.name} (chainId ${chain.id})\nFactory address: ${deployedAddress ?? ''}\nFactory version: ${deployArtifacts.factoryVersion}\nLast deployment tx: ${hash ?? 'none (already deployed)'}\n${FACTORY_DEPLOYMENT_PLAN.map((s) => `\n${s.name}: ${s.address}`).join('')}\n\nDeployed from mymultisig.app through the CREATE2 proxy with the bytecode built from ${deployArtifacts.sourceCommit} (tag ${deployArtifacts.sourceTag ?? 'none'}).`
     )}`
 
   const close = (nextOpen: boolean) => {
@@ -127,6 +128,19 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
             </div>
           ) : (
             <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+                <span className="text-xs text-muted-foreground">
+                  The factory (version {deployArtifacts.factoryVersion}) will be at
+                </span>
+                <AddressRow address={PREDICTED_FACTORY_ADDRESS} full />
+              </div>
+              {error && (
+                <p role="alert" className="break-words text-sm text-destructive">
+                  {error.name === 'FactoryDeployError'
+                    ? error.message
+                    : 'The deployment stopped. Run it again to resume: contracts already deployed are skipped.'}
+                </p>
+              )}
               {!isConnected ? (
                 <p className="rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
                   Connect a wallet (top right) to deploy. Deploying costs gas on {chain.name}.
@@ -150,8 +164,9 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
                 </Button>
               )}
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Deploys the open-source MyMultiSig deployers and factory ({deployArtifacts.compiler}) from
-                your wallet in {totalSteps} transactions. Gas is the only cost.
+                Deploys the open-source MyMultiSig deployers and factory (solc {deployArtifacts.solc},{' '}
+                {deployArtifacts.evmVersion}) from your wallet in up to {totalSteps} transactions; contracts
+                already on {chain.name} are skipped. Gas is the only cost.
               </p>
               {!onCorrectChain && (
                 <Button
