@@ -179,6 +179,10 @@ When a request is **reset**, **executed** (success or fail), or **manually cance
 
 **Effective nonce** = `request.txnNonce` (pinned, Extended wallets) OR the wallet's current `nonce()` (unpinned). For an unpinned reset/cancel, the cascade invalidates `(txn_nonce IS NULL) OR (txn_nonce > wallet_nonce)` so all other live requests in the queue are wiped (issue #39 "auto reset all requests signatures if one request is reset or fail in queue"). UserOp requests are excluded — they use the EntryPoint nonce, not the wallet's.
 
+### Timelocked requests
+
+`scheduleTransaction` consumes the nonce and keys the schedule by the transaction hash, so an unpinned request's current-nonce hash no longer leads to it. The app stores `request.scheduledNonce` before sending (no column; it lives in the request JSON) and `src/utils/scheduleLookup.ts` checks it against `scheduledReadyAt`, falling back to a walk over consumed nonces bound by the request's own signatures. `cancelScheduled` is `onlyThis`: cancelling a schedule is itself a queued request.
+
 ### Manual cancel UX
 
 `src/components/multiSigDetails/CancelRequestButton.tsx` renders a confirmation dialog gated on `(isOwner && !isExecuted && !isCancelled)`. The server enforces owner-only; non-owner wallets get 403 even if they bypass the UI.

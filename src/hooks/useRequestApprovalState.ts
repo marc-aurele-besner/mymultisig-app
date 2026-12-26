@@ -19,7 +19,13 @@ import { LegacyHashFragments } from '../constants/abi/legacy'
 // Extended wallets add operation on top (generateHashOp / the 8-arg
 // isValidSignature). On wallets older than 0.1.x these functions don't exist;
 // every read fails and the UI falls back to the pure off-chain signature flow.
-const useRequestApprovalState = (multiSigAddress: `0x${string}`, request: MultiSigTransactionRequest | null) => {
+const useRequestApprovalState = (
+  multiSigAddress: `0x${string}`,
+  request: MultiSigTransactionRequest | null,
+  // Set once the request is scheduled: scheduling consumed the nonce, so the
+  // hash the owners approved is no longer the one at the current nonce.
+  scheduledNonce?: bigint
+) => {
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
@@ -54,11 +60,12 @@ const useRequestApprovalState = (multiSigAddress: `0x${string}`, request: MultiS
   const shapeKnown = walletVersion != null && walletType != null
 
   const txnNonce =
-    request?.request.txnNonce != null && request.request.txnNonce !== ''
+    scheduledNonce ??
+    (request?.request.txnNonce != null && request.request.txnNonce !== ''
       ? BigInt(request.request.txnNonce)
       : currentNonce != null
         ? BigInt(currentNonce as bigint)
-        : undefined
+        : undefined)
 
   const validUntil = request != null ? transactionValidUntil(request.request) : 0n
   const operation = request != null ? transactionOperation(request.request) : 0

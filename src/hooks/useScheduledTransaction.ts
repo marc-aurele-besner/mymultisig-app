@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useChainId, useChains, useReadContract } from 'wagmi'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { JsonFragment } from '@ethersproject/abi'
@@ -5,29 +6,33 @@ import { JsonFragment } from '@ethersproject/abi'
 import { MultiSigTransactionRequest } from '../models/MultiSigs'
 import { useNotification } from './notifications'
 import useFinalizeTransaction from './useFinalizeTransaction'
+import useRecordExecution from './useRecordExecution'
+import useRequestSchedule from './useRequestSchedule'
+import useMultiSigs from '../states/multiSigs'
+import { patchMultiSigRequest } from '../utils'
 import { transactionValidUntil } from '../utils/transactionTypedData'
 
-// Sentinel scheduledReadyAt writes after executeScheduled to block replays.
-export const SCHEDULE_EXECUTED_SENTINEL = 2n ** 256n - 1n
+export type RequestSchedule = ReturnType<typeof useRequestSchedule>
 
 // 0.5.0 Extended wallets with a timelock: sensitive calls (self-calls at a
 // registered selector, or value above the configured threshold) revert on the
 // direct execTransaction path with SensitiveCallRequiresDelay and must go
 // schedule -> wait timelockDelay -> executeScheduled instead. The schedule is
-// keyed by the transaction hash and consumes the owner signatures at
-// scheduleTransaction time; executeScheduled needs none (the schedule entry
-// is the authorization) and cancelScheduled takes just the schedule's tx hash
-// (any owner, no signatures).
+// keyed by the transaction hash and consumes the owner signatures and the
+// nonce at scheduleTransaction time; executeScheduled needs no signatures (the
+// schedule entry is the authorization). cancelScheduled is onlyThis, so
+// cancelling is itself a multisig request (see useCancelSchedule).
 const useScheduledTransaction = (
   multiSigAddress: `0x${string}`,
   request: MultiSigTransactionRequest,
-  txHash: `0x${string}` | undefined,
+  scheduled: RequestSchedule,
   enabled: boolean
 ) => {
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const { notificationInfo, notificationError, notificationSuccess } = useNotification()
+  const { updateMultiSigTransactionRequest } = useMultiSigs()
   const base = {
     chainId: chain?.id,
     address: multiSigAddress,
@@ -38,20 +43,6 @@ const useScheduledTransaction = (
     ...base,
     functionName: 'timelockDelay',
     query: { enabled, retry: false }
-  })
-  const { data: currentNonce } = useReadContract({
-    ...base,
-    functionName: 'nonce',
-    query: { enabled, retry: false }
-  })
-  const {
-    data: readyAt,
-    refetch: refetchReadyAt
-  } = useReadContract({
-    ...base,
-    functionName: 'scheduledReadyAt',
-    args: [txHash ?? '0x'],
-    query: { enabled: enabled && txHash != null, retry: false }
   })
   // Sensitivity preview: self-calls check their selector registration; any
   // call checks the wei threshold. Best effort — the wallet remains the
@@ -70,12 +61,8 @@ const useScheduledTransaction = (
     query: { enabled, retry: false }
   })
 
-  const txnNonce =
-    request.request.txnNonce != null && request.request.txnNonce !== ''
-      ? BigInt(request.request.txnNonce)
-      : currentNonce != null
-        ? BigInt(currentNonce as bigint)
-        : undefined
+  const pinned = request.request.txnNonce != null && request.request.txnNonce !== ''
+  const txnNonce = pinned ? BigInt(request.request.txnNonce!) : (scheduled.nonce ?? scheduled.currentNonce)
   const scheduleArgs =
     txnNonce != null
       ? ([
@@ -109,16 +96,38 @@ const useScheduledTransaction = (
     notificationSuccess,
     notificationError
   )
-  const cancelScheduled = useFinalizeTransaction(
-    {
-      ...base,
-      functionName: 'cancelScheduled',
-      args: [txHash ?? '0x']
-    },
-    notificationInfo,
-    notificationSuccess,
-    notificationError
-  )
+
+  useRecordExecution(multiSigAddress, request, request.id, executeScheduled.isFinal, executeScheduled.dataFinal)
+
+  const { isFinal: scheduleMined } = schedule
+  const { isFinal: executionMined } = executeScheduled
+  const { refetch } = scheduled
+  useEffect(() => {
+    if (scheduleMined || executionMined) refetch()
+    // refetch is recreated per render; the receipts are the real dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduleMined, executionMined])
+
+  // An unpinned request's nonce moves as soon as this is mined, so it is saved
+  // on the request before the transaction is sent: a closed or reloaded tab
+  // cannot lose it. Readers check it against scheduledReadyAt, so a rejected
+  // or reverted attempt leaves a harmless value behind.
+  const sendSchedule = async () => {
+    // Someone else may have scheduled or executed since this page was read.
+    const { data: freshNonce } = await scheduled.refetchNonce()
+    if (freshNonce == null || BigInt(freshNonce as bigint) !== scheduled.currentNonce) return
+    if (!pinned) {
+      const next = { ...request.request, scheduledNonce: String(txnNonce) }
+      try {
+        await patchMultiSigRequest(request.id, { request: next })
+        updateMultiSigTransactionRequest(request.id, { ...request, request: next })
+      } catch (e) {
+        // The chain lookup still finds the schedule from the signatures.
+        console.error('could not record the schedule nonce', e)
+      }
+    }
+    schedule.writeContract()
+  }
 
   const timelockEnabled = timelockDelay != null && BigInt(timelockDelay as bigint) > 0n
   const valueSensitive =
@@ -132,12 +141,10 @@ const useScheduledTransaction = (
     timelockEnabled,
     timelockDelay: timelockDelay != null ? BigInt(timelockDelay as bigint) : undefined,
     looksSensitive,
-    readyAt: readyAt != null ? BigInt(readyAt as bigint) : undefined,
     ready: scheduleArgs != null,
     schedule,
-    executeScheduled,
-    cancelScheduled,
-    refetchReadyAt
+    sendSchedule,
+    executeScheduled
   }
 }
 
