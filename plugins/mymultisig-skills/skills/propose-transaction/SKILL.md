@@ -24,6 +24,7 @@ Don't run this yourself. Show it to the user and point them to https://mymultisi
   - Look up the token's decimals before converting the amount; never assume 18.
 - **Any other contract call**: pass `abi` (a JSON ABI string or human-readable signatures), `functionName` and `args`. Call `encode_function_call` first if you want to preview the encoding.
 - **Wallet settings**, such as `addOwner`, `removeOwner` or `changeThreshold`: these are self-calls, so `to` is the multisig address itself. Example ABI: `"function addOwner(address owner)"`.
+  - For `removeOwner` and `replaceOwner`, always pass the short form (`"function removeOwner(address owner)"`, `"function replaceOwner(address oldOwner, address newOwner)"`), batches included. Wallets at 0.5.3 or later also need the previous owner in the on-chain list; the server reads it from the chain and adds it. If the owners change before the request runs, create it again.
 
 ## 2. Sanity-check before queueing
 

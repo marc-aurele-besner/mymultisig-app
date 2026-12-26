@@ -24,9 +24,9 @@ const TakeOverButton: React.FC<{ multiSigAddress: `0x${string}`; owner: `0x${str
   multiSigAddress,
   owner
 }) => {
-  const { writeContract, isPending, isSuccess } = useTakeOverOwnership(multiSigAddress, owner)
+  const { writeContract, isPending, isSuccess, isReady } = useTakeOverOwnership(multiSigAddress, owner)
   return (
-    <Button variant='destructive' onClick={() => writeContract()} disabled={isPending || isSuccess}>
+    <Button variant='destructive' onClick={() => writeContract()} disabled={!isReady || isPending || isSuccess}>
       {isSuccess ? 'Seat claimed' : 'Take over this seat now'}
     </Button>
   )

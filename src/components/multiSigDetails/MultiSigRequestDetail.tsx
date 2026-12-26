@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { useAccount, useChainId, useChains } from 'wagmi'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { checkOwnerCalls } from '@mymultisig/protocol'
 import { formatNativeAmount } from '../../utils/formatNativeAmount'
 import { formatRequestDate } from '../../utils/requestDate'
 import truncateAddress from '../../utils/truncateAddress'
@@ -17,6 +18,7 @@ import CancelRequestButton from './CancelRequestButton'
 import ScheduledExecutionPanel from './ScheduledExecutionPanel'
 import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
+import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
 import useMultiSigRequestDetails from '../../hooks/useMultiSigRequestDetails'
@@ -83,10 +85,16 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
     requestDetails != null ? requestDetails.multiSigAddress : '0x',
     address
   )
-  const { supportsHybrid, txHash, approvedOwners, isValid, walletVersion, refetchApprovals } = useRequestApprovalState(
-    requestDetails != null ? requestDetails.multiSigAddress : '0x',
-    requestDetails
-  )
+  const {
+    supportsHybrid,
+    txHash,
+    approvedOwners,
+    isValid,
+    walletVersion,
+    walletTypeStatus,
+    retryWalletType,
+    refetchApprovals
+  } = useRequestApprovalState(requestDetails != null ? requestDetails.multiSigAddress : '0x', requestDetails)
 
   const deleted = useDeleteMultiSigRequest(multiSigRequestId, multiSigRequestId, isDeleted)
   const { setSelectedMultiSigTransactionRequest } = useMultiSigs()
@@ -104,6 +112,24 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
 
   if (requestDetails == null || multiSigDetails == null) return null
 
+  // 0.5.3 wallets: removeOwner / replaceOwner name a neighbour in the owner
+  // list, so a queued request stops matching once the owners change.
+  const staleOwners =
+    requestDetails.isExecuted || requestDetails.isCancelled
+      ? null
+      : checkOwnerCalls({
+          version: multiSigDetails.version,
+          wallet: requestDetails.multiSigAddress,
+          owners: onChainOwners,
+          call: requestDetails.request
+        })
+  const staleCallout =
+    staleOwners == null ? null : (
+      <Callout>
+        {staleOwners.blocking ? staleOwners.message : `One step of this batch would fail. ${staleOwners.message}`}
+      </Callout>
+    )
+
   // UserOp requests render a dedicated card (personal_sign votes, on-chain
   // approveHash(userOpSigningHash), bundler submit). The classic multisig
   // card below is skipped entirely so the two flows don't conflate.
@@ -111,11 +137,13 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
     return (
       <Fragment>
         <ShareRequestLink requestId={multiSigRequestId} />
+        {staleCallout != null && <div className='mt-4'>{staleCallout}</div>}
         <UserOpRequestCard
           request={requestDetails}
           threshold={multiSigDetails.threshold}
           onDelete={() => setIsDeleted(true)}
           onReset={() => setIsReset(true)}
+          blocked={staleOwners?.blocking}
         />
       </Fragment>
     )
@@ -191,7 +219,9 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       ? 'Cancelled'
       : isExpired
         ? 'Expired'
-        : thresholdReached
+        : staleOwners?.blocking
+          ? 'Out of date'
+          : thresholdReached
           ? 'Ready to execute'
           : 'Collecting signatures'
   const statusClass =
@@ -199,7 +229,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       ? 'bg-destructive/15 text-destructive'
       : requestDetails.isExecuted && executionOutcome === 'partial'
         ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-        : requestDetails.isExecuted || (thresholdReached && !isExpired && !requestDetails.isCancelled)
+        : requestDetails.isExecuted || (thresholdReached && !isExpired && !requestDetails.isCancelled && !staleOwners?.blocking)
           ? 'bg-primary text-primary-foreground'
           : isExpired
             ? 'bg-destructive/15 text-destructive'
@@ -361,7 +391,10 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   deadline.
                 </Callout>
               )}
-              {thresholdReached && !isExpired && (
+              {staleCallout}
+              {/* On-chain approvals and the timelock stay hidden until the type is known. */}
+              <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />
+              {thresholdReached && !isExpired && !staleOwners?.blocking && (
                 <ActionRow
                   title='Execute this request'
                   hint={preflightBlocked ? undefined : 'Enough approvals are collected.'}
@@ -379,6 +412,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       args={requestDetails.request}
                       requestDetails={requestDetails}
                       existingRequestId={requestDetails.id}
+                      showWalletTypeNotice={false}
                     />
                   )}
                 </ActionRow>
@@ -389,6 +423,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   request={requestDetails}
                   txHash={txHash}
                   thresholdReached={thresholdReached && !signaturesRedacted}
+                  blocked={staleOwners?.blocking}
                 />
               )}
               <ActionRow
@@ -410,6 +445,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                     description={requestDetails.description}
                     requestDetails={requestDetails}
                     existingRequestId={requestDetails.id}
+                    showWalletTypeNotice={false}
                   />
                 )}
               </ActionRow>

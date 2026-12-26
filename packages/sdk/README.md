@@ -39,7 +39,8 @@ if (status.readyToExecute) await client.executeRequest(11155111, id)
   - `buildTransactionTypedData` (EIP-712 for every wallet version);
   - `combineSignatures` (flat for wallets before 0.5.0, ABI-encoded `(owner, sig)[]` from 0.5.0);
   - `buildExecTransactionCall` (exact overload selection);
-  - `buildCreateMultiSigCall`, `buildPredictMultiSigAddressCall`.
+  - `buildCreateMultiSigCall`, `buildPredictMultiSigAddressCall`;
+  - `resolveOwnerCalls`, `checkOwnerCalls`, `takeOverOwnershipArgs` (wallets at 0.5.3 or later name the previous owner in the on-chain list on `removeOwner`, `replaceOwner` and `takeOverOwnership`; `proposeTransaction` adds it for you).
 - **`verifyRequestSignatures`** recovers every stored signature against the owner set. The server stores signatures as the client sends them, so always verify before you sign on top of them or execute.
 - **`describeCall`** decodes a request offline (native transfers, ERC-20 calls, wallet admin self-calls) and returns risk warnings.
 

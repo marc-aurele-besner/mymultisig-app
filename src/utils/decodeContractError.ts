@@ -1,4 +1,5 @@
 import { BaseError, ContractFunctionRevertedError } from 'viem'
+import { INVALID_PREV_OWNER_SELECTOR, STALE_OWNERS_MESSAGE } from '@mymultisig/protocol'
 
 // Friendly copy for the MyMultiSig / MyMultiSigExtended / factory custom errors.
 const ERROR_MESSAGES: Record<string, string> = {
@@ -13,6 +14,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   ThresholdMustBeGreaterThanZero: 'The threshold must be at least 1.',
   ThresholdMustBeLessOrEqualToOwnerCount: 'The threshold cannot exceed the number of owners.',
   OldOwnerMustBeOwner: 'The address to replace is not a current owner.',
+  OwnerToRemoveMustBeOwner: 'The address to remove is not a current owner.',
+  InvalidPrevOwner: STALE_OWNERS_MESSAGE,
+  // ABIs without the error only give its selector.
+  [INVALID_PREV_OWNER_SELECTOR]: STALE_OWNERS_MESSAGE,
   NewOwnerMustNotBeOwner: 'The replacement address is already an owner.',
   NewOwnerMustNotBeZero: 'The replacement address cannot be the zero address.',
   TooManyOwners: 'The wallet reached the maximum number of owners.',
@@ -85,6 +90,9 @@ const decodeContractError = (error: unknown): string | null => {
   const revert = error.walk((e) => e instanceof ContractFunctionRevertedError)
   if (revert instanceof ContractFunctionRevertedError) {
     const errorName = revert.data?.errorName ?? revert.signature
+    // A strict batch wraps the failing step's revert in BatchCallFailed.
+    const inner = errorName === 'BatchCallFailed' ? String(revert.data?.args?.[1] ?? '') : ''
+    if (inner.startsWith(INVALID_PREV_OWNER_SELECTOR)) return STALE_OWNERS_MESSAGE
     if (errorName != null && ERROR_MESSAGES[errorName] != null) return ERROR_MESSAGES[errorName]
     if (errorName != null) return `Reverted with ${errorName}`
     if (revert.reason != null) return revert.reason

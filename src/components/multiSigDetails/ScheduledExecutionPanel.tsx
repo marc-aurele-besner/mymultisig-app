@@ -10,6 +10,9 @@ interface ScheduledExecutionPanelProps {
   request: MultiSigTransactionRequest
   txHash: `0x${string}`
   thresholdReached: boolean
+  // The request can no longer run (its owner change is out of date): nothing
+  // can be scheduled or executed, but a schedule can still be cancelled.
+  blocked?: boolean
 }
 
 // Timelock flow for 0.5.0 Extended wallets: when the wallet has a timelock
@@ -20,7 +23,8 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
   multiSigAddress,
   request,
   txHash,
-  thresholdReached
+  thresholdReached,
+  blocked = false
 }) => {
   const { walletType } = useWalletType(multiSigAddress)
   const {
@@ -61,7 +65,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
         <div className='flex flex-wrap items-center gap-2'>
           <Button
             variant='outline'
-            disabled={!thresholdReached || !ready || schedule.isPending || schedule.isSuccess}
+            disabled={blocked || !thresholdReached || !ready || schedule.isPending || schedule.isSuccess}
             onClick={() => schedule.writeContract()}
           >
             {schedule.isPending ? 'Confirm in your wallet...' : 'Schedule with collected signatures'}
@@ -75,13 +79,15 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
       ) : (
         <div className='flex flex-wrap items-center gap-2'>
           <span className={`text-sm font-semibold ${isReady ? 'text-primary' : 'text-foreground'}`}>
-            {isReady
+            {isReady && !blocked
               ? 'The timelock has elapsed — this request can be executed.'
-              : `Scheduled — executable after ${new Date(Number(readyAt) * 1000).toLocaleString()}.`}
+              : blocked
+                ? 'Scheduled, but it can no longer run — cancel the schedule.'
+                : `Scheduled — executable after ${new Date(Number(readyAt) * 1000).toLocaleString()}.`}
           </span>
           {isReady && (
             <Button
-              disabled={executeScheduled.isPending || executeScheduled.isSuccess}
+              disabled={blocked || executeScheduled.isPending || executeScheduled.isSuccess}
               onClick={() => executeScheduled.writeContract()}
             >
               {executeScheduled.isPending ? 'Confirm in your wallet...' : 'Execute scheduled request'}

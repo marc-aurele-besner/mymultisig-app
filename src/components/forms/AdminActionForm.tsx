@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useAccount, useChainId, useChains, usePublicClient } from 'wagmi'
 import { parseAbi, type Abi } from 'viem'
+import { takesPrevOwner, withOwnerCalls } from '@mymultisig/protocol'
 import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { Button } from '@/components/ui/button'
@@ -13,9 +14,11 @@ import DurationInput from '../inputs/DurationInput'
 import EthersInput from '../inputs/EthersInput'
 import HexSelectorInput from '../inputs/HexSelectorInput'
 import SignRequest from '../buttons/SignRequest'
+import UnknownModuleOverride from '../common/UnknownModuleOverride'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useWalletType from '../../hooks/useWalletType'
 import useAdvancedFeatures from '../../hooks/useAdvancedFeatures'
+import useModuleAck from '../../hooks/useModuleAck'
 import {
   adminActionsFor,
   buildAdminRequest,
@@ -27,6 +30,7 @@ import {
   AdminActionContext,
   AdminRequest
 } from '../../utils/adminActions'
+import { isKnownModule } from '../../utils/moduleSafety'
 
 interface AdminActionFormProps {
   multiSigAddress: `0x${string}`
@@ -45,7 +49,7 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const nativeSymbol = chain?.nativeCurrency.symbol ?? 'ETH'
-  const { multiSigDetails } = useMultiSigDetails(multiSigAddress, address ?? '0x')
+  const { multiSigDetails, onChainOwners } = useMultiSigDetails(multiSigAddress, address ?? '0x')
   const { walletType } = useWalletType(multiSigAddress)
   const { supportsAdvanced, allowedTargetsEnabled, selfAllowedTarget } = useAdvancedFeatures(multiSigAddress)
   const [actionId, setActionId] = useState<string>('')
@@ -60,17 +64,29 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
   // Wallet ABIs HexSelectorInput can name for the user. The base wallet covers
   // every wallet; the Extended ABIs add the 0.5.0-only surface that the
   // timelock-sensitive-selector action is most likely to flip on.
-  const walletAbis: Abi[] = walletType === 'extended'
-    ? [MyMultiSigExtended as Abi, MyMultiSig as Abi]
-    : [MyMultiSig as Abi]
+  const ownerCallShape = takesPrevOwner(multiSigDetails?.version) ? 'prevOwner' : 'owner'
+  const walletAbis: Abi[] = (
+    walletType === 'extended' ? [MyMultiSigExtended as Abi, MyMultiSig as Abi] : [MyMultiSig as Abi]
+  ).map((walletAbi) => withOwnerCalls(walletAbi, ownerCallShape))
+
+  // A well-formed, non-zero module address the app does not know on this chain.
+  const typedModule = action?.id === 'enableModule' ? (values.module ?? '') : ''
+  const unknownModules =
+    /^0x[a-fA-F0-9]{40}$/.test(typedModule) && typedModule !== ZERO_ADDRESS && !isKnownModule(chainId, typedModule)
+      ? [typedModule]
+      : []
+  const moduleOverride = useModuleAck(chainId, multiSigAddress, unknownModules)
 
   const details: AdminActionContext = {
+    chainId,
+    moduleAck: moduleOverride.ack,
     threshold: multiSigDetails?.threshold ?? 1,
     ownerCount: multiSigDetails?.ownerCount ?? 1,
     walletAddress: multiSigAddress,
     allowlistEnabled: supportsAdvanced ? allowedTargetsEnabled : undefined,
     selfAllowed: supportsAdvanced ? selfAllowedTarget : undefined,
-    walletVersion: multiSigDetails?.version
+    walletVersion: multiSigDetails?.version,
+    owners: onChainOwners
   }
   const lockedOut = isLockedOutByAllowlist(details)
   const validationError = action ? validateAdminAction(action, values, details) : null
@@ -258,6 +274,13 @@ const AdminActionForm: React.FC<AdminActionFormProps> = ({ multiSigAddress }) =>
                       />
                     </div>
                   )
+                )}
+                {unknownModules.length > 0 && (
+                  <UnknownModuleOverride
+                    modules={unknownModules}
+                    checked={moduleOverride.checked}
+                    onChange={moduleOverride.setChecked}
+                  />
                 )}
                 {fieldsFilled && validationError != null && (
                   <p className='text-sm text-destructive'>{validationError}</p>

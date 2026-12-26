@@ -19,6 +19,7 @@ import {
   buildPredictMultiSigAddressCall,
   LegacyMyMultiSigCreatedEvent,
   LegacyTransactionFailedEvent,
+  PrevOwnerCallsAbi,
   type CreateMultiSigInput,
   type ExecTransactionArgs
 } from './protocol'
@@ -157,7 +158,8 @@ export const executeTransaction = async (
   const { request } = await publicClient.simulateContract({
     account: signer.account,
     address: wallet,
-    abi: call.abi,
+    // Lets viem name InvalidPrevOwner, which the wallet bubbles up.
+    abi: [...(call.abi as Abi), ...PrevOwnerCallsAbi.filter((item) => item.type === 'error')],
     functionName: call.functionName,
     args: call.args
   })

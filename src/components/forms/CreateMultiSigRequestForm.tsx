@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 import { JsonFragment } from '@ethersproject/abi'
+import { resolveOwnerCalls, withOwnerCalls } from '@mymultisig/protocol'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -31,6 +32,7 @@ import { AddIcon, DeleteIcon } from '../icons/ChakraIcons'
 import useContracts from '../../states/contracts'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useWalletType from '../../hooks/useWalletType'
+import useModuleAck from '../../hooks/useModuleAck'
 import useAdvancedFeatures from '../../hooks/useAdvancedFeatures'
 import useEntryPointNonce from '../../hooks/useEntryPointNonce'
 import useBundlerConfig from '../../states/bundlerConfig'
@@ -42,6 +44,8 @@ import truncateAddress from '../../utils/truncateAddress'
 import { signatureCount } from '../../utils/requestSignatures'
 import { walletHref } from '../shell/navigation'
 import { buildRawSignatureFromFunction } from '../../utils/buildFunctionSignature'
+import { enabledModules, isKnownModule } from '../../utils/moduleSafety'
+import UnknownModuleOverride from '../common/UnknownModuleOverride'
 import { isModernWallet } from '../../utils/contractVersions'
 
 interface CreateMultiSigRequestFormProps {
@@ -256,7 +260,7 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
     }
     return [...byAddress.values()]
   }, [customTokens, assets, chainId])
-  const { data: detailsData } = useMultiSigDetails(multiSigAddress, address ?? '0x')
+  const { data: detailsData, onChainOwners } = useMultiSigDetails(multiSigAddress, address ?? '0x')
   const { supportsAdvanced, entryPoint } = useAdvancedFeatures(multiSigAddress)
   const { nonce: entryPointNonce } = useEntryPointNonce(entryPoint, multiSigAddress)
   const getBundlerUrl = useBundlerConfig((s) => s.getBundlerUrl)
@@ -277,7 +281,8 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
   const blockedByPolicy = allowOnlyOwnerRequest && isOwner === false
 
   const abiForStep = (step: RequestStep): JsonFragment[] | null => {
-    if (step.contractKey === 'itSelf') return MyMultiSig as JsonFragment[]
+    // Owner calls are picked by owner only; prevOwner is filled in when encoding.
+    if (step.contractKey === 'itSelf') return withOwnerCalls(MyMultiSig as Abi, 'owner') as unknown as JsonFragment[]
     if (step.contractKey === 'erc20') return [ERC20_TRANSFER]
     const contract = contracts.find((c) => c.id === step.contractKey)
     return contract?.abi ?? null
@@ -425,6 +430,23 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
 
   const firstInvalidIndex = steps.findIndex((s, i) => stepError(s, i) != null)
   const stepsValid = firstInvalidIndex === -1
+  // Calldata per step as it gets signed: 0.5.3 wallets take prevOwner on
+  // removeOwner / replaceOwner, worked out across the steps in order.
+  let stepData: `0x${string}`[] | null = null
+  let ownerCallError: string | null = null
+  if (stepsValid) {
+    const calls = steps.map((s) => ({ to: s.to, data: encodeStepData(s, abiForStep(s)) ?? ('0x' as const) }))
+    try {
+      stepData = resolveOwnerCalls({
+        version: walletVersion,
+        wallet: multiSigAddress,
+        owners: onChainOwners,
+        calls
+      })
+    } catch (error) {
+      ownerCallError = error instanceof Error ? error.message : String(error)
+    }
+  }
   const expiryValid = expiry === '' || new Date(expiry).getTime() > Date.now()
   // A pinned nonce must be a whole number at or above the wallet's current
   // nonce: the wallet rejects lower ones (NonceTooLow), since every nonce
@@ -456,13 +478,30 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
               ? 'The amount exceeds the wallet balance.'
               : null
   const sendAmountMissing = simpleSend && isAddress(steps[0].to) && (!isUint(steps[0].value) || steps[0].value === '0')
+  // Raw calldata or a saved ABI can also enable a module, so every self-call
+  // is decoded and held to the same rule as the admin form.
+  const modulesToEnable = enabledModules(
+    steps.map((s) => ({ to: s.to, data: encodeStepData(s, abiForStep(s)) ?? '0x' })),
+    multiSigAddress
+  )
+  const enablesZeroModule = modulesToEnable.some((m) => /^0x0{40}$/i.test(m))
+  const unknownModules = modulesToEnable.filter((m) => !/^0x0{40}$/i.test(m) && !isKnownModule(chainId, m))
+  const moduleOverride = useModuleAck(chainId, multiSigAddress, unknownModules)
+  const moduleError = enablesZeroModule
+    ? 'The wallet rejects the zero address as a module.'
+    : unknownModules.length > 0 && !moduleOverride.checked
+      ? 'Confirm the unknown module above to sign.'
+      : null
   // Bundler mode is single-step only (the wallet's execute(to,value,data)
   // entry can't carry a multiRequest sequence) and disables EIP-712-only
   // options (validUntil, operation, pinned nonce).
   const bundlerModeEffective = useBundler && bundlerAvailable
   const ready =
     stepsValid &&
+    walletVersion != null &&
+    stepData != null &&
     tokenError == null &&
+    moduleError == null &&
     !sendAmountMissing &&
     description.trim() !== '' &&
     expiryValid &&
@@ -483,9 +522,9 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
   // them run in one multisig transaction.
   let signArgs: { to: `0x${string}`; value: string; data: `0x${string}`; txnGas: string } | null = null
   let batchSteps: { to: `0x${string}`; value: string; data: `0x${string}`; txnGas: string }[] | undefined
-  if (ready) {
-    const encodedSteps = steps.map((s) => encodeStepData(s, abiForStep(s)))
-    if (encodedSteps.every((d): d is `0x${string}` => d != null)) {
+  if (ready && stepData != null) {
+    const encodedSteps = stepData
+    {
       if (!isBatch) {
         signArgs = {
           to: steps[0].to as `0x${string}`,
@@ -630,7 +669,7 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
               const abi = abiForStep(step)
               const functions = writeableFunctions(abi)
               const fragment = fragmentFor(abi, step.functionSig)
-              const encodedPreview = fragment != null ? encodeStepData(step, abi) : null
+              const encodedPreview = fragment != null ? (stepData?.[i] ?? encodeStepData(step, abi)) : null
               const toInvalid = step.to.startsWith('0x') && step.to.length > 2 && !isAddress(step.to)
               if (simpleSend)
                 return (
@@ -1017,7 +1056,7 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
                       </div>
                     </div>
                   )}
-                  {walletType !== 'extended' && (
+                  {walletType === 'simple' && (
                     <p className='text-xs text-muted-foreground'>
                       Pinning a nonce, DELEGATECALL and bundler submission need an Extended wallet.
                     </p>
@@ -1087,6 +1126,13 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
                 </dd>
               </div>
             </dl>
+            {unknownModules.length > 0 && (
+              <UnknownModuleOverride
+                modules={unknownModules}
+                checked={moduleOverride.checked}
+                onChange={moduleOverride.setChecked}
+              />
+            )}
             <div className='flex flex-col gap-1.5 border-t border-border pt-4'>
               {ready && signArgs != null && bundlerModeEffective && entryPoint != null ? (
                 <SignUserOp
@@ -1135,9 +1181,11 @@ const CreateMultiSigRequestForm: React.FC<CreateMultiSigRequestFormProps> = ({ m
                         ? 'No bundler configured for this chain — set one on the Owners & settings tab.'
                         : bundlerModeEffective && isBatch
                           ? 'Bundler mode is single-step only.'
-                          : firstInvalidIndex !== -1
+                          : ownerCallError != null
+                            ? ownerCallError
+                            : firstInvalidIndex !== -1
                             ? `${isBatch ? `Step ${firstInvalidIndex + 1}` : 'The request'} ${stepError(steps[firstInvalidIndex], firstInvalidIndex)}.`
-                            : 'Add a description so the other owners know what this request does.'}
+                            : (moduleError ?? 'Add a description so the other owners know what this request does.')}
                     </p>
                   </div>
                 </Fragment>

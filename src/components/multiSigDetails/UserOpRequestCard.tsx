@@ -24,13 +24,16 @@ interface UserOpRequestCardProps {
   threshold: number
   onDelete: () => void
   onReset: () => void
+  // The request can no longer run (its owner change is out of date), so it
+  // must not reach the bundler: the op would revert and still cost gas.
+  blocked?: boolean
 }
 
 // Dedicated card for a UserOp request. The standard request detail view
 // already covers the multisig path; this card mirrors its layout but uses
 // personal_sign votes, on-chain approveHash(userOpSigningHash), and the
 // bundler-submit flow.
-const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshold, onDelete, onReset }) => {
+const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshold, onDelete, onReset, blocked = false }) => {
   const { address } = useAccount()
   const chainId = useChainId()
   const chains = useChains()
@@ -152,7 +155,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
           </div>
         ) : (
           <Fragment>
-            {thresholdReached && bundlerUrl != null && bundlerUrl !== '' && entryPoint != null && (
+            {thresholdReached && !blocked && bundlerUrl != null && bundlerUrl !== '' && entryPoint != null && (
               <div className='flex flex-wrap items-center gap-2'>
                 <span className='px-2 pt-2 text-xl font-bold text-foreground'>Send to bundler</span>
                 <SubmitUserOpRequest
