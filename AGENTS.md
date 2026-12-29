@@ -171,7 +171,7 @@ All contract writes follow the same flow:
 The `multisig_requests` table is the source of truth for queued requests. Mutations are split across dedicated endpoints with strict auth:
 
 - **POST** `/api/multisig-requests` — `withVerifiedAs` (SIWE wallet matches body `submitter`); also enforces `allow_only_owner_request` when set.
-- **PATCH / DELETE / POST .../reset / POST .../cancel** — `withVerifiedAsOwner` (the wallet contract must report the connected wallet as an owner on the request's chain, see `src/lib/api/requestAccess.ts`). A non-owner gets **403**; when the chain cannot be read the answer is **503** with `retryable: true`. One exception: `PATCH` lets the account that sent the transaction that ran a request record that execution after it removed itself (`src/lib/api/recordExecution.ts`).
+- **PATCH / DELETE / POST .../reset / POST .../cancel** — `withVerifiedAsOwner` (the wallet contract must report the connected wallet as an owner on the request's chain, see `src/lib/api/requestAccess.ts`). A non-owner gets **403**; when the chain cannot be read the answer is **503** with `retryable: true`. One exception: `PATCH` lets the account that sent the transaction that ran a request record that execution after it removed itself (`src/lib/api/recordExecution.ts`): the transaction must be no older than the request and not recorded on another one.
 - **POST .../cascade** — `withVerifiedAsOwner`; re-runs the cascade for a request that is already executed, cancelled or reset. The trigger is derived from the stored request (`triggerFromState`), never taken from the caller; a live request gets 409.
 
 ### Cascade invalidation

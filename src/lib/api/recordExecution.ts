@@ -1,8 +1,13 @@
 // An execution can remove its own sender from the wallet, and the record of it
 // arrives afterwards. So the account that sent the transaction that ran a
 // request may record that, and nothing else, without being an owner.
+//
+// Matching the call is not enough, since whoever creates a request chooses its
+// content: the transaction must also be no older than the request, and not
+// already recorded on another one.
 
 import { isDeepStrictEqual } from 'node:util'
+import { and, ne, sql } from 'drizzle-orm'
 import { decodeFunctionData, type Abi, type Address, type Hex } from 'viem'
 import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
@@ -10,15 +15,22 @@ import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { transactionValidUntil, type ExecTransactionArgs } from '@mymultisig/protocol'
 import { SERVER_CHAINS, serverClient } from '../chain/rpc'
 import { hasCode, withDeadline } from '../chain/walletChain'
+import { getDb } from '../db/neon'
+import { multisigRequests } from '../db/schema'
 import { requestChainId, signedOnChain, type RequestChainFields } from './requestAccess'
 
 const abi = [...(MyMultiSig as Abi), ...(MyMultiSigExtended as Abi)]
 
 const RECORD_FIELDS = ['request', 'dateExecuted', 'isExecuted', 'isSuccessful']
+// How far a block's clock may run behind the database's.
+const CLOCK_TOLERANCE_MS = 60_000
 // The only parts of `request` an execution adds.
 const RESULT_FIELDS = ['executionTxHash', 'batchResults']
 
 type Stored = RequestChainFields & {
+  id: string
+  // Set by the database. Null only on rows that predate the column's default.
+  createdAt: Date | null
   isExecuted: boolean
   isCancelled: boolean
 }
@@ -37,6 +49,10 @@ const ranOn = async (chainId: number, hash: Hex, row: Stored, account: string): 
     )
     if (receipt.status !== 'success' || lower(transaction.from) !== lower(account)) return false
     if (lower(transaction.to) !== lower(row.multiSigAddress)) return false
+    if (row.createdAt != null) {
+      const block = await withDeadline(client.getBlock({ blockNumber: receipt.blockNumber }))
+      if (Number(block.timestamp) * 1000 < row.createdAt.getTime() - CLOCK_TOLERANCE_MS) return false
+    }
     const { functionName, args = [] } = decodeFunctionData({ abi, data: transaction.input })
     const [to, value, data, txnGas, txnNonce, validUntil] = args as [string, bigint, string, bigint, bigint, bigint]
     if (lower(to) !== lower(stored.to) || value !== BigInt(String(stored.value)) || lower(data) !== lower(stored.data))
@@ -60,6 +76,22 @@ const ranOn = async (chainId: number, hash: Hex, row: Stored, account: string): 
   } catch {
     return false
   }
+}
+
+// The execution can only belong to a request of the wallet it was sent to.
+const recordedElsewhere = async (hash: string, row: Stored): Promise<boolean> => {
+  const rows = await getDb()
+    .select({ id: multisigRequests.id })
+    .from(multisigRequests)
+    .where(
+      and(
+        sql`LOWER(${multisigRequests.multiSigAddress}) = LOWER(${row.multiSigAddress})`,
+        sql`LOWER(${multisigRequests.request}->>'executionTxHash') = LOWER(${hash})`,
+        ne(multisigRequests.id, row.id)
+      )
+    )
+    .limit(1)
+  return rows.length > 0
 }
 
 const onlyDeployedOn = async (chainId: number, wallet: Address): Promise<boolean> => {
@@ -91,6 +123,7 @@ export const findOwnExecution = async (
   )
   const hash = next.executionTxHash
   if (!keepsRequest || typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return null
+  if (await recordedElsewhere(hash, row)) return null
 
   const tagged = requestChainId(stored)
   const candidates = tagged != null ? [tagged] : SERVER_CHAINS.map((chain) => chain.id)

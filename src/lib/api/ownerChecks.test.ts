@@ -30,6 +30,8 @@ const downChains = new Set<number>()
 const callsDown = new Set<number>()
 const transactions = new Map<string, { from: string; to: string; input: string; success: boolean }>()
 let rpcCalls = 0
+// When the block holding every transaction was mined, in milliseconds.
+let minedAt = 0
 
 const walletAbi = parseAbi([
   'function name() view returns (string)',
@@ -99,6 +101,8 @@ const rpc = (chainId: number) => async ({ method, params }: { method: string; pa
     to: tx.to,
     transactionIndex: '0x0'
   }
+  if (method === 'eth_getBlockByNumber')
+    return { number: '0x1', timestamp: `0x${Math.floor(minedAt / 1000).toString(16)}`, transactions: [] }
   if (method === 'eth_getTransactionByHash')
     return tx ? { ...base, hash: params[0], input: tx.input, type: '0x0', nonce: '0x0', value: '0x0' } : null
   if (method === 'eth_getTransactionReceipt')
@@ -134,8 +138,18 @@ const fakeDb = {
     from: (table: any) => {
       let joined: any
       let chainId: unknown
+      let recordedHash: { address: string; hash: string; except: unknown } | undefined
       const rows = () =>
-        (tables[getTableName(table)] ?? []).filter((r) => chainId == null || r.chainId === chainId).map((row) => {
+        (tables[getTableName(table)] ?? [])
+          .filter((r) => chainId == null || r.chainId === chainId)
+          .filter(
+            (r) =>
+              recordedHash == null ||
+              (r.id !== recordedHash.except &&
+                r.multiSigAddress.toLowerCase() === recordedHash.address.toLowerCase() &&
+                String(r.request.executionTxHash).toLowerCase() === recordedHash.hash.toLowerCase())
+          )
+          .map((row) => {
           const other = joined ? tables[getTableName(joined)]?.[0] : undefined
           const rowOf = (t: any) => (getTableName(t) === getTableName(table) ? row : other)
           if (columns == null) return { ...row }
@@ -152,6 +166,10 @@ const fakeDb = {
           const { sql, params } = new PgDialect().sqlToQuery(condition)
           const match = /"multisig_wallets"\."chain_id" = \$(\d+)/.exec(sql)
           if (match) chainId = params[Number(match[1]) - 1]
+          if (sql.includes('executionTxHash')) {
+            const [address, hash, except] = params as string[]
+            recordedHash = { address, hash, except }
+          }
           return query
         },
         orderBy: () => query,
@@ -298,6 +316,7 @@ beforeEach(async () => {
   downChains.clear()
   callsDown.clear()
   transactions.clear()
+  minedAt = Date.now()
   statements.length = 0
   tables.multisig_requests = [storedRequest({ chainId: sepolia.id })]
   tables.multisig_wallets = []
@@ -557,6 +576,12 @@ describe('the chain of a request', () => {
     expect((await create({ chainId: polygon.id }, mallory.address)).statusCode).toBe(403)
   })
 
+  it('starts with no execution result', async () => {
+    await create({ executionTxHash: `0x${'a'.repeat(64)}`, batchResults: [true] })
+    expect(Object.keys(stored().request)).not.toContain('executionTxHash')
+    expect(Object.keys(stored().request)).not.toContain('batchResults')
+  })
+
   it('is optional for a client that does not send one', async () => {
     expect((await create({})).statusCode).toBe(200)
     expect('chainId' in stored().request).toBe(false)
@@ -713,6 +738,39 @@ describe('recording an execution after losing ownership', () => {
       stored().request.scheduledNonce = '3'
       scheduled()
       expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+  })
+
+  describe('with a transaction that is not this request\'s execution', () => {
+    beforeEach(() => {
+      stored().createdAt = new Date()
+      direct()
+    })
+
+    it('accepts one mined after the request was created', async () => {
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it('allows for a block clock a few seconds behind the database', async () => {
+      minedAt = stored().createdAt.getTime() - 20_000
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it('refuses one mined before the request was created', async () => {
+      minedAt = stored().createdAt.getTime() - 10 * 60_000
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+      expect(stored().isExecuted).toBe(false)
+      expect(statements).toHaveLength(0)
+    })
+
+    it('refuses one already recorded on another request', async () => {
+      tables.multisig_requests.push({
+        ...storedRequest({ chainId: sepolia.id }),
+        id: 'another',
+        request: { ...call, executionTxHash: hash.toUpperCase().replace('0X', '0x') }
+      })
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+      expect(statements).toHaveLength(0)
     })
   })
 

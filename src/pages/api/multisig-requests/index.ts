@@ -70,6 +70,9 @@ const createHandler = withVerifiedAs(
       return res.status(400).json({ message: 'request.chainId must be a supported chain id' })
     }
     const chainId = requestChainId(args)
+    // Only recording an execution adds these.
+    delete args.executionTxHash
+    delete args.batchResults
 
     const walletRow = await findWalletRow(String(doc.multiSigAddress), chainId)
     // Naming a chain where the wallet was never saved does not lift an
