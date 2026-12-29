@@ -83,7 +83,7 @@ const useRecordExecution = (
     }
   }
 
-  // Shared success handler for TransactionExecuted / TransactionExecutedOp.
+  // Success handler for TransactionExecuted.
   // Best-effort batches also emit MultiRequestExecuted, whose handler owns the
   // status write (it carries the per-step results); writing here too could
   // race it and drop batchResults. Strict batches revert as a whole instead
@@ -111,17 +111,18 @@ const useRecordExecution = (
       eventName: string
       args: Record<string, any>
     }[]
+    // An Extended wallet emits TransactionExecutedOp / TxFailureOp alongside the
+    // base event, never instead of it. Handling the twin too would record the
+    // execution twice and run the server's cascade twice.
     events.forEach(({ eventName, args: eventArgs }) => {
       switch (eventName) {
         case 'TransactionExecuted':
-        case 'TransactionExecutedOp':
           console.log(eventName, eventArgs.sender, eventArgs.to, eventArgs.value, eventArgs.txnNonce)
           handleExecutedEvent()
           break
         // MyMultiSig >= 0.1.x emits TxFailure (with the raw revert payload);
         // older deployments emit TransactionFailed.
         case 'TxFailure':
-        case 'TxFailureOp':
         case 'TransactionFailed':
           console.log(eventName, eventArgs.sender, eventArgs.to, eventArgs.value, eventArgs.txnNonce, eventArgs.reason)
           markExecuted(false)
