@@ -57,7 +57,9 @@ const useExecTransaction = (
     reset,
     status,
     dataFinal,
-    isFinal
+    isFinal,
+    failure,
+    receiptUnread
   } = useFinalizeTransaction(config, notificationInfo, notificationSuccess, notificationError)
 
   useRecordExecution(multiSigAddress, existingRequest, existingRequestId, isFinal, dataFinal)
@@ -83,7 +85,9 @@ const useExecTransaction = (
     reset,
     status,
     dataFinal,
-    isFinal
+    isFinal,
+    failure,
+    receiptUnread
   }
 }
 

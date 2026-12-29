@@ -1,10 +1,25 @@
 import React from 'react'
-import { useAccount, useSwitchChain, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { useQuery } from '@tanstack/react-query'
+import type { ReplacementReason } from 'viem'
+import { useAccount, usePublicClient, useSwitchChain, useWriteContract } from 'wagmi'
 import { toast } from 'sonner'
 import { JsonFragment } from '@ethersproject/abi'
 
 import decodeContractError from '../utils/decodeContractError'
 import { isUserRejection } from '../utils/walletError'
+
+// Why a sent transaction did not do what it was sent for: its receipt says
+// reverted, or the wallet mined a different call under the same nonce.
+export type TransactionFailure = 'reverted' | 'cancelled' | 'replaced'
+
+export const transactionFailureMessage: Record<TransactionFailure, string> = {
+  reverted: 'The transaction reverted on chain: nothing was executed.',
+  cancelled: 'The transaction was cancelled in your wallet: nothing was executed.',
+  replaced: 'The transaction was replaced by a different one in your wallet: the call it was sent for did not run.'
+}
+
+// How long to wait before asking for a receipt again after a failed read.
+const RECEIPT_RETRY_MS = 3_000
 
 const useFinalizeTransaction = <TFunctionName extends string>(
   config: {
@@ -65,27 +80,51 @@ const useFinalizeTransaction = <TFunctionName extends string>(
       notificationInfo()
     }
   }, [data, notificationInfo])
-  const { data: dataFinal, isSuccess: isFinal } = useWaitForTransactionReceipt({
-    hash: data,
-    confirmations: 1,
-    timeout: 120_000,
-    query: {
-      enabled: !!data
+  // Not wagmi's useWaitForTransactionReceipt: it throws on a reverted receipt,
+  // which leaves no way to tell a revert from a receipt that could not be read,
+  // and it does not say that the wallet replaced the transaction.
+  const publicClient = usePublicClient({ chainId: config.chainId })
+  const receipt = useQuery({
+    queryKey: ['transactionReceipt', publicClient?.chain.id, data],
+    enabled: data != null && publicClient != null,
+    staleTime: Infinity,
+    // The transaction may still be mined, so keep asking.
+    refetchInterval: (query) =>
+      query.state.data === undefined && query.state.errorUpdateCount > 0 ? RECEIPT_RETRY_MS : false,
+    queryFn: async () => {
+      let replacement: ReplacementReason | undefined
+      const mined = await publicClient!.waitForTransactionReceipt({
+        hash: data!,
+        confirmations: 1,
+        timeout: 120_000,
+        onReplaced: ({ reason }) => {
+          replacement = reason
+        }
+      })
+      // 'repriced' is the same call under a new hash, e.g. a speed-up.
+      const failure: TransactionFailure | undefined =
+        replacement === 'cancelled' || replacement === 'replaced'
+          ? replacement
+          : mined.status === 'reverted'
+            ? 'reverted'
+            : undefined
+      return { mined, failure }
     }
   })
-  
+  const failure = data != null ? receipt.data?.failure : undefined
+  // Only a receipt of the call that was sent, and only a successful one.
+  const dataFinal = data != null && failure == null ? receipt.data?.mined : undefined
+  const isFinal = dataFinal != null
+  // Sent, but whether it ran is not known.
+  const receiptUnread = data != null && receipt.data === undefined && receipt.errorUpdateCount > 0
+
   React.useEffect(() => {
-    if (isFinal && dataFinal) {
-      notificationSuccess()
-    }
-  }, [isFinal, dataFinal, notificationSuccess])
-  
+    if (isFinal) notificationSuccess()
+  }, [isFinal, notificationSuccess])
+
   React.useEffect(() => {
-    if (dataFinal && 'error' in dataFinal) {
-      console.error('Error', dataFinal.error)
-      notificationError()
-    }
-  }, [dataFinal, notificationError])
+    if (failure != null) notificationError()
+  }, [failure, notificationError])
 
   return {
     data,
@@ -105,7 +144,9 @@ const useFinalizeTransaction = <TFunctionName extends string>(
     reset,
     status,
     dataFinal,
-    isFinal
+    isFinal,
+    failure,
+    receiptUnread
   }
 }
 

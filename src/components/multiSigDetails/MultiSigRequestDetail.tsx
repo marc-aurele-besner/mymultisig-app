@@ -16,6 +16,7 @@ import ApproveRequest from '../buttons/ApproveRequest'
 import RevokeApproval from '../buttons/RevokeApproval'
 import CancelRequestButton from './CancelRequestButton'
 import ScheduledExecutionPanel from './ScheduledExecutionPanel'
+import { transactionFailureMessage, type TransactionFailure } from '../../hooks/useFinalizeTransaction'
 import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
 import WalletTypeNotice from '../common/WalletTypeNotice'
@@ -78,6 +79,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   const [showRawAmount, setShowRawAmount] = useState(false)
   // The request whose execution is in the wallet or on its way.
   const [sendingId, setSendingId] = useState<string | null>(null)
+  // The last execution sent from here that did not run.
+  const [failed, setFailed] = useState<{ id: string; failure: TransactionFailure } | null>(null)
   const chainId = useChainId()
   const chain = useChains().find((c) => c.id === chainId)
   const nativeSymbol = chain?.nativeCurrency.symbol ?? 'ETH'
@@ -428,6 +431,9 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                 </Callout>
               )}
               {!isSending && staleCallout}
+              {failed?.id === requestDetails.id && (
+                <Callout>{transactionFailureMessage[failed.failure]} The request is still open.</Callout>
+              )}
               {/* On-chain approvals and the timelock stay hidden until the type is known. */}
               <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />
               {/* Waits for the schedule lookup: a scheduled request's approvals fail at the current nonce. */}
@@ -469,7 +475,11 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       requestDetails={requestDetails}
                       existingRequestId={requestDetails.id}
                       showWalletTypeNotice={false}
-                      onSendingChange={(sending) => setSendingId(sending ? requestDetails.id : null)}
+                      onSendingChange={(sending) => {
+                        setSendingId(sending ? requestDetails.id : null)
+                        if (sending) setFailed(null)
+                      }}
+                      onFailure={(failure) => setFailed({ id: requestDetails.id, failure })}
                     />
                   )}
                 </ActionRow>
