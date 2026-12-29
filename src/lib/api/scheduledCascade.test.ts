@@ -1,0 +1,370 @@
+// Run with `bun test src/lib/api`. The real PATCH and cascade routes over an
+// in-memory stand-in for the database and a mocked chain.
+import { PgDialect } from 'drizzle-orm/pg-core'
+import type { NextApiRequest, NextApiResponse } from 'next'
+import {
+  createPublicClient,
+  custom,
+  decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
+  encodeFunctionResult,
+  hashTypedData,
+  multicall3Abi,
+  type Abi,
+  type AbiEvent,
+  type Hex
+} from 'viem'
+import { sepolia } from 'viem/chains'
+import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
+
+import { multisigRequests } from '../db/schema'
+import { setSession } from '../auth/siwe'
+import { buildTransactionTypedData } from '../../utils/transactionTypedData'
+import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
+
+const WALLET = '0x1111111111111111111111111111111111111111'
+const OWNER = '0x2222222222222222222222222222222222222222'
+const TX = `0x${'ab'.repeat(32)}` as const
+const EXECUTED = 2n ** 256n - 1n
+const abi = MyMultiSigExtended as Abi
+
+// --- database --------------------------------------------------------------
+
+type Row = Record<string, any>
+let rows: Row[] = []
+const dialect = new PgDialect()
+const params = (where: any): unknown[] => (where == null ? [] : dialect.sqlToQuery(where).params)
+
+const fakeDb = {
+  select: (shape?: Record<string, unknown>) => {
+    let table: unknown
+    let where: any
+    const result = () => {
+      if (shape != null && 'owners' in shape) return [{ owners: [OWNER], multiSigAddress: WALLET }]
+      if (shape != null && 'chainId' in shape) return [{ chainId: sepolia.id }]
+      if (shape != null && Object.keys(shape).join() === 'nonce') return [{ nonce: 5 }]
+      if (table !== multisigRequests) return []
+      const asked = params(where)
+      // A lookup by id, or the cascade's candidates (every live row but the source).
+      const found =
+        asked.length === 1 ? rows.filter((r) => r.id === asked[0]) : rows.filter((r) => live(r) && !asked.includes(r.id))
+      return shape != null && 'request' in shape && 'nonce' in shape
+        ? found.map((request) => ({ request, nonce: 5 }))
+        : found
+    }
+    const query: any = {
+      from: (t: unknown) => ((table = t), query),
+      leftJoin: () => query,
+      where: (w: unknown) => ((where = w), query),
+      orderBy: () => query,
+      limit: () => query,
+      // Copies, as a real query returns: a later update must not change them.
+      then: (resolve: any, reject: any) => Promise.resolve(structuredClone(result())).then(resolve, reject)
+    }
+    return query
+  },
+  update: () => ({
+    set: (values: Row) => ({
+      where: (where: any) => {
+        const asked = params(where)
+        const apply = (row: Row) => {
+          const { request, ...rest } = values
+          Object.assign(row, rest, request?.queryChunks ? {} : request != null ? { request } : {})
+        }
+        const cascade = () => {
+          const hit = rows.filter((r) => live(r) && !asked.includes(r.id))
+          hit.forEach(apply)
+          return hit.map((r) => ({ id: r.id }))
+        }
+        return {
+          returning: async () => cascade(),
+          then: (resolve: any) => {
+            rows.filter((r) => r.id === asked[0]).forEach(apply)
+            return Promise.resolve().then(resolve)
+          }
+        }
+      }
+    })
+  }),
+  delete: () => ({ where: async () => {} }),
+  insert: () => {
+    throw new Error('no users table here')
+  }
+}
+const live = (r: Row) => r.isActive && !r.isExecuted && !r.isCancelled
+
+// --- chain -----------------------------------------------------------------
+
+type Chain = {
+  nonce: bigint
+  // scheduledReadyAt by hash.
+  schedules: Map<Hex, bigint>
+  timelockDelay: bigint
+  receipt?: { txnNonce: bigint; scheduled?: Hex }
+  down?: boolean
+}
+let chain: Chain
+
+const log = (eventName: string, args: Record<string, unknown>, values: Record<string, unknown>, logIndex: number) => {
+  const event = abi.find((item) => item.type === 'event' && item.name === eventName) as AbiEvent
+  const inData = event.inputs.filter((input) => !input.indexed)
+  return {
+    address: WALLET,
+    topics: encodeEventTopics({ abi: [event], args }),
+    data: encodeAbiParameters(
+      inData,
+      inData.map((input) => values[input.name!])
+    ),
+    blockHash: `0x${'01'.repeat(32)}`,
+    blockNumber: '0x1',
+    transactionHash: TX,
+    transactionIndex: '0x0',
+    logIndex: `0x${logIndex}`,
+    removed: false
+  }
+}
+
+const read = (data: Hex): Hex => {
+  const { functionName, args } = decodeFunctionData({ abi, data })
+  const results: Record<string, unknown> = {
+    name: 'Test',
+    version: '0.5.3',
+    nonce: chain.nonce,
+    timelockDelay: chain.timelockDelay,
+    getApprovedOwners: [],
+    scheduledReadyAt: functionName === 'scheduledReadyAt' ? (chain.schedules.get(args![0] as Hex) ?? 0n) : 0n
+  }
+  return encodeFunctionResult({ abi, functionName, result: results[functionName] as never })
+}
+
+const request = async ({ method, params }: { method: string; params?: any }) => {
+  if (chain.down) throw new Error('rpc down')
+  if (method === 'eth_getCode') return '0x6000'
+  if (method === 'eth_getTransactionReceipt') {
+    if (chain.receipt == null) return null
+    const { txnNonce, scheduled } = chain.receipt
+    const logs = [
+      log(
+        'TransactionExecuted',
+        { sender: OWNER, to: OWNER, value: 1n },
+        { data: '0x', txnGas: 35000n, txnNonce },
+        0
+      )
+    ]
+    if (scheduled) logs.push(log('ScheduledTransactionExecuted', { txHash: scheduled, submitter: OWNER }, {}, 1))
+    return {
+      transactionHash: TX,
+      blockHash: `0x${'01'.repeat(32)}`,
+      blockNumber: '0x1',
+      transactionIndex: '0x0',
+      from: OWNER,
+      to: WALLET,
+      status: '0x1',
+      type: '0x2',
+      cumulativeGasUsed: '0x1',
+      gasUsed: '0x1',
+      effectiveGasPrice: '0x1',
+      logsBloom: '0x',
+      contractAddress: null,
+      logs
+    }
+  }
+  if (method !== 'eth_call') throw new Error(`unexpected ${method}`)
+  const data = params[0].data as Hex
+  let calls: readonly { callData: Hex }[]
+  try {
+    calls = decodeFunctionData({ abi: multicall3Abi, data }).args![0] as readonly { callData: Hex }[]
+  } catch {
+    return read(data)
+  }
+  return encodeFunctionResult({
+    abi: multicall3Abi,
+    functionName: 'aggregate3',
+    result: calls.map((c) => ({ success: true, returnData: read(c.callData) }))
+  })
+}
+
+jest.mock('../db/neon', () => ({ getDb: () => fakeDb }))
+jest.mock('./chainClient', () => ({
+  serverClient: () => createPublicClient({ chain: sepolia, transport: custom({ request }, { retryCount: 0 }) })
+}))
+
+// --- requests --------------------------------------------------------------
+
+const args = (to: string, extra: Partial<MultiSigExecTransactionArgs> = {}): MultiSigExecTransactionArgs => ({
+  to: to as Hex,
+  value: '1',
+  data: '0x',
+  txnGas: '35000',
+  signatures: '0x1234',
+  ...extra
+})
+
+const row = (id: string, request: MultiSigExecTransactionArgs): Row => ({
+  id,
+  multiSigAddress: WALLET,
+  request,
+  description: id,
+  submitter: OWNER,
+  signatures: ['0x1234'],
+  ownerSigners: [OWNER],
+  dateSubmitted: '1',
+  dateExecuted: '',
+  isActive: true,
+  isExecuted: false,
+  isSuccessful: false,
+  isCancelled: false,
+  isConfirmed: false,
+  txnNonce: request.txnNonce ?? null,
+  dateCancelled: '',
+  cancelledBy: ''
+})
+
+const hashAt = (request: MultiSigExecTransactionArgs, nonce: bigint): Hex =>
+  hashTypedData(
+    buildTransactionTypedData({
+      domain: { name: 'Test', version: '0.5.3', chainId: sepolia.id, verifyingContract: WALLET },
+      args: request,
+      nonce,
+      walletVersion: '0.5.3',
+      isExtended: true
+    }) as Parameters<typeof hashTypedData>[0]
+  )
+
+const call = async (path: string, method: string, id: string, body?: unknown) => {
+  const { default: handler } = await import(path)
+  const cookies: string[] = []
+  setSession({ getHeader: () => undefined, setHeader: (_: string, v: string[]) => cookies.push(...v) } as never, OWNER)
+  const session = cookies[0]!.split(';')[0]!.split('=')
+  const req = {
+    method,
+    query: { id },
+    body,
+    headers: {},
+    cookies: { [session[0]!]: session.slice(1).join('=') }
+  } as unknown as NextApiRequest
+  let status = 0
+  let json: any
+  const res = {
+    status: (s: number) => ((status = s), res),
+    json: (v: unknown) => ((json = v), res),
+    setHeader: () => res
+  } as unknown as NextApiResponse
+  await handler(req, res)
+  return { status, json }
+}
+
+const PATCH_ROUTE = '../../pages/api/multisig-requests/[id]'
+const CASCADE_ROUTE = '../../pages/api/multisig-requests/[id]/cascade'
+
+// What the app sends once a receipt shows the request ran. `extra` stands for
+// whatever a client may claim: none of it is evidence.
+const executed = (id: string, extra: Record<string, unknown> = {}) =>
+  call(PATCH_ROUTE, 'PATCH', id, {
+    request: { executionTxHash: TX, ...extra },
+    isExecuted: true,
+    isSuccessful: true,
+    dateExecuted: 'now'
+  })
+
+const state = () => Object.fromEntries(rows.map((r) => [r.id, r.isCancelled ? 'cancelled' : 'kept']))
+
+beforeAll(() => {
+  process.env.SESSION_SECRET = 'test-secret'
+})
+beforeEach(() => {
+  rows = [row('run', args('0x3333333333333333333333333333333333333333')), row('other', args(OWNER))]
+  chain = { nonce: 5n, schedules: new Map(), timelockDelay: 60n }
+})
+
+describe('recording an execution', () => {
+  it('cancels the rest of the queue after an ordinary execution', async () => {
+    chain.receipt = { txnNonce: 4n }
+    const { status, json } = await executed('run')
+    expect(status).toBe(200)
+    expect(json.cascade.cancelledIds).toEqual(['other'])
+  })
+
+  it('keeps the other requests when the chain shows it ran through the timelock', async () => {
+    const hash = hashAt(rows[0]!.request, 3n)
+    chain.receipt = { txnNonce: 3n, scheduled: hash }
+    chain.schedules.set(hash, EXECUTED)
+    const { status, json } = await executed('run')
+    expect(status).toBe(200)
+    expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'timelock' })
+    expect(state()).toEqual({ run: 'kept', other: 'kept' })
+    expect(rows[0]!.isExecuted).toBe(true)
+  })
+
+  it('does not believe a client that says so', async () => {
+    chain.receipt = { txnNonce: 4n }
+    const { json } = await executed('run', { viaTimelock: true, scheduledNonce: '3' })
+    expect(json.cascade.cancelledIds).toEqual(['other'])
+  })
+
+  it('ignores a schedule execution of some other call', async () => {
+    chain.receipt = { txnNonce: 4n, scheduled: hashAt(rows[1]!.request, 4n) }
+    const { json } = await executed('run')
+    expect(json.cascade.cancelledIds).toEqual(['other'])
+  })
+
+  it('hashes the stored call, not one sent with the patch', async () => {
+    chain.receipt = { txnNonce: 3n, scheduled: hashAt(rows[1]!.request, 3n) }
+    const { json } = await executed('run', { to: OWNER })
+    expect(json.cascade.cancelledIds).toEqual(['other'])
+  })
+
+  it('cancels nothing while the chain cannot be read', async () => {
+    chain.down = true
+    const { json } = await executed('run')
+    expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'unverified' })
+    expect(state()).toEqual({ run: 'kept', other: 'kept' })
+  })
+
+  it('checks the chain again when the cascade is re-run', async () => {
+    const hash = hashAt(rows[0]!.request, 3n)
+    chain.receipt = { txnNonce: 3n, scheduled: hash }
+    Object.assign(rows[0]!, { isExecuted: true, isSuccessful: true })
+    rows[0]!.request.executionTxHash = TX
+    const { json } = await call(CASCADE_ROUTE, 'POST', 'run')
+    expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'timelock' })
+    expect(state()).toEqual({ run: 'kept', other: 'kept' })
+  })
+})
+
+describe('a request whose schedule is live on chain', () => {
+  beforeEach(() => {
+    chain.receipt = { txnNonce: 4n }
+  })
+
+  const scheduled: [string, Partial<MultiSigExecTransactionArgs>, bigint][] = [
+    ['recorded nonce', { scheduledNonce: '2' }, 2n],
+    ['pinned nonce', { txnNonce: '2' }, 2n],
+    ['nonce nobody recorded', {}, 2n]
+  ]
+  for (const [what, extra, nonce] of scheduled) {
+    it(`is not cancelled by another execution (${what})`, async () => {
+      rows.push(row('scheduled', args(WALLET, extra)))
+      chain.schedules.set(hashAt(rows[2]!.request, nonce), 100n)
+      const { json } = await executed('run')
+      expect(json.cascade.cancelledIds).toEqual(['other'])
+      expect(state().scheduled).toBe('kept')
+      expect(rows[2]!.signatures).toEqual(['0x1234'])
+    })
+  }
+
+  it('is cancelled once the schedule has run', async () => {
+    rows.push(row('scheduled', args(WALLET, { scheduledNonce: '2' })))
+    chain.schedules.set(hashAt(rows[2]!.request, 2n), EXECUTED)
+    const { json } = await executed('run')
+    expect(json.cascade.cancelledIds).toEqual(['other', 'scheduled'])
+  })
+
+  it('is cancelled once its deadline has passed', async () => {
+    rows.push(row('scheduled', args(WALLET, { scheduledNonce: '2', validUntil: '1' })))
+    chain.schedules.set(hashAt(rows[2]!.request, 2n), 1n)
+    const { json } = await executed('run')
+    expect(json.cascade.cancelledIds).toEqual(['other', 'scheduled'])
+  })
+})

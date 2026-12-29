@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { hashTypedData, type Abi } from 'viem'
+import { type Abi } from 'viem'
 import { useChainId, useChains, usePublicClient, useReadContract } from 'wagmi'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { JsonFragment } from '@ethersproject/abi'
@@ -7,7 +7,7 @@ import { JsonFragment } from '@ethersproject/abi'
 import { MultiSigTransactionRequest } from '../models/MultiSigs'
 import useWalletType from './useWalletType'
 import { isModernWallet } from '../utils/contractVersions'
-import { buildTransactionTypedData } from '../utils/transactionTypedData'
+import { scheduleHashAt } from '../utils/queueSchedules'
 import { findSchedule, signaturesApprove, SCHEDULE_EXECUTED_SENTINEL } from '../utils/scheduleLookup'
 
 export { SCHEDULE_EXECUTED_SENTINEL }
@@ -85,21 +85,13 @@ const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTra
         pinned: args.txnNonce != null && args.txnNonce !== '' ? BigInt(args.txnNonce) : undefined,
         recorded: args.scheduledNonce,
         currentNonce: BigInt(nonce as bigint),
-        hashAt: (at) =>
-          hashTypedData(
-            buildTransactionTypedData({
-              domain: {
-                name: String(name),
-                version: String(version),
-                chainId: chain!.id,
-                verifyingContract: multiSigAddress
-              },
-              args,
-              nonce: at,
-              walletVersion: String(version),
-              isExtended: true
-            }) as Parameters<typeof hashTypedData>[0]
-          ),
+        hashAt: scheduleHashAt({
+          chainId: chain!.id,
+          wallet: multiSigAddress,
+          name: String(name),
+          version: String(version),
+          args
+        }),
         readyAt: async (hashes) =>
           (await publicClient!.multicall({
             allowFailure: false,

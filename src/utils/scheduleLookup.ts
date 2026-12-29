@@ -29,6 +29,8 @@ export type ScheduleLookupInput = {
   readyAt: (hashes: `0x${string}`[]) => Promise<bigint[]>
   // Whether the request's own signatures or approvals are for this hash.
   approves: (hash: `0x${string}`) => Promise<boolean>
+  // How many consumed nonces to walk back; all of them when unset.
+  depth?: bigint
 }
 
 const CHUNK = 100n
@@ -39,7 +41,8 @@ export const findSchedule = async ({
   currentNonce,
   hashAt,
   readyAt,
-  approves
+  approves,
+  depth
 }: ScheduleLookupInput): Promise<FoundSchedule | null> => {
   const read = async (nonces: bigint[]) => {
     const hashes = nonces.map(hashAt)
@@ -69,8 +72,9 @@ export const findSchedule = async ({
   // approves. Failing that, remember the newest identical schedule, a live one
   // before an executed one.
   let unconfirmed: FoundSchedule | null = null
-  for (let end = currentNonce; end > 0n; end -= CHUNK) {
-    const start = end > CHUNK ? end - CHUNK : 0n
+  const floor = depth != null && depth < currentNonce ? currentNonce - depth : 0n
+  for (let end = currentNonce; end > floor; end -= CHUNK) {
+    const start = end - floor > CHUNK ? end - CHUNK : floor
     const nonces = Array.from({ length: Number(end - start) }, (_, i) => end - 1n - BigInt(i))
     for (const entry of await read(nonces)) {
       if (entry.readyAt === 0n) continue

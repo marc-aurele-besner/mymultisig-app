@@ -38,7 +38,8 @@ const cascadeHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, _addr
     {
       id: source.id,
       multiSigAddress: source.multiSigAddress,
-      txnNonce: source.txnNonce ?? null
+      txnNonce: source.txnNonce ?? null,
+      request: source.request
     },
     trigger,
     rows[0].nonce
