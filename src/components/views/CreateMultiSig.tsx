@@ -8,7 +8,8 @@ import ErrorCard from '../cards/ErrorCard'
 import ConnectWallet from './ConnectWallet'
 import CreateMultiSigForm from '../forms/CreateMultiSigForm'
 import TestnetFaucet from '../common/TestnetFaucet'
-import multiSigFactories from '../../constants/multiSigFactory'
+import FactoryNotice from '../common/FactoryNotice'
+import useFactory from '../../hooks/useFactory'
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -36,7 +37,8 @@ const CreateMultiSig: React.FC = () => {
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
-  const multiSigFactory = multiSigFactories.find((f) => f.chainId === chain?.id)
+  const factoryState = useFactory()
+  const multiSigFactory = 'factory' in factoryState ? factoryState.factory : undefined
 
   useEffect(() => {
     setHasMounted(true)
@@ -66,7 +68,7 @@ const CreateMultiSig: React.FC = () => {
         <motion.div variants={itemVariants} className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           {(!isConnected || address === undefined) && <ErrorCard>Please connect your wallet first</ErrorCard>}
           {multiSigFactory === undefined && isConnected && (
-            <ErrorCard>No MultiSig Factory contract detected on this network</ErrorCard>
+            <FactoryNotice state={factoryState} onRecheck={factoryState.recheck} />
           )}
           {hasMounted && <TestnetFaucet chainId={chainId} suggestTestnet />}
           <div className="w-full rounded-xl border border-border bg-card p-6">
@@ -74,7 +76,8 @@ const CreateMultiSig: React.FC = () => {
           </div>
         </motion.div>
       ) : (
-        <motion.div variants={itemVariants} className="w-full">
+        <motion.div variants={itemVariants} className="flex w-full flex-col gap-4">
+          <FactoryNotice state={factoryState} onRecheck={factoryState.recheck} />
           <CreateMultiSigForm owner01={address.toString()} factory={multiSigFactory} />
         </motion.div>
       )}

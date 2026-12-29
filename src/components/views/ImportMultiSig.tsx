@@ -4,18 +4,19 @@ import { useChainId, useChains } from 'wagmi'
 import { InfoIcon } from 'lucide-react'
 
 import { TypedEyebrow, WordReveal } from '@/components/ui/reveal'
-import ErrorCard from '../cards/ErrorCard'
+import FactoryNotice from '../common/FactoryNotice'
 import ImportMultiSigForm from '../forms/ImportMultiSigForm'
 import DiscoverMultiSigs from '../forms/DiscoverMultiSigs'
 import NetworkIcon from '../icons/NetworkIcon'
-import multiSigFactories from '../../constants/multiSigFactory'
+import useFactory from '../../hooks/useFactory'
 
 const ImportMultiSig: React.FC = () => {
   const [hasMounted, setHasMounted] = useState(false)
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
-  const multiSigFactory = multiSigFactories.find((f) => f.chainId === chain?.id)
+  const factoryState = useFactory()
+  const multiSigFactory = 'factory' in factoryState ? factoryState.factory : undefined
 
   useEffect(() => {
     setHasMounted(true)
@@ -44,6 +45,8 @@ const ImportMultiSig: React.FC = () => {
       {/* DiscoverMultiSigs reads the saved multisigs in this browser: mount it client-side only */}
       {!hasMounted ? null : multiSigFactory != null ? (
         <>
+          <FactoryNotice state={factoryState} onRecheck={factoryState.recheck} />
+
           <section className="rounded-xl border border-border bg-card p-5 md:p-6">
             <ImportMultiSigForm factory={multiSigFactory} />
           </section>
@@ -63,7 +66,7 @@ const ImportMultiSig: React.FC = () => {
           <DiscoverMultiSigs factory={multiSigFactory} />
         </>
       ) : (
-        <ErrorCard>No MultiSig Factory contract detected on this network</ErrorCard>
+        <FactoryNotice state={factoryState} onRecheck={factoryState.recheck} />
       )}
     </div>
   )
