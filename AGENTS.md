@@ -131,7 +131,7 @@ Known gaps: `yarn prettier` already reports unformatted files on `main`, and `np
 ### Transaction Hook Pattern
 All contract writes follow the same flow:
 1. Domain hook (e.g., `useCreateMultiSig`, `useExecTransaction`) builds wagmi config
-2. Delegates to `useFinalizeTransaction` which wraps `useWriteContract` + `useWaitForTransactionReceipt`
+2. Delegates to `useFinalizeTransaction` which wraps `useWriteContract` and waits for the receipt with viem. `isFinal` / `dataFinal` mean the sent call succeeded (a speed-up included); `failure` means it reverted or was replaced by another call; `receiptUnread` means only that the receipt could not be read yet
 3. `useFinalizeTransaction` manages toast notifications (info → success/error)
 4. Domain hooks use `useWatchContractEvent` for on-chain events, then update Neon via API routes and Zustand state locally
 
@@ -181,6 +181,10 @@ When a request is **reset**, **executed** (success or fail), or **manually cance
  The cascade is **server-side** (single `UPDATE…RETURNING` in `src/lib/api/cascade.ts`) so every client picks it up on their next refresh — the old Zustand-only scan in `useExecTransaction.ts` was incomplete.
 
 **Effective nonce** = `request.txnNonce` (pinned, Extended wallets) OR the wallet's current `nonce()` (unpinned). For an unpinned reset/cancel, the cascade invalidates `(txn_nonce IS NULL) OR (txn_nonce > wallet_nonce)` so all other live requests in the queue are wiped (issue #39 "auto reset all requests signatures if one request is reset or fail in queue"). UserOp requests are excluded — they use the EntryPoint nonce, not the wallet's.
+
+### Timelocked requests
+
+`scheduleTransaction` consumes the nonce and keys the schedule by the transaction hash, so an unpinned request's current-nonce hash no longer leads to it. The app stores `request.scheduledNonce` before sending (no column; it lives in the request JSON) and `src/utils/scheduleLookup.ts` checks it against `scheduledReadyAt`, falling back to a walk over consumed nonces bound by the request's own signatures. `scheduleTransaction` also prunes the on-chain approvals it consumed, so a schedule nothing ties to the request is reported as `unconfirmed`, never as absent. An execution is recorded by the component that sent it: nothing read from the chain may unmount it before the receipt (the nonce moves first). Running an `unconfirmed` schedule marks no request: identical requests share a hash. `PATCH` merges `request` over the stored JSON, so send only the fields that change. `cancelScheduled` is `onlyThis`: cancelling a schedule is itself a queued request.
 
 ### Manual cancel UX
 

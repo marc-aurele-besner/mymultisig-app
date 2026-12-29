@@ -97,6 +97,9 @@ export type MultiSigExecTransactionArgs = {
   signatures: string
   // Extended wallets only: pin the request to an explicit nonce (6-arg overload)
   txnNonce?: string
+  // Unpinned requests sent to the timelock: the nonce scheduling used. A hint
+  // for finding the schedule, always checked against scheduledReadyAt.
+  scheduledNonce?: string
   // 0.5.0 wallets only: unix-seconds deadline bound into the EIP-712 hash;
   // unset/'0' = no expiry. Signatures die past it (SignatureExpired).
   validUntil?: string

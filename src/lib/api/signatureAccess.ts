@@ -89,17 +89,21 @@ const blobOf = (request: unknown): string => {
   return typeof value === 'string' ? value : ''
 }
 
-// The `request` JSON to store for a PATCH. A patch whose `request` lacks
-// the combined signature blob (built from a redacted read) keeps the stored
-// blob, unless the patch is a reset (`signatures: []`).
+// The `request` JSON to store for a PATCH: the patch's fields over the stored
+// ones, so a client can send only what it changes, and one holding an older copy
+// does not drop a field recorded since (scheduledNonce). A patch without the
+// combined signature blob (or with an empty one, from a redacted read) keeps the
+// stored blob, unless the patch is a reset (`signatures: []`), which clears it.
 export const keepSignatureBlob = (
   existing: StoredSignatures,
   patch: Record<string, unknown>
 ): Record<string, unknown> => {
   const stored = (existing.request ?? {}) as Record<string, unknown>
   if (patch.request == null || typeof patch.request !== 'object') return stored
-  const next = patch.request as Record<string, unknown>
+  const changed = patch.request as Record<string, unknown>
+  const next: Record<string, unknown> = { ...stored, ...changed }
   const isReset = Array.isArray(patch.signatures) && patch.signatures.length === 0
-  if (!isReset && blobOf(next) === '' && blobOf(stored) !== '') return { ...next, signatures: blobOf(stored) }
+  if (isReset) return { ...next, signatures: blobOf(changed) }
+  if (blobOf(changed) === '' && blobOf(stored) !== '') return { ...next, signatures: blobOf(stored) }
   return next
 }

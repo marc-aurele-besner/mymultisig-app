@@ -15,7 +15,16 @@ export const Basic: StoryFn<typeof ScheduledExecutionPanel> = (
 ) => <ScheduledExecutionPanel {...args} />
 Basic.args = {
   multiSigAddress: '0x2222222222222222222222222222222222222222',
-  txHash: '0x1111111111111111111111111111111111111111111111111111111111111111',
+  scheduled: {
+    status: 'scheduled',
+    isStale: false,
+    nonce: 4n,
+    hash: '0x1111111111111111111111111111111111111111111111111111111111111111',
+    readyAt: 1750000000n,
+    currentNonce: 5n,
+    refetchNonce: (async () => ({ data: 5n })) as never,
+    refetch: () => {},
+  },
   thresholdReached: true,
   request: {
     id: 'story-request',
