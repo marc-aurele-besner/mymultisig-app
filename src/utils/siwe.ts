@@ -17,10 +17,11 @@ export const fetchSiweSession = async (): Promise<string | null> => {
 
 // Fired on window once a new session is established. Request views listen
 // for it and refetch: the request reads only return raw signatures to
-// signed-in owners, so data loaded before sign-in comes back redacted.
+// signed-in owners, so data loaded before sign-in comes back redacted. Also
+// fired when a signed-in owner gains access later (the wallet gets saved).
 export const SIWE_SESSION_EVENT = 'mms:siwe-session'
 
-const announceSession = () => {
+export const announceSession = () => {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(SIWE_SESSION_EVENT))
 }
 

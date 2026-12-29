@@ -41,6 +41,8 @@ This guide is for operators and contributors. For the user guide, see `/docs/ai-
 | *(any valid key)* | `GET /api/agent-keys/whoami` |
 | *(SIWE only)* | `/api/agent-keys` list/create/revoke, `/cascade`, integrations, email, admin |
 
+Wallet ownership is checked on chain. A request records its chain as `request.chainId` (sent by the SDK when proposing, and fixed from then on). A request without it, such as one from an older SDK, takes its chain from its stored signatures, or else is only open to an account that owns the wallet on every chain where that address is deployed. When the chain cannot be read, reads come back redacted with `signaturesUnverified: true` and writes answer 503 with `retryable: true`.
+
 - **Storage:**
   - Keys are `mms_` followed by 32 base62 characters.
   - Only `sha256(key)` is stored, in the `agent_api_keys` table.

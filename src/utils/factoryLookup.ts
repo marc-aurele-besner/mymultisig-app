@@ -9,8 +9,9 @@ import { FACTORY_CONTRACT_NAMES, PREDICTED_FACTORY_ADDRESS } from './factoryDepl
 
 export type VerifiedFactory =
   | { status: 'own'; factory: MultiSigFactory }
-  // `reason` is written for the person looking at the page.
-  | { status: 'refused'; reason: string }
+  // `reason` is written for the person looking at the page. `unanswered`: the
+  // chain did not say, so this is no verdict on the factory.
+  | { status: 'refused'; reason: string; unanswered?: true }
 
 interface SelectFactoryArgs {
   chainId: number | undefined
@@ -36,6 +37,11 @@ const isPredicted = (factory: MultiSigFactory) => factory.address.toLowerCase() 
 // accept, i.e. the chain is worth asking for its code.
 export const hasOwnCandidate = (args: SelectFactoryArgs) => selectFactory(args).candidates.some(isPredicted)
 
+// The address a check is about. It does not change when more records are saved
+// next to the one that can pass.
+export const checkedAddress = (candidates: MultiSigFactory[]) =>
+  (candidates.find(isPredicted) ?? candidates[0])?.address.toLowerCase()
+
 const shorten = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
 
 // The only factory that can be verified is the one this app deploys: CREATE2
@@ -59,6 +65,7 @@ export const verifySavedFactory = async (
   } catch {
     return {
       status: 'refused',
+      unanswered: true,
       reason: 'Your factory could not be checked because the network did not answer. It is not used until the check passes.'
     }
   }

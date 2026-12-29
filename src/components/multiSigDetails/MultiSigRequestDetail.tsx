@@ -448,7 +448,12 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   hint={preflightBlocked || isSending ? undefined : 'Enough approvals are collected.'}
                 >
                   {signaturesRedacted ? (
-                    <SignaturesLockedNotice isOwner={isOwner} />
+                    <SignaturesLockedNotice
+                      isOwner={isOwner}
+                      requestId={requestDetails.id}
+                      multiSigAddress={requestDetails.multiSigAddress}
+                      unverified={requestDetails.signaturesUnverified}
+                    />
                   ) : preflightBlocked && !isSending ? (
                     scheduleUnknown ? (
                       <Fragment>
@@ -511,7 +516,12 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                         You approved on-chain; a signature would be a duplicate vote
                       </span>
                     ) : signaturesRedacted ? (
-                      <SignaturesLockedNotice isOwner={isOwner} />
+                      <SignaturesLockedNotice
+                        isOwner={isOwner}
+                        requestId={requestDetails.id}
+                        multiSigAddress={requestDetails.multiSigAddress}
+                        unverified={requestDetails.signaturesUnverified}
+                      />
                     ) : (
                       <SignRequest
                         multiSigAddress={requestDetails.multiSigAddress}

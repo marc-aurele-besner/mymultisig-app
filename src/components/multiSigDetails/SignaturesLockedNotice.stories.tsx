@@ -15,7 +15,9 @@ const Template: StoryFn<typeof SignaturesLockedNotice> = (
 ) => <SignaturesLockedNotice {...args} />
 
 export const Owner = Template.bind({})
-Owner.args = { isOwner: true }
+const request = { requestId: 'request', multiSigAddress: '0x1111111111111111111111111111111111111111' } as const
+
+Owner.args = { isOwner: true, ...request }
 
 export const NotAnOwner = Template.bind({})
-NotAnOwner.args = { isOwner: false }
+NotAnOwner.args = { isOwner: false, ...request }

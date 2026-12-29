@@ -1,10 +1,11 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../db/neon'
-import { multisigRequests, multisigWallets } from '../db/schema'
+import { multisigRequests, MultisigRequestRow } from '../db/schema'
 import { getVerifiedAddress } from '../auth/siwe'
 import { ApiKeyScope, readBearerToken, resolveApiKey } from '../auth/apiKey'
+import { RequestAccess, resolveRequestAccess, UNVERIFIED_MESSAGE } from './requestAccess'
 
 type Handler<T extends unknown[] = []> = (req: NextApiRequest, res: NextApiResponse, ...rest: T) => Promise<unknown> | unknown
 type SessionHandler<T extends unknown[] = []> = (
@@ -111,24 +112,17 @@ export const withVerifiedAs = <T extends unknown[] = []>(
   return handler(req, res, claimed, ...rest)
 }
 
-// Session + owner-of-this-wallet: looks up the request row, joins the
-// multisig_wallets row to read the owners array, and rejects when the
-// verified wallet isn't on the list. Used by every mutation that affects
-// the request's lifecycle (PATCH/DELETE/cancel/reset) so a signed-in
-// wallet can't tamper with requests it doesn't own.
+// Session + owner-of-this-wallet: looks up the request row and asks the chain
+// whether the verified wallet owns the wallet it acts on (see requestAccess.ts).
+// Used by every mutation that affects the request's lifecycle
+// (PATCH/DELETE/cancel/reset/cascade).
 //
 // 401: no session. 400: missing id. 404: row not found. 403: not an owner.
+// 503: the chain could not be read, so nothing is allowed; retryable.
 //
-// Breaking change vs the old withSession-only wrappers: a non-owner
-// wallet that previously could PATCH any request by id now gets 403.
-// Every existing in-app PATCH site runs as the submitter, who is by
-// definition an owner, so the blast radius is limited to shared-machine
-// profiles that swap between owner wallets in one session.
-//
-// The wallet address join is case-insensitive (LOWER) because users paste
-// addresses in mixed case. When the wallet row is missing (e.g. legacy
-// pre-0.5.0 imports that never registered), owners is empty and we treat
-// that as a non-owner — the safe default.
+// `alsoAllow` lets one route accept a narrow write from a wallet that is not
+// (or no longer) an owner, and says what it learnt about the chain. It is never
+// asked when the answer is unknown.
 export const withVerifiedAsOwner = <T extends unknown[] = []>(
   extractId: (req: NextApiRequest) => string | null,
   handler: (
@@ -136,9 +130,16 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
     res: NextApiResponse,
     address: string,
     requestId: string,
+    access: RequestAccess,
     ...rest: T
   ) => Promise<unknown> | unknown,
-  options: Omit<AuthOptions, 'wallet'> = {}
+  options: Omit<AuthOptions, 'wallet'> & {
+    alsoAllow?: (
+      req: NextApiRequest,
+      row: MultisigRequestRow,
+      address: string
+    ) => Promise<Pick<RequestAccess, 'chainId' | 'soleDeployment'> | null>
+  } = {}
 ): Handler<T> => async (req, res, ...rest) => {
   const result = await resolveCaller(req, options)
   if (!result.ok) return res.status(result.status).json({ message: result.message })
@@ -146,23 +147,18 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
   const id = extractId(req)
   if (id == null) return res.status(400).json({ message: 'Missing request id' })
   const db = getDb()
-  const rows = await db
-    .select({ owners: multisigWallets.owners, multiSigAddress: multisigRequests.multiSigAddress })
-    .from(multisigRequests)
-    .leftJoin(
-      multisigWallets,
-      sql`LOWER(${multisigWallets.address}) = LOWER(${multisigRequests.multiSigAddress})`
-    )
-    .where(eq(multisigRequests.id, id))
-    .limit(1)
+  const rows = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   if (rows.length === 0) return res.status(404).json({ message: 'Data not found' })
   if (!callerMayActOn(result.caller, rows[0].multiSigAddress))
     return res.status(403).json({ message: WALLET_NOT_ALLOWED })
-  const owners = ((rows[0].owners ?? []) as string[]).map((o) => o.toLowerCase())
-  if (owners.length > 0 && !owners.includes(verified)) {
-    return res.status(403).json({ message: 'Only an owner of this wallet can modify this request' })
+  let access = await resolveRequestAccess(rows[0], verified)
+  if (access.verdict === 'unknown') return res.status(503).json({ message: UNVERIFIED_MESSAGE, retryable: true })
+  if (access.verdict === 'not-owner') {
+    const allowed = await options.alsoAllow?.(req, rows[0], verified)
+    if (!allowed) return res.status(403).json({ message: 'Only an owner of this wallet can modify this request' })
+    access = { ...access, ...allowed }
   }
-  return handler(req, res, verified, id, ...rest)
+  return handler(req, res, verified, id, access, ...rest)
 }
 
 // Next.js usually pre-parses JSON bodies, but the legacy {action, data}

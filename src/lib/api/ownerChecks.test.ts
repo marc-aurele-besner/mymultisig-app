@@ -1,0 +1,782 @@
+// Who may read and change a wallet's requests, checked against the chain.
+// The route handlers run for real; the database and the chains are in memory.
+
+import type { NextApiRequest, NextApiResponse } from 'next'
+import { getTableColumns, getTableName } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
+import {
+  createPublicClient,
+  custom,
+  decodeFunctionData,
+  encodeFunctionData,
+  encodeFunctionResult,
+  parseAbi
+} from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
+import { mainnet, polygon, sepolia } from 'viem/chains'
+
+import { buildTransactionTypedData } from '../../../packages/sdk/src/protocol'
+import { multisigRequests, multisigWallets } from '../db/schema'
+
+// --- Chains ------------------------------------------------------------------
+
+type FakeWallet = { owners: string[]; nonce?: number; threshold?: number; allowOnlyOwnerRequest?: boolean }
+type FakeContract = FakeWallet | 'not-a-wallet'
+
+const CHAINS = [sepolia, mainnet, polygon]
+const chains = new Map<number, Map<string, FakeContract>>()
+const downChains = new Set<number>()
+// Chains whose contract calls fail while the rest of the RPC still answers.
+const callsDown = new Set<number>()
+const transactions = new Map<string, { from: string; to: string; input: string; success: boolean }>()
+let rpcCalls = 0
+// When the block holding every transaction was mined, in milliseconds.
+let minedAt = 0
+
+const walletAbi = parseAbi([
+  'function name() view returns (string)',
+  'function version() view returns (string)',
+  'function threshold() view returns (uint16)',
+  'function ownerCount() view returns (uint16)',
+  'function nonce() view returns (uint96)',
+  'function getOwners() view returns (address[])',
+  'function isOwner(address) view returns (bool)',
+  'function allowOnlyOwnerRequest() view returns (bool)',
+  'function execTransaction(address to, uint256 value, bytes data, uint256 txnGas, bytes signatures)',
+  'function executeScheduled(address to, uint256 value, bytes data, uint256 txnGas, uint256 txnNonce, uint256 validUntil)'
+])
+const multicallAbi = parseAbi([
+  'struct Call3 { address target; bool allowFailure; bytes callData; }',
+  'struct Result { bool success; bytes returnData; }',
+  'function aggregate3(Call3[] calls) payable returns (Result[])'
+])
+const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11'
+
+const reverted = () => Object.assign(new Error('execution reverted'), { code: 3 })
+
+const evaluate = (chainId: number, to: string, data: `0x${string}`): `0x${string}` => {
+  const contract = chains.get(chainId)?.get(to.toLowerCase())
+  if (contract == null) return '0x'
+  if (contract === 'not-a-wallet') throw reverted()
+  const { functionName, args } = decodeFunctionData({ abi: walletAbi, data })
+  const results: Record<string, unknown> = {
+    name: 'Team',
+    version: '0.5.2',
+    threshold: contract.threshold ?? 2,
+    ownerCount: contract.owners.length,
+    nonce: BigInt(contract.nonce ?? 0),
+    getOwners: contract.owners,
+    isOwner: contract.owners.some((o) => o.toLowerCase() === String(args?.[0]).toLowerCase())
+  }
+  if (functionName === 'allowOnlyOwnerRequest') {
+    if (contract.allowOnlyOwnerRequest == null) throw reverted()
+    results.allowOnlyOwnerRequest = contract.allowOnlyOwnerRequest
+  }
+  return encodeFunctionResult({ abi: walletAbi, functionName, result: results[functionName] as never })
+}
+
+const rpc = (chainId: number) => async ({ method, params }: { method: string; params?: any }) => {
+  rpcCalls++
+  if (downChains.has(chainId)) throw new Error('RPC unreachable')
+  if (method === 'eth_getCode') return chains.get(chainId)?.has(params[0].toLowerCase()) ? '0x6001' : '0x'
+  if (method === 'eth_call') {
+    if (callsDown.has(chainId)) throw new Error('RPC unreachable')
+    const { to, data } = params[0]
+    if (to.toLowerCase() !== MULTICALL3) return evaluate(chainId, to, data)
+    const calls = decodeFunctionData({ abi: multicallAbi, data }).args[0]
+    const result = calls.map((call) => {
+      try {
+        return { success: true, returnData: evaluate(chainId, call.target, call.callData) }
+      } catch {
+        return { success: false, returnData: '0x' as const }
+      }
+    })
+    return encodeFunctionResult({ abi: multicallAbi, functionName: 'aggregate3', result })
+  }
+  const tx = transactions.get(params?.[0])
+  const base = tx && {
+    blockHash: `0x${'1'.repeat(64)}`,
+    blockNumber: '0x1',
+    from: tx.from,
+    to: tx.to,
+    transactionIndex: '0x0'
+  }
+  if (method === 'eth_getBlockByNumber')
+    return { number: '0x1', timestamp: `0x${Math.floor(minedAt / 1000).toString(16)}`, transactions: [] }
+  if (method === 'eth_getTransactionByHash')
+    return tx ? { ...base, hash: params[0], input: tx.input, type: '0x0', nonce: '0x0', value: '0x0' } : null
+  if (method === 'eth_getTransactionReceipt')
+    return tx ? { ...base, transactionHash: params[0], status: tx.success ? '0x1' : '0x0', logs: [] } : null
+  throw new Error(`unexpected ${method}`)
+}
+
+const serverChains = CHAINS
+jest.mock('../chain/rpc', () => ({
+  SERVER_CHAINS: serverChains,
+  isServerChainId: (value: unknown) => serverChains.some((c) => c.id === value),
+  RPC_TIMEOUT_MS: 1_000,
+  serverClient: (chainId: number) =>
+    createPublicClient({
+      chain: serverChains.find((c) => c.id === chainId),
+      transport: custom({ request: rpc(chainId) }, { retryCount: 0 })
+    })
+}))
+
+// --- Database ----------------------------------------------------------------
+
+type Row = Record<string, any>
+const tables: Record<string, Row[]> = { multisig_requests: [], multisig_wallets: [] }
+const statements: { sql: string; params: unknown[] }[] = []
+
+const keyOf = (column: any) =>
+  Object.entries(getTableColumns(column.table)).find(([, c]) => c === column)?.[0] as string
+
+// Rows are returned in insertion order. Only a wallet's chain filter is applied:
+// each test stores only the other rows the query under test is meant to meet.
+const fakeDb = {
+  select: (columns?: Record<string, any>) => ({
+    from: (table: any) => {
+      let joined: any
+      let chainId: unknown
+      let recordedHash: { address: string; hash: string; except: unknown } | undefined
+      const rows = () =>
+        (tables[getTableName(table)] ?? [])
+          .filter((r) => chainId == null || r.chainId === chainId)
+          .filter(
+            (r) =>
+              recordedHash == null ||
+              (r.id !== recordedHash.except &&
+                r.multiSigAddress.toLowerCase() === recordedHash.address.toLowerCase() &&
+                String(r.request.executionTxHash).toLowerCase() === recordedHash.hash.toLowerCase())
+          )
+          .map((row) => {
+          const other = joined ? tables[getTableName(joined)]?.[0] : undefined
+          const rowOf = (t: any) => (getTableName(t) === getTableName(table) ? row : other)
+          if (columns == null) return { ...row }
+          return Object.fromEntries(
+            Object.entries(columns).map(([key, value]) => {
+              if (value.table) return [key, rowOf(value.table)?.[keyOf(value)] ?? null]
+              return [key, rowOf(value) ? { ...rowOf(value) } : null]
+            })
+          )
+        })
+      const query: any = {
+        leftJoin: (t: any) => ((joined = t), query),
+        where: (condition: any) => {
+          const { sql, params } = new PgDialect().sqlToQuery(condition)
+          const match = /"multisig_wallets"\."chain_id" = \$(\d+)/.exec(sql)
+          if (match) chainId = params[Number(match[1]) - 1]
+          if (sql.includes('executionTxHash')) {
+            const [address, hash, except] = params as string[]
+            recordedHash = { address, hash, except }
+          }
+          return query
+        },
+        orderBy: () => query,
+        limit: (n: number) => Promise.resolve(rows().slice(0, n)),
+        then: (resolve: any, reject: any) => Promise.resolve(rows()).then(resolve, reject)
+      }
+      return query
+    }
+  }),
+  insert: (table: any) => ({
+    values: (values: Row) => {
+      const row = { id: values.id ?? 'generated', ...values }
+      tables[getTableName(table)].push(row)
+      return Object.assign(Promise.resolve(), { returning: () => Promise.resolve([{ id: row.id }]) })
+    }
+  }),
+  update: (table: any) => ({
+    set: (patch: Row) => ({
+      where: (condition: any) => {
+        const query = new PgDialect().sqlToQuery(condition)
+        statements.push(query)
+        // The cascade is the only multi-row update; its effect is not modelled.
+        if (!query.sql.includes('<>')) {
+          const plain = Object.fromEntries(Object.entries(patch).filter(([, v]) => !v?.queryChunks))
+          tables[getTableName(table)].forEach((row) => Object.assign(row, plain))
+        }
+        return Object.assign(Promise.resolve(), { returning: () => Promise.resolve([]) })
+      }
+    })
+  }),
+  delete: (table: any) => ({
+    where: () => {
+      tables[getTableName(table)] = []
+      return Promise.resolve()
+    }
+  })
+}
+
+jest.mock('../db/neon', () => ({ getDb: () => fakeDb }))
+jest.mock('../db/users', () => ({
+  ensureUserId: async () => null,
+  recordRequestSignature: async () => undefined,
+  clearRequestSignatures: async () => undefined
+}))
+jest.mock('../auth/siwe', () => ({ getVerifiedAddress: (req: any) => req.signedInAs ?? null }))
+// --- Fixtures ----------------------------------------------------------------
+
+const alice = privateKeyToAccount(`0x${'a1'.repeat(32)}`)
+const bob = privateKeyToAccount(`0x${'b2'.repeat(32)}`)
+const mallory = privateKeyToAccount(`0x${'c3'.repeat(32)}`)
+const WALLET = '0x00000000000000000000000000000000000000aa'
+const TARGET = '0x00000000000000000000000000000000000000bb'
+const ID = '6f1c1d2e-0000-4000-8000-000000000001'
+const lower = (a: string) => a.toLowerCase()
+
+const deploy = (chainId: number, contract: FakeContract) => chains.get(chainId)!.set(lower(WALLET), contract)
+
+const call = { to: TARGET, value: '1', data: '0x', txnGas: '50000' } as const
+
+const signOn = (chainId: number, signer = alice, nonce = 0) =>
+  signer.signTypedData(
+    buildTransactionTypedData({
+      domain: { name: 'Team', version: '0.5.2', chainId, verifyingContract: WALLET },
+      args: { ...call, signatures: '' },
+      nonce: BigInt(nonce),
+      walletVersion: '0.5.2',
+      isExtended: false
+    }) as any
+  )
+
+const storedRequest = (overrides: { chainId?: number; signatures?: string[] } = {}): Row => ({
+  id: ID,
+  multiSigAddress: WALLET,
+  request: { ...call, signatures: '0xb10b', ...(overrides.chainId ? { chainId: overrides.chainId } : {}) },
+  description: 'send 1 wei',
+  submitter: alice.address,
+  signatures: overrides.signatures ?? ['0x1234'],
+  ownerSigners: [alice.address],
+  dateSubmitted: '1',
+  dateExecuted: '',
+  isActive: true,
+  isExecuted: false,
+  isCancelled: false,
+  isConfirmed: false,
+  isSuccessful: false,
+  txnNonce: null,
+  dateCancelled: '',
+  cancelledBy: '',
+  createdAt: null
+})
+
+const walletRow = (chainId: number, owners: string[]): Row => ({
+  id: chainId,
+  chainId,
+  chainName: 'chain',
+  factoryAddress: TARGET,
+  contractId: 0,
+  name: 'Team',
+  version: '0.5.2',
+  address: WALLET,
+  threshold: 2,
+  ownerCount: owners.length,
+  nonce: 0,
+  owners,
+  isDeployed: true,
+  walletType: 'simple',
+  allowOnlyOwnerRequest: false,
+  createdAt: null
+})
+
+type Call = { method: string; as?: string; body?: unknown; query?: Record<string, string> }
+
+const invoke = async (route: string, { method, as, body, query = {} }: Call) => {
+  const { default: handler } = await import(`../../pages/api/${route}`)
+  const res = {
+    statusCode: 0,
+    body: undefined as any,
+    setHeader() {
+      return this
+    },
+    status(code: number) {
+      this.statusCode = code
+      return this
+    },
+    json(value: unknown) {
+      this.body = value
+      return this
+    }
+  }
+  const req = { method, body, query, headers: {}, signedInAs: as && lower(as) }
+  await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
+  return res
+}
+
+const read = (as?: string) => invoke('multisig-requests/[id]', { method: 'GET', as, query: { id: ID } })
+const list = (as?: string) => invoke('multisig-requests', { method: 'GET', as, query: { multiSigAddress: WALLET } })
+const patch = (as: string, body: unknown) =>
+  invoke('multisig-requests/[id]', { method: 'PATCH', as, body, query: { id: ID } })
+const shares = (res: Awaited<ReturnType<typeof read>>) => res.body.content[0].signatures.length > 0
+const stored = () => tables.multisig_requests[0]
+
+beforeEach(async () => {
+  CHAINS.forEach((chain) => chains.set(chain.id, new Map()))
+  downChains.clear()
+  callsDown.clear()
+  transactions.clear()
+  minedAt = Date.now()
+  statements.length = 0
+  tables.multisig_requests = [storedRequest({ chainId: sepolia.id })]
+  tables.multisig_wallets = []
+  deploy(sepolia.id, { owners: [alice.address, bob.address] })
+  rpcCalls = 0
+  await import('../chain/walletChain').then((m) => m.clearOwnerCache()).catch(() => undefined)
+})
+
+// --- Ownership rules ---------------------------------------------------------
+
+describe('saving a wallet', () => {
+  const claim = {
+    chainId: sepolia.id,
+    chainName: 'Sepolia',
+    factoryAddress: TARGET,
+    id: 0,
+    name: 'Team',
+    version: '0.5.2',
+    address: WALLET,
+    threshold: 1,
+    ownerCount: 1,
+    nonce: 99,
+    walletType: 'extended',
+    owners: [mallory.address]
+  }
+  const fromChain = () => {
+    const row = tables.multisig_wallets[0]
+    expect(row.owners.map(lower)).toEqual([alice.address, bob.address].map(lower))
+    expect([row.threshold, row.ownerCount, row.nonce, row.walletType]).toEqual([2, 2, 0, 'simple'])
+  }
+
+  it('stores what the chain says, whatever a new save claims', async () => {
+    const res = await invoke('multisig-wallets', { method: 'POST', as: mallory.address, body: claim })
+    expect(res.statusCode).toBe(200)
+    fromChain()
+  })
+
+  it('stores what the chain says, whatever an update claims', async () => {
+    tables.multisig_wallets = [walletRow(sepolia.id, [alice.address, bob.address])]
+    await invoke('multisig-wallets', { method: 'POST', as: mallory.address, body: claim })
+    fromChain()
+    await invoke('multisig-wallets', { method: 'PATCH', as: mallory.address, body: claim })
+    fromChain()
+  })
+
+  it('writes nothing when the chain cannot be read', async () => {
+    downChains.add(sepolia.id)
+    const res = await invoke('multisig-wallets', { method: 'POST', as: alice.address, body: claim })
+    expect(res.statusCode).toBe(503)
+    expect(res.body.retryable).toBe(true)
+    expect(tables.multisig_wallets).toHaveLength(0)
+  })
+
+  it('refuses a chain the server does not support', async () => {
+    const res = await invoke('multisig-wallets', { method: 'POST', as: alice.address, body: { ...claim, chainId: 5 } })
+    expect(res.statusCode).toBe(400)
+  })
+})
+
+describe.each([
+  ['with no saved row', []],
+  ['with a saved row that lists no owner', [walletRow(sepolia.id, [])]]
+])('a wallet %s', (_, rows) => {
+  beforeEach(() => {
+    tables.multisig_wallets = rows.map((row) => ({ ...row }))
+  })
+
+  it('refuses every write from a wallet that is not an owner', async () => {
+    const writes = [
+      await patch(mallory.address, { isCancelled: true }),
+      await invoke('multisig-requests/[id]', { method: 'DELETE', as: mallory.address, query: { id: ID } }),
+      ...(await Promise.all(
+        ['cancel', 'reset', 'cascade'].map((action) =>
+          invoke(`multisig-requests/[id]/${action}`, { method: 'POST', as: mallory.address, query: { id: ID } })
+        )
+      ))
+    ]
+    expect(writes.map((r) => r.statusCode)).toEqual([403, 403, 403, 403, 403])
+    expect(stored()).toEqual(storedRequest({ chainId: sepolia.id }))
+  })
+
+  it('serves a real owner', async () => {
+    expect(shares(await read(bob.address))).toBe(true)
+    expect((await patch(bob.address, { isCancelled: true })).statusCode).toBe(200)
+  })
+})
+
+describe('signature access', () => {
+  it('is not gained by appearing among the signers', async () => {
+    const res = await patch(mallory.address, { ownerSigners: [alice.address, mallory.address] })
+    expect(res.statusCode).toBe(403)
+    stored().ownerSigners = [alice.address, mallory.address]
+    expect(shares(await read(mallory.address))).toBe(false)
+    expect(shares(await list(mallory.address))).toBe(false)
+  })
+
+  it('is not handed out in the answer to a refused update', async () => {
+    const res = await patch(mallory.address, { description: 'x' })
+    expect(res.statusCode).toBe(403)
+    expect(JSON.stringify(res.body)).not.toContain('0x1234')
+  })
+
+  it('ignores a row saved for the same address on another chain', async () => {
+    tables.multisig_wallets = [walletRow(mainnet.id, [mallory.address])]
+    expect(shares(await read(mallory.address))).toBe(false)
+    expect(shares(await list(mallory.address))).toBe(false)
+    expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(403)
+    expect(shares(await read(alice.address))).toBe(true)
+  })
+})
+
+// --- Chains, older requests, failures -------------------------------------------
+
+describe('a wallet at the same address with other owners on a second chain', () => {
+  beforeEach(() => {
+    deploy(mainnet.id, { owners: [mallory.address] })
+  })
+
+  it('gives its owners nothing on the request of the first chain', async () => {
+    expect(shares(await read(mallory.address))).toBe(false)
+    expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(403)
+  })
+
+  it('does not reach requests of another chain through the cascade', async () => {
+    await invoke('multisig-requests/[id]/reset', { method: 'POST', as: alice.address, query: { id: ID } })
+    const cascade = statements.find((s) => s.sql.includes('<>'))!
+    expect(cascade.sql).toContain("->>'chainId'")
+    expect(cascade.params).toContain(String(sepolia.id))
+    expect(cascade.sql).not.toContain("->>'chainId' is null")
+  })
+})
+
+describe('a request stored without a chain', () => {
+  beforeEach(() => {
+    tables.multisig_requests = [storedRequest({ signatures: [] })]
+  })
+
+  it('with no signatures, needs ownership on every chain that has the address', async () => {
+    expect(shares(await read(alice.address))).toBe(false) // nothing to share yet
+    expect((await patch(alice.address, { isCancelled: false })).statusCode).toBe(200)
+    deploy(mainnet.id, { owners: [mallory.address] })
+    await import('../chain/walletChain').then((m) => m.clearOwnerCache())
+    expect((await patch(alice.address, { isCancelled: false })).statusCode).toBe(403)
+    expect((await patch(mallory.address, { isCancelled: false })).statusCode).toBe(403)
+  })
+
+  it('counts a contract that is not a wallet against the caller', async () => {
+    deploy(polygon.id, 'not-a-wallet')
+    expect((await patch(alice.address, { isCancelled: false })).statusCode).toBe(403)
+  })
+
+  it('refuses everyone when no chain has the address', async () => {
+    chains.get(sepolia.id)!.clear()
+    expect((await patch(alice.address, { isCancelled: false })).statusCode).toBe(403)
+  })
+
+  it('takes its chain from a stored signature', async () => {
+    deploy(mainnet.id, { owners: [mallory.address] })
+    tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id)] })]
+    expect(shares(await read(alice.address))).toBe(true)
+    expect(shares(await read(bob.address))).toBe(true)
+    expect(shares(await read(mallory.address))).toBe(false)
+    expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(403)
+    expect((await patch(bob.address, { isCancelled: true })).statusCode).toBe(200)
+  })
+
+  it('finds a signature made before the wallet nonce moved on', async () => {
+    deploy(sepolia.id, { owners: [alice.address], nonce: 7 })
+    deploy(mainnet.id, { owners: [mallory.address] })
+    tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id, alice, 3)] })]
+    expect(shares(await read(alice.address))).toBe(true)
+  })
+
+  it('requires every chain when signatures match more than one', async () => {
+    deploy(mainnet.id, { owners: [mallory.address] })
+    tables.multisig_requests = [
+      storedRequest({ signatures: [await signOn(sepolia.id), await signOn(mainnet.id, mallory)] })
+    ]
+    expect(shares(await read(alice.address))).toBe(false)
+    expect(shares(await read(mallory.address))).toBe(false)
+  })
+
+  it('checks the chains once for a whole list', async () => {
+    tables.multisig_requests = Array.from({ length: 20 }, (_, i) => ({ ...storedRequest(), id: `r${i}` }))
+    const res = await list(alice.address)
+    expect(res.body.content.every((r: Row) => r.signatures.length === 1)).toBe(true)
+    expect(rpcCalls).toBeLessThanOrEqual(CHAINS.length + 1)
+  })
+})
+
+describe('when the chain cannot be read', () => {
+  it('redacts, says it can be retried, and refuses writes', async () => {
+    downChains.add(sepolia.id)
+    const res = await read(alice.address)
+    expect(shares(res)).toBe(false)
+    expect(res.body.content[0].signaturesUnverified).toBe(true)
+    expect(res.body.message).toMatch(/try again/i)
+    expect((await list(alice.address)).body.content[0].signaturesUnverified).toBe(true)
+    const write = await patch(alice.address, { isCancelled: true })
+    expect(write.statusCode).toBe(503)
+    expect(write.body.retryable).toBe(true)
+    expect(stored().isCancelled).toBe(false)
+  })
+
+  it('does not grant an older request on the chains that did answer', async () => {
+    tables.multisig_requests = [storedRequest()]
+    downChains.add(polygon.id)
+    expect(shares(await read(alice.address))).toBe(false)
+    expect((await patch(alice.address, { isCancelled: true })).statusCode).toBe(503)
+  })
+
+  it('still says no to a stranger when the answer cannot change', async () => {
+    tables.multisig_requests = [storedRequest()]
+    downChains.add(polygon.id)
+    expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(403)
+  })
+})
+
+describe('the chain of a request', () => {
+  it.each([mainnet.id, null])('cannot be changed to %p', async (chainId) => {
+    const res = await patch(alice.address, { request: { chainId } })
+    expect(res.statusCode).toBe(409)
+    expect(stored().request.chainId).toBe(sepolia.id)
+  })
+
+  it('cannot be added later', async () => {
+    tables.multisig_requests = [storedRequest()]
+    expect((await patch(alice.address, { request: { chainId: sepolia.id } })).statusCode).toBe(409)
+  })
+
+  it('stays when an update does not mention it', async () => {
+    await patch(alice.address, { request: { scheduledNonce: '1' } })
+    expect(stored().request.chainId).toBe(sepolia.id)
+  })
+
+  const create = (request: Row, from: string = alice.address) => {
+    tables.multisig_requests = []
+    const record = storedRequest()
+    return invoke('multisig-requests', {
+      method: 'POST',
+      as: from,
+      body: { ...record, submitter: from, request: { ...record.request, ...request } }
+    })
+  }
+
+  it('is stored at creation', async () => {
+    expect((await create({ chainId: sepolia.id })).statusCode).toBe(200)
+    expect(stored().request.chainId).toBe(sepolia.id)
+  })
+
+  it.each([5, 31337, '11155111', null])('refuses %p at creation', async (chainId) => {
+    expect((await create({ chainId })).statusCode).toBe(400)
+  })
+
+  it('cannot be picked to skip an owners-only policy saved on another chain', async () => {
+    tables.multisig_wallets = [{ ...walletRow(sepolia.id, [alice.address]), allowOnlyOwnerRequest: true }]
+    expect((await create({ chainId: polygon.id }, mallory.address)).statusCode).toBe(403)
+  })
+
+  it('starts with no execution result', async () => {
+    await create({ executionTxHash: `0x${'a'.repeat(64)}`, batchResults: [true] })
+    expect(Object.keys(stored().request)).not.toContain('executionTxHash')
+    expect(Object.keys(stored().request)).not.toContain('batchResults')
+  })
+
+  it('is optional for a client that does not send one', async () => {
+    expect((await create({})).statusCode).toBe(200)
+    expect('chainId' in stored().request).toBe(false)
+    expect(shares(await read(alice.address))).toBe(true)
+  })
+})
+
+describe('owners changed on chain', () => {
+  it('cuts access once the cached answer expires', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    expect(shares(await read(bob.address))).toBe(true)
+    deploy(sepolia.id, { owners: [alice.address] })
+    now.mockReturnValue(1_000_000 + 60_000)
+    expect(shares(await read(bob.address))).toBe(false)
+    now.mockRestore()
+  })
+
+  const hash = `0x${'e'.repeat(64)}`
+  const record = { request: { executionTxHash: hash }, isExecuted: true, isSuccessful: true }
+  const executed = (from: string, value: bigint, success = true, signatures: `0x${string}` = '0xb10b') =>
+    transactions.set(hash, {
+      from: lower(from),
+      to: lower(WALLET),
+      input: encodeFunctionData({
+        abi: walletAbi,
+        functionName: 'execTransaction',
+        args: [TARGET, value, '0x', 50000n, signatures]
+      }),
+      success
+    })
+
+  it('lets the account that executed a request record it after losing ownership', async () => {
+    executed(mallory.address, 1n)
+    const res = await patch(mallory.address, { ...record, signatures: [], description: 'changed' })
+    expect(res.statusCode).toBe(403)
+    const recorded = await patch(mallory.address, record)
+    expect(recorded.statusCode).toBe(200)
+    expect(stored().isExecuted).toBe(true)
+    expect(recorded.body.content.signatures).toEqual([])
+  })
+
+  it('records nothing for a non-owner while ownership cannot be read', async () => {
+    executed(mallory.address, 1n)
+    callsDown.add(sepolia.id)
+    const res = await patch(mallory.address, record)
+    expect(res.statusCode).toBe(503)
+    expect(stored().isExecuted).toBe(false)
+  })
+
+  it.each([
+    ['someone else sent', () => executed(alice.address, 1n)],
+    ['ran another call', () => executed(mallory.address, 2n)],
+    ['reverted', () => executed(mallory.address, 1n, false)],
+    ['used other signatures', () => executed(mallory.address, 1n, true, '0x0ddb')]
+  ])('refuses the record for a transaction that %s', async (_, arrange) => {
+    arrange()
+    expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    expect(stored().isExecuted).toBe(false)
+  })
+})
+
+describe('recording an execution after losing ownership', () => {
+  const hash = `0x${'d'.repeat(64)}`
+  const record = { request: { executionTxHash: hash }, isExecuted: true, isSuccessful: true }
+  const send = (input: `0x${string}`) =>
+    transactions.set(hash, { from: lower(mallory.address), to: lower(WALLET), input, success: true })
+  const direct = (signatures: `0x${string}` = '0xb10b') =>
+    send(encodeFunctionData({ abi: walletAbi, functionName: 'execTransaction', args: [TARGET, 1n, '0x', 50000n, signatures] }))
+  const scheduled = (change: { value?: bigint; txnGas?: bigint; nonce?: bigint; validUntil?: bigint } = {}) =>
+    send(
+      encodeFunctionData({
+        abi: walletAbi,
+        functionName: 'executeScheduled',
+        args: [TARGET, change.value ?? 1n, '0x', change.txnGas ?? 50000n, change.nonce ?? 3n, change.validUntil ?? 0n]
+      })
+    )
+  // The cascade's chain filter, as the values it was given.
+  const cascadeChain = () => {
+    const cascade = statements.find((s) => s.sql.includes('<>'))!
+    return {
+      chain: cascade.sql.includes("->>'chainId') = ") ? cascade.params.includes(String(sepolia.id)) : null,
+      untagged: cascade.sql.includes("->>'chainId') is null")
+    }
+  }
+
+  describe('through a timelock', () => {
+    beforeEach(() => {
+      stored().request.scheduledNonce = '3'
+    })
+
+    it('accepts the scheduled call of the stored request', async () => {
+      scheduled()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+      expect(stored().isExecuted).toBe(true)
+    })
+
+    it('matches a pinned nonce and an expiry', async () => {
+      Object.assign(stored().request, { txnNonce: '5', validUntil: '99' })
+      scheduled({ nonce: 5n, validUntil: 99n })
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it.each([
+      ['value', { value: 2n }],
+      ['gas', { txnGas: 1n }],
+      ['nonce', { nonce: 4n }],
+      ['expiry', { validUntil: 9n }]
+    ])('refuses a scheduled call with another %s', async (_, change) => {
+      scheduled(change)
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+  })
+
+  describe('of a request stored without a chain', () => {
+    beforeEach(async () => {
+      tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id, bob)] })]
+    })
+
+    it('finds the transaction by the stored signature blob', async () => {
+      direct()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+      expect(stored().isExecuted).toBe(true)
+      expect(cascadeChain()).toEqual({ chain: true, untagged: true })
+    })
+
+    it('leaves rows without a chain alone when the address is also on another chain', async () => {
+      deploy(mainnet.id, { owners: [bob.address] })
+      direct()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+      expect(cascadeChain()).toEqual({ chain: true, untagged: false })
+    })
+
+    it('refuses a transaction with other signatures', async () => {
+      direct('0x0ddb')
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+
+    it('refuses a request whose stored blob is empty', async () => {
+      stored().request.signatures = ''
+      direct('0x')
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+
+    it('ties a scheduled call to its chain by the stored signatures', async () => {
+      tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id, bob, 3)] })]
+      stored().request.scheduledNonce = '3'
+      deploy(sepolia.id, { owners: [bob.address], nonce: 4 })
+      scheduled()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it('refuses a scheduled call on a chain the signatures were not made for', async () => {
+      tables.multisig_requests = [storedRequest({ signatures: [await signOn(mainnet.id, bob, 3)] })]
+      stored().request.scheduledNonce = '3'
+      scheduled()
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+  })
+
+  describe('with a transaction that is not this request\'s execution', () => {
+    beforeEach(() => {
+      stored().createdAt = new Date()
+      direct()
+    })
+
+    it('accepts one mined after the request was created', async () => {
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it('allows for a block clock a few seconds behind the database', async () => {
+      minedAt = stored().createdAt.getTime() - 20_000
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it('refuses one mined before the request was created', async () => {
+      minedAt = stored().createdAt.getTime() - 10 * 60_000
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+      expect(stored().isExecuted).toBe(false)
+      expect(statements).toHaveLength(0)
+    })
+
+    it('refuses one already recorded on another request', async () => {
+      tables.multisig_requests.push({
+        ...storedRequest({ chainId: sepolia.id }),
+        id: 'another',
+        request: { ...call, executionTxHash: hash.toUpperCase().replace('0X', '0x') }
+      })
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+      expect(statements).toHaveLength(0)
+    })
+  })
+
+  it('records a call run on on-chain approvals alone', async () => {
+    stored().request.signatures = ''
+    direct('0x')
+    expect((await patch(mallory.address, record)).statusCode).toBe(200)
+  })
+})

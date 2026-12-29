@@ -15,6 +15,7 @@ import {
   toFunctionSelector,
   type Abi,
   type AbiFunction,
+  type Chain,
   type Hex
 } from 'viem'
 import { sepolia } from 'viem/chains'
@@ -54,6 +55,9 @@ export type MockChain = {
   // Answers eth_call by target-independent selector.
   reads: Map<string, (data: Hex) => Hex>
   code: Map<string, Hex>
+  // What eth_getCode does when set: fail, or wait before answering.
+  codeDown?: boolean
+  codeHold?: Promise<void>
   logs: unknown[]
   // Runs when the transaction (or its speed-up) is mined successfully.
   onMined: () => void
@@ -155,6 +159,7 @@ export const installMockChain = () => {
       case 'eth_call':
         return call((params[0].data ?? params[0].input) as Hex)
       case 'eth_getCode':
+        if (chain.codeDown) throw new Error('code endpoint down')
         return chain.code.get(String(params[0]).toLowerCase()) ?? '0x'
       case 'eth_getBalance':
         return '0xde0b6b3a7640000'
@@ -199,6 +204,7 @@ export const installMockChain = () => {
     if (!String((input as { url?: string }).url ?? input).startsWith('http://mock.chain'))
       return new Response('{}', { headers: { 'content-type': 'application/json' } })
     const body = JSON.parse(init!.body!) as { id: number; method: string; params: any[] }
+    if (body.method === 'eth_getCode') await chain.codeHold
     let response: object
     try {
       response = { jsonrpc: '2.0', id: body.id, result: rpc(body.method, body.params) }
@@ -222,15 +228,15 @@ export const until = async (condition: () => boolean, what = 'condition', ms = 4
 export const settle = (ms = 150) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 
 // Mounts `element` under wagmi (connected as OWNER) and react-query.
-export const mount = async (element: () => React.ReactNode) => {
+export const mount = async (element: () => React.ReactNode, chain: Chain = sepolia) => {
   const restoreDom = installMiniDom()
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   const { createRoot } = await import('react-dom/client')
-  const testChain = { ...sepolia, rpcUrls: { default: { http: ['http://mock.chain'] } } }
+  const testChain: Chain = { ...chain, rpcUrls: { default: { http: ['http://mock.chain'] } } }
   const config = createConfig({
     chains: [testChain],
     connectors: [mock({ accounts: [OWNER], features: { reconnect: true } })],
-    transports: { [sepolia.id]: http('http://mock.chain', { retryCount: 0 }) },
+    transports: { [testChain.id]: http('http://mock.chain', { retryCount: 0 }) },
     pollingInterval: 10
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -250,6 +256,8 @@ export const mount = async (element: () => React.ReactNode) => {
   await settle()
   return {
     container,
+    config,
+    client,
     unmount: async () => {
       await act(async () => root.unmount())
       client.clear()
@@ -259,12 +267,12 @@ export const mount = async (element: () => React.ReactNode) => {
 }
 
 // Mounts a hook and keeps `result.current` at its latest value.
-export const mountHook = async <T,>(useHook: () => T) => {
+export const mountHook = async <T,>(useHook: () => T, chain?: Chain) => {
   const result = { current: undefined as T }
   const Probe = () => {
     result.current = useHook()
     return null
   }
-  const mounted = await mount(() => <Probe />)
+  const mounted = await mount(() => <Probe />, chain)
   return { result, ...mounted }
 }

@@ -131,10 +131,11 @@ export class ApiClient {
 
   // --- Requests -------------------------------------------------------------
 
-  async listRequests(multiSigAddress: string): Promise<{ requests: StoredRequest[]; walletNonce: number | null }> {
+  // `chainId` picks which saved wallet the returned walletNonce comes from.
+  async listRequests(multiSigAddress: string, chainId?: number): Promise<{ requests: StoredRequest[]; walletNonce: number | null }> {
     const res = await this.request<{ content: StoredRequest[]; walletNonce: number | null }>(
       'GET',
-      `/api/multisig-requests?multiSigAddress=${encode(multiSigAddress)}`
+      `/api/multisig-requests?multiSigAddress=${encode(multiSigAddress)}${chainId == null ? '' : `&chainId=${chainId}`}`
     )
     return { requests: res.content ?? [], walletNonce: res.walletNonce ?? null }
   }

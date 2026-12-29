@@ -36,6 +36,7 @@ const useDeployFactory = (chainId: number, chainName: string) => {
       const factory = await deployFactoryContracts(
         {
           getCode: (address) => publicClient.getCode({ address }),
+          call: async (data) => (await publicClient.call({ data })).data,
           send: async ({ name, data }) => {
             const txHash = await sendTransactionAsync({ chainId, to: CREATE2_PROXY, data })
             setHash(txHash)

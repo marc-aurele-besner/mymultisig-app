@@ -1,7 +1,7 @@
 // Run with `bun test src/hooks/`. Every write here waits for a receipt: success
 // is announced only for a successful receipt of the call that was sent.
 import { act } from 'react'
-import { encodeAbiParameters, encodeEventTopics, parseAbiParameters, type Abi, type Hex } from 'viem'
+import { encodeAbiParameters, encodeEventTopics, parseAbiParameters, toHex, type Abi, type Hex } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import {
@@ -26,7 +26,7 @@ const { default: useSessionKeys } = await import('./useSessionKeys')
 const { default: useSpendingAllowance } = await import('./useSpendingAllowance')
 const { default: useFundMultiSig } = await import('./useFundMultiSig')
 const { default: useDeployFactory } = await import('./useDeployFactory')
-const { FACTORY_DEPLOYMENT_PLAN, CREATE2_PROXY } = await import('../utils/factoryDeploy')
+const { FACTORY_DEPLOYMENT_PLAN, CREATE2_PROXY, OPCODE_PROBE } = await import('../utils/factoryDeploy')
 
 const WALLET = '0x1111111111111111111111111111111111111111' as const
 const KEY = '0x4444444444444444444444444444444444444444' as const
@@ -234,6 +234,8 @@ describe('factory deployment', () => {
   const setup = async (fate: Fate) => {
     chain.fate = fate
     chain.code.set(CREATE2_PROXY.toLowerCase(), PROXY_CODE)
+    // The opcode probe is init code; the mock finds it by its first four bytes.
+    chain.reads.set(OPCODE_PROBE.slice(0, 10), () => toHex(42, { size: 32 }))
     // Only the factory, the last step, is missing.
     for (const step of FACTORY_DEPLOYMENT_PLAN.slice(0, -1)) chain.code.set(step.address.toLowerCase(), '0x6000')
     const factory = FACTORY_DEPLOYMENT_PLAN[FACTORY_DEPLOYMENT_PLAN.length - 1]!

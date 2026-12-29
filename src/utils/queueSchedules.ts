@@ -65,14 +65,17 @@ const readyAtLoader = (client: PublicClient, wallet: `0x${string}`) => {
 
 // Schedules by request id: live ones, and those already run
 // (readyAt === SCHEDULE_EXECUTED_SENTINEL). One past its deadline can never
-// run and is left out. Throws when the chain cannot be read.
+// run and is left out, as is a row of another chain. Throws when the chain
+// cannot be read.
 export const readSchedules = async (
   client: PublicClient,
   chainId: number,
   wallet: `0x${string}`,
   rows: readonly ScheduleRow[]
 ): Promise<Record<string, FoundSchedule>> => {
-  const open = rows.filter((row) => row.request.mode !== 'userop')
+  const open = rows.filter(
+    ({ request }) => request.mode !== 'userop' && (request.chainId == null || request.chainId === chainId)
+  )
   if (open.length === 0) return {}
 
   const [name, version, nonce, delay] = await client.multicall({

@@ -21,7 +21,7 @@
 //   and cancels nothing either when the chain cannot be read.
 //
 // Under every trigger a request whose timelock schedule is live on chain is
-// left alone: it can still run.
+// left alone: it can still run. So is one whose schedule cannot be read.
 //
 // Reset / manual cancel (nothing changed on-chain):
 //   - Unpinned source (effective nonce = walletNonce): every other unpinned
@@ -35,7 +35,7 @@
 // pinnedNonceNumeric (numeric cast) — a text comparison would rank '10'
 // below '9'.
 
-import { and, eq, inArray, isNull, notInArray, sql, SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray, or, sql, SQL } from 'drizzle-orm'
 
 import { getDb } from '../db/neon'
 import { multisigRequests, requestSignatures } from '../db/schema'
@@ -91,16 +91,35 @@ export const cascadePredicate = (source: CascadeSource, trigger: CascadeTrigger,
   // nonce below a pinned one), so nothing else in the queue survives as-is.
   if (trigger === 'executed' || trigger === 'failed') return sql`TRUE`
   if (isPinned(source.txnNonce)) return sql`${pinnedNonceNumeric()} > ${source.txnNonce}::numeric`
-  return sql`(${isNull(multisigRequests.txnNonce)}) OR (${pinnedNonceNumeric()} > ${walletNonce}::numeric)`
+  // or() parenthesises its terms, which and() in cascadeInvalidate does not do
+  // for a raw fragment: the OR must stay inside the wallet's own conditions.
+  return or(isNull(multisigRequests.txnNonce), sql`${pinnedNonceNumeric()} > ${walletNonce}::numeric`) as SQL
+}
+
+// Which of the wallet's requests a cascade may touch: those of the source's
+// chain, plus rows with no chain only when the caller owns the wallet wherever
+// it is deployed. A null chainId means the caller was checked on all of them.
+export type CascadeScope = { chainId: number | null; includeUntagged: boolean }
+
+export const chainPredicate = ({ chainId, includeUntagged }: CascadeScope): SQL | undefined => {
+  if (chainId == null) return undefined
+  const column = sql`(${multisigRequests.request}->>'chainId')`
+  const tagged = sql`${column} = ${String(chainId)}`
+  return includeUntagged ? sql`(${tagged} OR ${column} is null)` : tagged
 }
 
 export const cascadeInvalidate = async (
   source: CascadeSource,
   trigger: CascadeTrigger,
-  walletNonce: number | bigint | null
+  walletNonce: number | bigint | null,
+  scope: CascadeScope
 ): Promise<CascadeResult> => {
   if (source.request != null && (trigger === 'executed' || trigger === 'failed')) {
-    const path = await executionPath(source.multiSigAddress, source.request as MultiSigExecTransactionArgs)
+    const path = await executionPath(
+      source.multiSigAddress,
+      source.request as MultiSigExecTransactionArgs,
+      scope.chainId
+    )
     if (path !== 'direct') return { cancelledIds: [], skipped: path }
   }
 
@@ -114,6 +133,7 @@ export const cascadeInvalidate = async (
     sql`(${multisigRequests.id}) <> ${source.id}`,
     // UserOps use the EntryPoint nonce — exclude from wallet-nonce cascade.
     sql`(${multisigRequests.request}->>'mode') IS DISTINCT FROM 'userop'`,
+    chainPredicate(scope),
     cascadePredicate(source, trigger, walletNonceStr)
   )
 
@@ -126,8 +146,7 @@ export const cascadeInvalidate = async (
       request: row.request as unknown as MultiSigExecTransactionArgs,
       signatures: row.signatures,
       ownerSigners: row.ownerSigners as `0x${string}`[]
-    })),
-    BigInt(walletNonceStr)
+    }))
   )
 
   const cancelled = await db

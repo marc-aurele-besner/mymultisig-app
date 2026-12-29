@@ -1,12 +1,21 @@
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../../../lib/db/neon'
-import { multisigRequests, multisigWallets } from '../../../lib/db/schema'
+import { multisigRequests } from '../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../lib/db/mappers'
 import { ensureUserId, recordRequestSignature } from '../../../lib/db/users'
 import { parseBody, parseQueryString, withSession, withVerifiedAs } from '../../../lib/api/middleware'
-import { resolveReader, withSignatureAccess } from '../../../lib/api/signatureAccess'
+import { mayAskFor, resolveReader, withSignatureAccess } from '../../../lib/api/signatureAccess'
+import {
+  ownerEverywhere,
+  requestChainId,
+  resolveRequestAccess,
+  UNVERIFIED_MESSAGE,
+  Verdict
+} from '../../../lib/api/requestAccess'
+import { isServerChainId } from '../../../lib/chain/rpc'
+import { findWalletRow } from '../../../lib/db/walletRows'
 import { explorerUrlForChain } from '../../../lib/notifications/chains'
 import { notifyNewRequest, notifyReadyToExecute } from '../../../lib/notifications/dispatcher'
 import { notifyNeedsSignature, notifyThresholdReached } from '../../../lib/email/notifier'
@@ -23,14 +32,16 @@ import { pinnedNonceNumeric } from '../../../lib/api/cascade'
 // only accept requests from their owners) lives inside the handler because it
 // needs a fresh wallet row.
 //
+// `request.chainId` names the chain the request belongs to and is fixed from
+// here on. Clients that do not send it are handled like older rows (see
+// requestAccess.ts).
+//
 // After a successful insert, the handler fires notifyNewRequest (Slack /
 // Discord / Telegram fan-out) via void .catch — fire-and-forget so
 // notification latency and failures never block the user's request-create
 // response, matching the `app_uninstalled` cleanup pattern at
 // src/pages/api/slack/events.ts:59-66. The wallet row's chainId +
-// threshold + chainName feed the notification payload; the request row
-// has no chain context of its own (verified in the schema — column is
-// deliberately absent).
+// threshold + chainName feed the notification payload.
 const createHandler = withVerifiedAs(
   (req) => (parseBody(req) as { submitter?: string }).submitter,
   async (req, res, callerAddress) => {
@@ -54,23 +65,32 @@ const createHandler = withVerifiedAs(
       return res.status(400).json({ message: 'txnNonce must be a non-negative integer string' })
     }
 
-    const wallets = await db
-      .select({
-        allowOnlyOwnerRequest: multisigWallets.allowOnlyOwnerRequest,
-        owners: multisigWallets.owners,
-        chainId: multisigWallets.chainId,
-        chainName: multisigWallets.chainName,
-        name: multisigWallets.name,
-        threshold: multisigWallets.threshold
-      })
-      .from(multisigWallets)
-      .where(sql`LOWER(${multisigWallets.address}) = LOWER(${String(doc.multiSigAddress)})`)
-      .orderBy(desc(multisigWallets.id))
-      .limit(1)
-    const walletRow = wallets[0]
-    if (walletRow != null && walletRow.allowOnlyOwnerRequest) {
-      const owners = (walletRow.owners ?? []).map((o: string) => o.toLowerCase())
-      if (owners.length > 0 && !owners.includes(String(doc.submitter ?? '').toLowerCase())) {
+    const args = (doc.request ?? {}) as Record<string, unknown>
+    if ('chainId' in args && !isServerChainId(args.chainId)) {
+      return res.status(400).json({ message: 'request.chainId must be a supported chain id' })
+    }
+    const chainId = requestChainId(args)
+    // Only recording an execution adds these.
+    delete args.executionTxHash
+    delete args.batchResults
+
+    const walletRow = await findWalletRow(String(doc.multiSigAddress), chainId)
+    // Naming a chain where the wallet was never saved does not lift an
+    // owners-only policy saved for the address.
+    const policyRow =
+      walletRow ?? (chainId == null ? undefined : await findWalletRow(String(doc.multiSigAddress), null))
+    if (policyRow?.allowOnlyOwnerRequest) {
+      const { verdict } = await resolveRequestAccess(
+        {
+          multiSigAddress: String(doc.multiSigAddress),
+          request: args,
+          signatures: doc.signatures as string[] | undefined,
+          txnNonce: doc.txnNonce as string | undefined
+        },
+        callerAddress.toLowerCase()
+      )
+      if (verdict === 'unknown') return res.status(503).json({ message: UNVERIFIED_MESSAGE, retryable: true })
+      if (verdict !== 'owner') {
         return res.status(403).json({ message: 'This wallet only accepts requests from its owners' })
       }
     }
@@ -125,7 +145,7 @@ const createHandler = withVerifiedAs(
       await trackTransactionCreated({
         requestId: insertedId,
         multiSigAddress: String(doc.multiSigAddress),
-        chainId: walletRow?.chainId ?? null,
+        chainId: chainId ?? walletRow?.chainId ?? null,
         submitter: String(doc.submitter),
         description: String(doc.description)
       })
@@ -214,17 +234,9 @@ const listHandler = async (req: NextApiRequest, res: NextApiResponse) => {
   const reader = await resolveReader(req)
   if (!reader.ok) return res.status(reader.status).json({ message: reader.message })
   const db = getDb()
-  // LEFT JOIN reads the wallet nonce in the same query so the list view
-  // can show a "Next" badge without a second round-trip. The join is
-  // LOWER-case-insensitive because users paste addresses mixed-case.
   const rows = await db
-    .select({
-      request: multisigRequests,
-      walletNonce: multisigWallets.nonce,
-      walletOwners: multisigWallets.owners
-    })
+    .select()
     .from(multisigRequests)
-    .leftJoin(multisigWallets, sql`LOWER(${multisigWallets.address}) = LOWER(${multisigRequests.multiSigAddress})`)
     .where(and(eq(multisigRequests.multiSigAddress, multiSigAddress), eq(multisigRequests.isActive, true)))
     // Queue ordering. UserOp requests (request.mode='userop') use the
     // EntryPoint nonce, not the wallet's transaction nonce — push them
@@ -239,11 +251,40 @@ const listHandler = async (req: NextApiRequest, res: NextApiResponse) => {
       sql`${pinnedNonceNumeric()} ASC NULLS LAST`,
       multisigRequests.dateSubmitted
     )
+
+  // One ownership check per chain named in the list, and one shared by all the
+  // rows without a chain: never one per row. The single-request read also tries
+  // the signatures of such a row.
+  const verdicts = new Map<number | null, Promise<Verdict>>()
+  const caller = mayAskFor(reader.caller, multiSigAddress) ? reader.caller : null
+  const verdictFor = (chainId: number | null): Promise<Verdict> => {
+    if (caller == null) return Promise.resolve('not-owner')
+    let verdict = verdicts.get(chainId)
+    if (verdict == null) {
+      verdict =
+        chainId == null
+          ? ownerEverywhere(multiSigAddress.toLowerCase() as `0x${string}`, caller.address)
+          : resolveRequestAccess({ multiSigAddress, request: { chainId } }, caller.address).then((a) => a.verdict)
+      verdicts.set(chainId, verdict)
+    }
+    return verdict
+  }
+  // Raw signatures only for the wallet's owners (see signatureAccess.ts).
+  const content = await Promise.all(
+    rows.map(async (row) =>
+      withSignatureAccess(rowToMultiSigRequest(row), await verdictFor(requestChainId(row.request)))
+    )
+  )
+
+  // The wallet nonce lets the list view show a "Next" badge without a second
+  // round-trip.
+  const chainId = Number(parseQueryString(req).chainId)
+  const walletRow =
+    rows.length > 0 ? await findWalletRow(multiSigAddress, isServerChainId(chainId) ? chainId : null) : undefined
   return res.status(200).json({
-    message: 'Data retrieved',
-    // Raw signatures only for the wallet's owners (see signatureAccess.ts).
-    content: rows.map((row) => withSignatureAccess(rowToMultiSigRequest(row.request), reader.caller, row.walletOwners)),
-    walletNonce: rows[0]?.walletNonce ?? null
+    message: content.some((r) => r.signaturesUnverified) ? UNVERIFIED_MESSAGE : 'Data retrieved',
+    content,
+    walletNonce: walletRow?.nonce ?? null
   })
 }
 

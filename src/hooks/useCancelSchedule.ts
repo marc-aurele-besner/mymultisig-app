@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useAccount } from 'wagmi'
+import { useAccount, useChainId } from 'wagmi'
 import { encodeFunctionData, type Abi } from 'viem'
 import { v4 } from 'uuid'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
@@ -15,6 +15,7 @@ const CANCEL_GAS = '100000'
 // (or finds the one already queued) for the owners to sign and execute.
 const useCancelSchedule = (multiSigAddress: `0x${string}`, scheduleHash: `0x${string}` | undefined) => {
   const { address } = useAccount()
+  const chainId = useChainId()
   const { addMultiSigTransactionRequest } = useMultiSigs()
   const [requestId, setRequestId] = useState<string | null>(null)
   const [isPending, setPending] = useState(false)
@@ -45,7 +46,7 @@ const useCancelSchedule = (multiSigAddress: `0x${string}`, scheduleHash: `0x${st
       const record: MultiSigTransactionRequest = {
         id: v4(),
         multiSigAddress,
-        request: { to: multiSigAddress, value: '0', data, txnGas: CANCEL_GAS, signatures: '' },
+        request: { to: multiSigAddress, value: '0', data, txnGas: CANCEL_GAS, signatures: '', chainId },
         description: `Cancel timelock schedule ${scheduleHash.slice(0, 10)}`,
         submitter: address,
         signatures: [],

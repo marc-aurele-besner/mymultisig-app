@@ -151,7 +151,12 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
           </div>
         ) : signaturesRedacted ? (
           <div className='px-2 pt-2'>
-            <SignaturesLockedNotice isOwner={isOwner} />
+            <SignaturesLockedNotice
+              isOwner={isOwner}
+              requestId={request.id}
+              multiSigAddress={request.multiSigAddress}
+              unverified={request.signaturesUnverified}
+            />
           </div>
         ) : (
           <Fragment>

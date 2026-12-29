@@ -1,25 +1,53 @@
 import React, { useState } from 'react'
-import { useAccount, useChainId, useSignMessage } from 'wagmi'
+import { useAccount, useChainId, usePublicClient, useSignMessage } from 'wagmi'
 import { Button } from '@/components/ui/button'
 
-import { ensureSiweSession } from '../../utils/siwe'
+import useMultiSigs from '../../states/multiSigs'
+import { loadSignatures } from '../../utils/loadSignatures'
+import { announceSession, ensureSiweSession } from '../../utils/siwe'
 
 interface SignaturesLockedNoticeProps {
   // The connected wallet is an owner of this multisig: it gets a sign-in
   // button, everyone else an explanation.
   isOwner: boolean
+  // The server could not check ownership on chain: signing in again would not help.
+  unverified?: boolean
+  requestId: string
+  multiSigAddress: `0x${string}`
 }
 
 // Shown in place of the sign / execute actions when the request was loaded
 // without its signatures. The request reads only share raw signatures with
 // the wallet's signed-in owners, because anyone holding them could submit
-// the transaction. Signing in fires the session event, and the request
-// views refetch on it.
-const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({ isOwner }) => {
+// the transaction. The session event makes the request views refetch.
+const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({
+  isOwner,
+  unverified,
+  requestId,
+  multiSigAddress
+}) => {
   const { address } = useAccount()
   const chainId = useChainId()
   const { signMessageAsync } = useSignMessage()
-  const [state, setState] = useState<'idle' | 'pending' | 'declined'>('idle')
+  const client = usePublicClient()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (unverified) {
+    return (
+      <div className='flex flex-col gap-2'>
+        <p className='text-sm text-muted-foreground'>
+          The collected signatures are hidden because wallet ownership could not be checked on chain just now. Try again
+          in a moment.
+        </p>
+        <div>
+          <Button variant='outline' onClick={() => window.location.reload()}>
+            Try again
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
   if (!isOwner) {
     return (
@@ -30,25 +58,41 @@ const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({ isOwner
     )
   }
 
-  const signIn = async () => {
-    if (address == null) return
-    setState('pending')
-    const ok = await ensureSiweSession(address, chainId, signMessageAsync)
-    setState(ok ? 'idle' : 'declined')
+  const load = async () => {
+    if (address == null || client == null) return
+    setPending(true)
+    setError(null)
+    try {
+      if (!(await ensureSiweSession(address, chainId, signMessageAsync)))
+        throw new Error('Sign-in was declined or failed. Try again.')
+      const saved = await loadSignatures({ client, requestId, multiSigAddress, owner: address })
+      const { multiSigs, addMultiSig } = useMultiSigs.getState()
+      if (
+        saved != null &&
+        !multiSigs.some((m) => m.chainId === saved.chainId && m.address.toLowerCase() === saved.address.toLowerCase())
+      )
+        addMultiSig(saved)
+      // Also when the session already existed, which announces nothing.
+      announceSession()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+    setPending(false)
   }
 
   return (
     <div className='flex flex-col gap-2'>
       <p className='text-sm text-muted-foreground'>
         Collected signatures are only shared with signed-in owners. Sign in with this wallet to load them before you
-        sign or execute. It is free and sends no transaction.
+        sign or execute. It is free and sends no transaction. A multisig not yet saved in MyMultiSig is added to your
+        wallets.
       </p>
       <div>
-        <Button variant='default' onClick={() => void signIn()} disabled={address == null || state === 'pending'}>
-          {state === 'pending' ? 'Confirm in your wallet…' : 'Sign in to load signatures'}
+        <Button variant='default' onClick={() => void load()} disabled={address == null || pending}>
+          {pending ? 'Loading signatures…' : 'Sign in to load signatures'}
         </Button>
       </div>
-      {state === 'declined' && <p className='text-sm text-destructive'>Sign-in was declined or failed. Try again.</p>}
+      {error != null && <p className='text-sm text-destructive'>{error}</p>}
     </div>
   )
 }

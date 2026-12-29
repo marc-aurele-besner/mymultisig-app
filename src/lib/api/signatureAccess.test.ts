@@ -3,9 +3,9 @@ jest.mock('../db/neon', () => ({ getDb: () => ({}) }))
 import type { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import type { Caller } from './middleware'
 import {
-  canReadSignatures,
   checkSignaturesPatch,
   keepSignatureBlob,
+  mayAskFor,
   redactSignatures,
   withSignatureAccess
 } from './signatureAccess'
@@ -37,29 +37,15 @@ const request: MultiSigTransactionRequest = {
   cancelledBy: ''
 }
 
-describe('canReadSignatures', () => {
-  const owners = [OWNER_A.toUpperCase().replace('0X', '0x'), OWNER_B]
-
-  it('refuses anonymous readers', () => {
-    expect(canReadSignatures(null, WALLET, owners, request)).toBe(false)
+describe('mayAskFor', () => {
+  it('never asks the chain for an anonymous reader', () => {
+    expect(mayAskFor(null, WALLET)).toBe(false)
   })
 
-  it('allows an owner, case-insensitively', () => {
-    expect(canReadSignatures(siwe(OWNER_A), WALLET, owners, request)).toBe(true)
-  })
-
-  it('refuses a signed-in wallet that is not an owner', () => {
-    expect(canReadSignatures(siwe(STRANGER), WALLET, owners, request)).toBe(false)
-  })
-
-  it('refuses an owner API key restricted to other wallets', () => {
+  it('refuses an API key restricted to other wallets', () => {
     const key: Caller = { address: OWNER_A, via: 'apikey', scopes: ['read'], walletAllowlist: [STRANGER] }
-    expect(canReadSignatures(key, WALLET, owners, request)).toBe(false)
-  })
-
-  it('falls back to the submitter and signers when the wallet has no stored owners', () => {
-    expect(canReadSignatures(siwe(OWNER_B), WALLET, [], request)).toBe(true)
-    expect(canReadSignatures(siwe(STRANGER), WALLET, null, request)).toBe(false)
+    expect(mayAskFor(key, WALLET)).toBe(false)
+    expect(mayAskFor(siwe(STRANGER), WALLET)).toBe(true)
   })
 })
 
@@ -73,9 +59,14 @@ describe('redactSignatures / withSignatureAccess', () => {
     expect(request.signatures).toHaveLength(2)
   })
 
-  it('serves owners the full row', () => {
-    expect(withSignatureAccess(request, siwe(OWNER_B), [OWNER_A, OWNER_B])).toBe(request)
-    expect(withSignatureAccess(request, null, [OWNER_A, OWNER_B]).signaturesRedacted).toBe(true)
+  it('serves owners the full row, and marks an unanswered check as retryable', () => {
+    expect(withSignatureAccess(request, 'owner')).toBe(request)
+    expect(withSignatureAccess(request, 'not-owner').signaturesRedacted).toBe(true)
+    expect(withSignatureAccess(request, 'not-owner').signaturesUnverified).toBeUndefined()
+    expect(withSignatureAccess(request, 'unknown')).toMatchObject({
+      signatures: [],
+      signaturesUnverified: true
+    })
   })
 })
 

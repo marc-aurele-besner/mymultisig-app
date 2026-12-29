@@ -3,14 +3,17 @@ import type { NextApiRequest } from 'next'
 import type { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { Caller, callerMayActOn, resolveCaller } from './middleware'
 import { readBearerToken } from '../auth/apiKey'
+import type { Verdict } from './requestAccess'
 
 // Raw off-chain signatures are bearer credentials: anyone holding a
 // threshold of them can submit the transaction on-chain, and on Extended
 // wallets surplus or cancelled signatures can be replayed. The public request
 // reads therefore serve them only to the wallet's own owners (SIWE session or
-// an API key with the `read` scope). Everyone else gets the request with
-// `signatures: []`, an empty combined blob and `signaturesRedacted: true`;
-// `ownerSigners` stays so the UI can still show who signed and how many.
+// an API key with the `read` scope), as the chain reports them (see
+// requestAccess.ts). Everyone else gets the request with `signatures: []`, an
+// empty combined blob and `signaturesRedacted: true`; `ownerSigners` stays so
+// the UI can still show who signed and how many. When the chain could not be
+// read, `signaturesUnverified: true` says that trying again may help.
 
 export type ReaderResult = { ok: true; caller: Caller | null } | { ok: false; status: number; message: string }
 
@@ -25,23 +28,11 @@ export const resolveReader = async (req: NextApiRequest): Promise<ReaderResult> 
   return { ok: true, caller: null }
 }
 
-// True when `caller` may see the raw signatures of a request on the wallet
-// with `owners`. Wallets with no stored owner list (pre-0.5.0 imports) fall
-// back to the request's own participants: its submitter and signers.
-export const canReadSignatures = (
-  caller: Caller | null,
-  multiSigAddress: string,
-  owners: readonly string[] | null | undefined,
-  request: Pick<MultiSigTransactionRequest, 'submitter' | 'ownerSigners'>
-): boolean => {
-  if (caller == null) return false
-  if (!callerMayActOn(caller, multiSigAddress)) return false
-  const me = caller.address.toLowerCase()
-  const ownerList = (owners ?? []).map((o) => o.toLowerCase())
-  if (ownerList.length > 0) return ownerList.includes(me)
-  const participants = [request.submitter, ...(request.ownerSigners ?? [])].map((a) => String(a).toLowerCase())
-  return participants.includes(me)
-}
+// Whether `caller` may be told anything about this wallet's signatures at all:
+// anonymous readers and API keys restricted to other wallets never, so no
+// chain is read for them.
+export const mayAskFor = (caller: Caller | null, multiSigAddress: string): caller is Caller =>
+  caller != null && callerMayActOn(caller, multiSigAddress)
 
 export const redactSignatures = (request: MultiSigTransactionRequest): MultiSigTransactionRequest => ({
   ...request,
@@ -52,10 +43,12 @@ export const redactSignatures = (request: MultiSigTransactionRequest): MultiSigT
 
 export const withSignatureAccess = (
   request: MultiSigTransactionRequest,
-  caller: Caller | null,
-  owners: readonly string[] | null | undefined
-): MultiSigTransactionRequest =>
-  canReadSignatures(caller, request.multiSigAddress, owners, request) ? request : redactSignatures(request)
+  verdict: Verdict
+): MultiSigTransactionRequest => {
+  if (verdict === 'owner') return request
+  const redacted = redactSignatures(request)
+  return verdict === 'unknown' ? { ...redacted, signaturesUnverified: true } : redacted
+}
 
 type StoredSignatures = {
   signatures: string[]
