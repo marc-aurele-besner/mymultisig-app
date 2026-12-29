@@ -12,6 +12,17 @@ import { addFactory, listFactories } from './api'
 import { PREDICTED_FACTORY_ADDRESS } from './factoryDeploy'
 import { selectFactory } from './factoryLookup'
 
+// The persisted store writes on every change. Node has no usable localStorage
+// (and Node 26 defines the global as undefined), so give it one before import.
+vi.hoisted(() => {
+  const items = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key)
+  })
+})
+
 vi.mock('./api', () => ({
   addFactory: vi.fn(async () => ({})),
   listFactories: vi.fn(async () => ({ content: [] })),
