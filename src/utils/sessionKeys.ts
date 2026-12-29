@@ -1,4 +1,4 @@
-import { encodeFunctionData } from 'viem'
+import { decodeFunctionData, encodeFunctionData } from 'viem'
 
 import { SESSION_KEY_MODULE_ADDRESS, sessionKeyModuleAbi } from '../constants/abi/sessionKeyModule'
 
@@ -118,4 +118,82 @@ export const sessionKeyStatus = (record: SessionKeyRecord | undefined, nowSecond
   if (nowSeconds > record.validUntil) return 'expired'
   if (nowSeconds < record.validAfter) return 'scheduled'
   return 'active'
+}
+
+export type SessionKeyGrant = {
+  key: `0x${string}`
+  validAfter: number
+  validUntil: number
+  ethBudget: bigint
+  targets: readonly `0x${string}`[]
+  selectors: readonly `0x${string}`[]
+}
+
+// The grant a request makes, or null when nothing may be claimed about it: the
+// target is not the module, it runs as a DELEGATECALL (module code in the
+// wallet's storage grants nothing), or the calldata is not exactly one
+// canonically encoded grantSessionKey call. Re-encoding catches what viem's
+// decoder lets through, such as trailing bytes or dirty padding.
+export const decodeSessionKeyGrant = (call: {
+  to: string
+  data: string
+  operation?: string
+}): SessionKeyGrant | null => {
+  if (!same(call.to, SESSION_KEY_MODULE_ADDRESS)) return null
+  if (call.operation != null && call.operation !== '' && call.operation !== '0') return null
+  try {
+    const data = call.data.toLowerCase() as `0x${string}`
+    const decoded = decodeFunctionData({ abi: sessionKeyModuleAbi, data })
+    if (decoded.functionName !== 'grantSessionKey') return null
+    const [key, validAfter, validUntil, ethBudget, targets, selectors] = decoded.args
+    const canonical = encodeFunctionData({
+      abi: sessionKeyModuleAbi,
+      functionName: 'grantSessionKey',
+      args: decoded.args
+    })
+    if (canonical.toLowerCase() !== data) return null
+    return { key, validAfter, validUntil, ethBudget, targets, selectors }
+  } catch {
+    return null
+  }
+}
+
+// A grant longer than this, or over more targets, is pointed out to co-signers.
+export const WIDE_GRANT_SECONDS = 30 * 24 * 60 * 60
+export const WIDE_GRANT_TARGETS = 5
+
+// Why the module would refuse this grant if it were executed now.
+export const grantRejections = (
+  grant: SessionKeyGrant,
+  call: { wallet: string; value: string },
+  nowSeconds: number
+): string[] => {
+  const reasons: string[] = []
+  if (call.value !== '' && call.value !== '0') reasons.push('It sends native value, which the module does not accept.')
+  if (same(grant.key, ZERO_ADDRESS)) reasons.push('The key is the zero address.')
+  if (grant.validUntil <= nowSeconds) reasons.push('Its time window has already ended.')
+  if (grant.validAfter >= grant.validUntil) reasons.push('Its time window ends before it starts.')
+  if (grant.targets.length === 0) reasons.push('It names no target.')
+  if (grant.targets.some((t) => same(t, ZERO_ADDRESS))) reasons.push('It targets the zero address.')
+  if (grant.targets.some((t) => same(t, call.wallet))) reasons.push('It targets the wallet itself.')
+  if (grant.targets.some((t) => same(t, SESSION_KEY_MODULE_ADDRESS))) reasons.push('It targets the session-key module.')
+  return reasons
+}
+
+// What makes a grant unusually wide. `walletBalance` (wei) is left out while
+// unknown.
+export const grantBreadth = (grant: SessionKeyGrant, nowSeconds: number, walletBalance?: bigint): string[] => {
+  const notes: string[] = []
+  if (grant.selectors.length === 0) notes.push('The key may call any function on its targets.')
+  const tokenMoving = TOKEN_MOVING_SELECTORS.filter((t) => grant.selectors.some((s) => same(s, t.selector)))
+  if (tokenMoving.length > 0)
+    notes.push(
+      `The allowed functions include ${tokenMoving.map((t) => t.label.split('(')[0]).join(', ')}: on a token target that moves or unlocks the wallet's tokens with no cap.`
+    )
+  if (grant.validUntil - (grant.validAfter || nowSeconds) > WIDE_GRANT_SECONDS)
+    notes.push('The key stays valid for more than 30 days.')
+  if (grant.targets.length > WIDE_GRANT_TARGETS) notes.push(`The key may call ${grant.targets.length} contracts.`)
+  if (walletBalance != null && walletBalance > 0n && grant.ethBudget >= walletBalance)
+    notes.push("The budget covers the wallet's whole current native balance.")
+  return notes
 }

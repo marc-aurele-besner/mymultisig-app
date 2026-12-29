@@ -1,0 +1,91 @@
+import { SESSION_KEY_MODULE_ADDRESS } from '../constants/abi/sessionKeyModule'
+import { decodeSessionKeyGrant, encodeGrantSessionKey, grantBreadth, grantRejections } from './sessionKeys'
+import { encodeUserOpCallData } from './userOp'
+import { decodeUserOpSessionKeyGrant } from './userOpSessionKeyGrant'
+
+const WALLET = '0x1111111111111111111111111111111111111111'
+const OTHER = '0x2222222222222222222222222222222222222222'
+const TARGET = '0x3333333333333333333333333333333333333333'
+const KEY = '0x4444444444444444444444444444444444444444'
+const NOW = 1_800_000_000
+
+const data = encodeGrantSessionKey({
+  key: KEY,
+  validAfter: 0,
+  validUntil: NOW + 3600,
+  ethBudgetWei: '1000',
+  targets: [TARGET],
+  selectors: ['0xa9059cbb']
+})
+const call = { to: SESSION_KEY_MODULE_ADDRESS as string, data: data as string }
+
+describe('decodeSessionKeyGrant', () => {
+  it('decodes a grant to the module', () => {
+    expect(decodeSessionKeyGrant(call)).toEqual({
+      key: KEY,
+      validAfter: 0,
+      validUntil: NOW + 3600,
+      ethBudget: 1000n,
+      targets: [TARGET],
+      selectors: ['0xa9059cbb']
+    })
+    expect(decodeSessionKeyGrant({ to: call.to.toLowerCase(), data: call.data })).not.toBeNull()
+  })
+
+  it('claims nothing for another target with the same selector', () => {
+    expect(decodeSessionKeyGrant({ ...call, to: OTHER })).toBeNull()
+    // The superseded module deployment.
+    expect(decodeSessionKeyGrant({ ...call, to: '0xB0983D6b5585AB735D4d46c6E1b3F2Ae8633ca85' })).toBeNull()
+  })
+
+  it('claims nothing for malformed calldata', () => {
+    for (const bad of [
+      '0x',
+      data.slice(0, 10),
+      data.slice(0, -64),
+      `${data}00`,
+      // Dirty padding above the key address.
+      `${data.slice(0, 10)}f${data.slice(11)}`,
+      '0xdeadbeef',
+      'not hex'
+    ]) {
+      expect(decodeSessionKeyGrant({ ...call, data: bad })).toBeNull()
+    }
+  })
+
+  it('claims nothing for a DELEGATECALL', () => {
+    expect(decodeSessionKeyGrant({ ...call, operation: '1' })).toBeNull()
+  })
+})
+
+describe('decodeUserOpSessionKeyGrant', () => {
+  const request = { to: SESSION_KEY_MODULE_ADDRESS, data, value: '0', txnGas: '1', signatures: '' }
+  const json = (to: `0x${string}`) =>
+    ({ callData: encodeUserOpCallData({ wallet: WALLET, to, value: 0n, data }) }) as never
+
+  it('requires the stored UserOp to make the same call', () => {
+    const same = { ...request, userOpJson: json(SESSION_KEY_MODULE_ADDRESS) }
+    expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: same })).not.toBeNull()
+    const differs = { ...request, userOpJson: json(OTHER) }
+    expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: differs })).toBeNull()
+  })
+})
+
+describe('grant warnings', () => {
+  const grant = decodeSessionKeyGrant(call)!
+  const wallet = { wallet: WALLET, value: '0' }
+
+  it('accepts a live, narrow grant', () => {
+    expect(grantRejections(grant, wallet, NOW)).toEqual([])
+  })
+
+  it('flags an expired window', () => {
+    expect(grantRejections(grant, wallet, NOW + 3600)).toHaveLength(1)
+  })
+
+  it('flags what makes a grant wide', () => {
+    expect(grantBreadth(grant, NOW, 10_000n)).toHaveLength(1) // transfer is allowed
+    const wide = { ...grant, selectors: [], validUntil: NOW + 90 * 86400, targets: Array(6).fill(TARGET) }
+    expect(grantBreadth(wide, NOW, 1000n)).toHaveLength(4)
+  })
+})
