@@ -10,6 +10,7 @@ import useMyMultiSigCreated from '../../hooks/useMyMultiSigCreated'
 import { MultiSigConstructorArgs } from '../../models/MultiSigs'
 import { extractMyMultiSigCreated } from '../../utils/multiSigCreated'
 import { verifyContract } from '../../utils/api'
+import { callFailureReason } from '../../utils/waitForCall'
 
 interface ConfirmationCardProps {
   hash: `0x${string}`
@@ -89,7 +90,7 @@ const ConfirmationWithEventDetailCard: React.FC<ConfirmationDetailProps> = ({
 }
 
 const ConfirmationCard: React.FC<ConfirmationCardProps> = ({ hash, multiSigFactoryAddress, constructorArgs }) => {
-  const { data: receipt, error, isLoading, isSuccess } = useConfirmation(hash)
+  const { data: receipt, failure, isUnknown, isLoading, isSuccess } = useConfirmation(hash)
   const addressFromReceipt =
     receipt != null ? (extractMyMultiSigCreated(receipt.logs)?.args.contractAddress ?? null) : null
 
@@ -100,7 +101,17 @@ const ConfirmationCard: React.FC<ConfirmationCardProps> = ({ hash, multiSigFacto
           <LoadingDots label='Waiting for the deployment to confirm...' />
         </div>
       )}
-      {error && <p className='text-sm font-semibold text-destructive'>Error: {error.message}</p>}
+      {failure && (
+        <p role='alert' className='text-sm font-semibold text-destructive'>
+          Your multisig was not deployed. {callFailureReason[failure]}
+        </p>
+      )}
+      {isUnknown && (
+        <p role='alert' className='break-words text-sm font-semibold text-amber-700 dark:text-amber-300'>
+          The result of the deployment is unknown. Check transaction {hash} in your wallet or block explorer before
+          creating the wallet again.
+        </p>
+      )}
       {isSuccess && (
         <Fragment>
           <div className='flex items-center gap-2'>

@@ -28,7 +28,7 @@ const FundMultiSigModal: React.FC<FundMultiSigModalProps> = ({ multiSigAddress, 
   const [assetType, setAssetType] = useState<AssetType>('native')
   const [tokenAddress, setTokenAddress] = useState('')
   const [amount, setAmount] = useState('')
-  const { fundNative, fundToken, hash, isFinal, isPending, reset } = useFundMultiSig(multiSigAddress)
+  const { fundNative, fundToken, hash, isFinal, isUnknown, isPending, reset } = useFundMultiSig(multiSigAddress)
 
   const { data: nativeBalance } = useBalance({ address, chainId: chain?.id, query: { enabled: !!address } })
 
@@ -210,12 +210,21 @@ const FundMultiSigModal: React.FC<FundMultiSigModalProps> = ({ multiSigAddress, 
                 <Button size='lg' disabled={!canSend} onClick={send} className='w-full'>
                   {isPending
                     ? 'Confirm in your wallet…'
-                    : hash != null
-                      ? 'Waiting for confirmation…'
+                    : isUnknown
+                      ? 'Result unknown'
+                      : hash != null
+                        ? 'Waiting for confirmation…'
                       : symbol != null && parsedAmount != null
-                        ? `Send ${amount.trim()} ${symbol}`
-                        : 'Send funds'}
+                          ? `Send ${amount.trim()} ${symbol}`
+                          : 'Send funds'}
                 </Button>
+              )}
+
+              {isUnknown && hash && (
+                <p role='alert' className='break-words text-sm text-amber-700 dark:text-amber-300'>
+                  The result of this deposit is unknown. Check transaction {hash} in your wallet or block explorer
+                  before sending again.
+                </p>
               )}
             </div>
           )}

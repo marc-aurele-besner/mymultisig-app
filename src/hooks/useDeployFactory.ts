@@ -10,6 +10,7 @@ import {
   FactoryDeployError,
   deployFactoryContracts
 } from '../utils/factoryDeploy'
+import { callFailureReason, waitForCall } from '../utils/waitForCall'
 
 export const DEPLOY_STEP_LABELS = FACTORY_DEPLOYMENT_PLAN.map((step) => `Deploy ${step.name}`)
 
@@ -38,12 +39,16 @@ const useDeployFactory = (chainId: number, chainName: string) => {
           send: async ({ name, data }) => {
             const txHash = await sendTransactionAsync({ chainId, to: CREATE2_PROXY, data })
             setHash(txHash)
-            const receipt = await publicClient.waitForTransactionReceipt({
-              hash: txHash,
-              confirmations: 1,
-              timeout: 120_000
-            })
-            if (receipt.status !== 'success') throw new FactoryDeployError(`The ${name} deployment reverted.`)
+            const result = await waitForCall(publicClient, txHash, 120_000)
+            if (result.outcome === 'unknown')
+              throw new FactoryDeployError(
+                `The result of the ${name} deployment is unknown. Check transaction ${txHash} in your wallet or block explorer, then run the deployment again: contracts already deployed are skipped.`
+              )
+            if (result.outcome === 'reverted') throw new FactoryDeployError(`The ${name} deployment reverted.`)
+            if (result.outcome !== 'success')
+              throw new FactoryDeployError(`The ${name} deployment did not run. ${callFailureReason[result.outcome]}`)
+            // A speed-up mines under a new hash.
+            setHash(result.receipt.transactionHash)
           },
           readFactoryDeployers: async (address) =>
             (await Promise.all(
