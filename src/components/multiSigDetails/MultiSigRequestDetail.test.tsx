@@ -15,6 +15,7 @@ import {
   encodeFunctionResult,
   multicall3Abi,
   type Abi,
+  type AbiEvent,
   type Hex
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -46,6 +47,8 @@ type Chain = {
   replacement?: 'speed-up' | 'cancel'
   receiptDown?: boolean
   probeDown?: boolean
+  // The mined execution's inner call failed.
+  callFails?: boolean
 }
 
 let restoreDom: () => void
@@ -104,27 +107,36 @@ const receipt = (chain: Chain, hash: Hex) => ({
   logsBloom: '0x',
   contractAddress: null,
   // A revert or a cancel emits nothing.
-  logs: chain.reverts || chain.replacement === 'cancel' ? [] : [
-    {
+  logs: chain.reverts || chain.replacement === 'cancel' ? [] : outcomeLogs(chain, hash)
+})
+
+// An Extended wallet emits every outcome twice: the base event, then its *Op
+// twin, which adds the operation.
+const outcomeLogs = (chain: Chain, hash: Hex) => {
+  const events = chain.callFails ? ['TxFailure', 'TxFailureOp'] : ['TransactionExecuted', 'TransactionExecutedOp']
+  return events.map((eventName, logIndex) => {
+    const event = abi.find((item) => item.type === 'event' && item.name === eventName) as AbiEvent
+    const values: Record<string, unknown> = { data: '0x', txnGas: 35000n, txnNonce: chain.nonce, operation: 0, reason: '0x' }
+    const inData = event.inputs.filter((input) => !input.indexed)
+    return {
       address: WALLET,
       topics: encodeEventTopics({
-        abi,
-        eventName: 'TransactionExecuted',
+        abi: [event],
         args: { sender: owner.address, to: owner.address, value: 1n }
       }),
       data: encodeAbiParameters(
-        [{ type: 'bytes' }, { type: 'uint256' }, { type: 'uint256' }],
-        ['0x', 35000n, chain.nonce]
+        inData,
+        inData.map((input) => values[input.name!])
       ),
       blockHash: `0x${word(1)}`,
       blockNumber: '0x1',
       transactionHash: hash,
       transactionIndex: '0x0',
-      logIndex: '0x0',
+      logIndex: `0x${logIndex}`,
       removed: false
     }
-  ]
-})
+  })
+}
 
 // What the wallet holds under the sender's nonce: what was sent, or after a
 // replacement, what took its place.
@@ -397,6 +409,26 @@ describe('a sent execution that did not run', () => {
       await until(() => click(page.container, 'Try again'), '"Try again"', page.text)
       await until(() => chain.sent.length === 2, 'the second transaction')
       await until(() => !page.text().includes(message), 'the message to go')
+      page.close()
+    })
+  }
+})
+
+// The server cascades once per executed PATCH.
+describe('a mined execution', () => {
+  const outcomes = [
+    ['succeeded', false],
+    ['failed', true]
+  ] as const
+
+  for (const [what, callFails] of outcomes) {
+    it(`is recorded once when it ${what}`, async () => {
+      const chain = fresh({ callFails })
+      const page = await sendExecution(chain)
+      chain.mined = true
+      await until(() => recorded(page.patches).length > 0, 'the request to be marked executed', page.text)
+      await settle()
+      expect(recorded(page.patches).map((p) => p.isSuccessful)).toEqual([!callFails])
       page.close()
     })
   }
