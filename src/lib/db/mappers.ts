@@ -22,11 +22,18 @@ import type {
 // TS), so these are essentially identity functions that drop server-only
 // fields (e.g. createdAt) and tighten JSONB shapes to the model types.
 
+// Rows reset before the reset cleared the combined blob still store it. With no
+// signatures left the blob is stale, so it is never served or executed.
+function requestArgs(row: MultisigRequestRow): MultiSigExecTransactionArgs {
+  const args = row.request as unknown as MultiSigExecTransactionArgs
+  return row.signatures.length === 0 && args.signatures ? { ...args, signatures: '' } : args
+}
+
 export function rowToMultiSigRequest(row: MultisigRequestRow): MultiSigTransactionRequest {
   return {
     id: row.id,
     multiSigAddress: row.multiSigAddress as `0x${string}`,
-    request: row.request as unknown as MultiSigExecTransactionArgs,
+    request: requestArgs(row),
     description: row.description,
     submitter: row.submitter as `0x${string}`,
     signatures: row.signatures,

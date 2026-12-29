@@ -99,10 +99,11 @@ export const keepSignatureBlob = (
   patch: Record<string, unknown>
 ): Record<string, unknown> => {
   const stored = (existing.request ?? {}) as Record<string, unknown>
-  if (patch.request == null || typeof patch.request !== 'object') return stored
+  const isReset = Array.isArray(patch.signatures) && patch.signatures.length === 0
+  if (patch.request == null || typeof patch.request !== 'object')
+    return isReset ? { ...stored, signatures: '' } : stored
   const changed = patch.request as Record<string, unknown>
   const next: Record<string, unknown> = { ...stored, ...changed }
-  const isReset = Array.isArray(patch.signatures) && patch.signatures.length === 0
   if (isReset) return { ...next, signatures: blobOf(changed) }
   if (blobOf(changed) === '' && blobOf(stored) !== '') return { ...next, signatures: blobOf(stored) }
   return next

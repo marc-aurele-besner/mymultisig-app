@@ -48,6 +48,11 @@ export type CascadeSource = {
 
 const DIGITS = /^\d+$/
 
+// The stored `request` JSON with the combined signature blob emptied. A write
+// that clears the signature columns must clear it too: the signatures in the
+// blob stay valid on-chain while the nonce has not moved.
+export const requestWithoutBlob = (): SQL => sql`${multisigRequests.request} || '{"signatures":""}'::jsonb`
+
 // txn_nonce as a number, or NULL when unpinned (or not a plain integer).
 export const pinnedNonceNumeric = (): SQL =>
   sql`(CASE WHEN ${multisigRequests.txnNonce} ~ '^[0-9]+$' THEN (${multisigRequests.txnNonce})::numeric END)`
@@ -88,6 +93,7 @@ export const cascadeInvalidate = async (
   const cancelled = await db
     .update(multisigRequests)
     .set({
+      request: requestWithoutBlob(),
       signatures: [],
       ownerSigners: [],
       isActive: false,

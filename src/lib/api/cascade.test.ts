@@ -2,7 +2,7 @@ jest.mock('../db/neon', () => ({ getDb: () => ({}) }))
 
 import { PgDialect } from 'drizzle-orm/pg-core'
 
-import { cascadePredicate, triggerFromState } from './cascade'
+import { cascadePredicate, requestWithoutBlob, triggerFromState } from './cascade'
 
 const dialect = new PgDialect()
 const render = (...args: Parameters<typeof cascadePredicate>) => dialect.sqlToQuery(cascadePredicate(...args))
@@ -35,6 +35,14 @@ describe('cascadePredicate', () => {
   it('treats a non-numeric stored nonce as unpinned', () => {
     const { sql } = render(source('abc'), 'reset', '4')
     expect(sql).toContain('"txn_nonce" is null')
+  })
+})
+
+describe('requestWithoutBlob', () => {
+  it('empties the combined blob and keeps the rest of the request', () => {
+    const { sql, params } = dialect.sqlToQuery(requestWithoutBlob())
+    expect(sql).toBe('"multisig_requests"."request" || \'{"signatures":""}\'::jsonb')
+    expect(params).toEqual([])
   })
 })
 
