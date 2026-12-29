@@ -442,3 +442,38 @@ describe('a request whose schedule is live on chain', () => {
     expect(json.cascade.cancelledIds).toEqual(['other', 'scheduled'])
   })
 })
+
+// A stored call that cannot be hashed cannot have been scheduled. It must not
+// take the other rows of the wallet down with it.
+describe('a request whose stored call cannot be hashed', () => {
+  const unhashable: [string, Partial<MultiSigExecTransactionArgs>][] = [
+    ['an invalid address', { to: '0x1234' as Hex }],
+    ['missing data', { data: undefined }],
+    ['invalid data', { data: 1 as unknown as Hex }],
+    ['a pinned nonce too large to sign', { txnNonce: String(2n ** 96n) }],
+    ['a pinned nonce that is no number', { txnNonce: 'next' }]
+  ]
+  for (const [what, extra] of unhashable) {
+    const withRows = () => {
+      rows.push(row('bad', args(OWNER, extra)), row('scheduled', args(WALLET, { scheduledNonce: '2' })))
+      chain.receipt = { txnNonce: 4n }
+      chain.schedules.set(hashAt(rows[3]!.request, 2n), 100n)
+    }
+
+    it(`leaves the other rows to the usual rule (${what})`, async () => {
+      withRows()
+      const { json } = await executed('run')
+      expect(json.cascade.cancelledIds).toEqual(['other', 'bad'])
+      expect(state().scheduled).toBe('kept')
+      expect(rows[3]!.signatures).toEqual(['0x1234'])
+    })
+
+    it(`keeps every row while the schedules cannot be read (${what})`, async () => {
+      withRows()
+      chain.schedulesDown = true
+      const { json } = await executed('run')
+      expect(json.cascade.cancelledIds).toEqual([])
+      expect(state()).toEqual({ run: 'kept', other: 'kept', bad: 'kept', scheduled: 'kept' })
+    })
+  }
+})

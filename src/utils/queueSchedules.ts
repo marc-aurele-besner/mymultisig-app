@@ -65,8 +65,8 @@ const readyAtLoader = (client: PublicClient, wallet: `0x${string}`) => {
 
 // Schedules by request id: live ones, and those already run
 // (readyAt === SCHEDULE_EXECUTED_SENTINEL). One past its deadline can never
-// run and is left out, as is a row of another chain. Throws when the chain
-// cannot be read.
+// run and is left out, as is a row of another chain or one whose call cannot be
+// hashed. Throws when the chain cannot be read.
 export const readSchedules = async (
   client: PublicClient,
   chainId: number,
@@ -107,10 +107,20 @@ export const readSchedules = async (
         version: String(version!.result),
         args
       })
+      const currentNonce = BigInt(nonce!.result as bigint)
+      let pinned: bigint | undefined
+      try {
+        pinned = args.txnNonce != null && args.txnNonce !== '' ? BigInt(args.txnNonce) : undefined
+        hashAt(pinned ?? currentNonce)
+      } catch {
+        // A call that cannot be hashed cannot have been scheduled. Only this
+        // row is skipped: chain reads below stay outside the catch.
+        return null
+      }
       const found = await findSchedule({
-        pinned: args.txnNonce != null && args.txnNonce !== '' ? BigInt(args.txnNonce) : undefined,
+        pinned,
         recorded: args.scheduledNonce,
-        currentNonce: BigInt(nonce!.result as bigint),
+        currentNonce,
         // With the timelock off, nothing new can have been scheduled.
         depth: BigInt(delay!.result as bigint) > 0n ? WALK_DEPTH : 0n,
         hashAt,
