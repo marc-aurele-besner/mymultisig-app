@@ -70,7 +70,7 @@ const signed = async (
     ...overrides
   }) as MultiSigTransactionRequest
 
-type Chain = { nonce: bigint; readyAt: Map<Hex, bigint>; down?: boolean }
+type Chain = { nonce: bigint; readyAt: Map<Hex, bigint>; down?: boolean; probe?: 'down' | 'simple' }
 
 // scheduleTransaction: keyed by the hash at the current nonce, which it consumes.
 const schedule = (chain: Chain, args: MultiSigTransactionRequest['request'], readyAt = 100n) => {
@@ -115,6 +115,19 @@ const openBrowser = async (chain: Chain) => {
           functionName: 'scheduledReadyAt',
           args: [`0x${'0'.repeat(64)}`]
         }).slice(0, 10))
+        const probe = encodeFunctionData({ abi, functionName: 'allowOnlyOwnerRequest' })
+        if (chain.probe === 'down' && data.includes(probe.slice(2))) throw new Error('rpc down')
+        if (chain.probe === 'simple' && calls != null && data.includes(probe.slice(2)))
+          // A simple wallet has no such function: that call alone reverts.
+          return encodeFunctionResult({
+            abi: multicall3Abi,
+            functionName: 'aggregate3',
+            result: calls.map((c) =>
+              c.callData === probe
+                ? { success: false, returnData: '0x' as Hex }
+                : { success: true, returnData: answer(chain, c.callData) }
+            )
+          })
         if (calls == null) {
           if (lookup(data)) throw new Error('rpc down')
           return answer(chain, data)
@@ -381,5 +394,30 @@ describe('other requests', () => {
     schedule(chain, first.request)
     expect((await look(chain, first)).status).toBe('scheduled')
     expect((await look(chain, queued)).status).toBe('none')
+  })
+})
+
+describe('the wallet type probe', () => {
+  const lookFor = async (probe: Chain['probe']) =>
+    look({ nonce: 3n, readyAt: new Map(), probe }, await signed('a', transfer('1'), 3n))
+
+  it('is a failed lookup, not an absent one, when it cannot be read', async () => {
+    expect((await lookFor('down')).status).toBe('failed')
+  })
+
+  it('is a running lookup until it has answered', async () => {
+    const browser = await openBrowser({ nonce: 3n, readyAt: new Map() })
+    const request = await signed('a', transfer('1'), 3n)
+    let first: string | undefined
+    await browser.load(() => {
+      const found = useRequestSchedule(WALLET, request)
+      first ??= found.status
+      return found
+    })
+    expect(first).toBe('checking')
+  })
+
+  it('has nothing to look up on a wallet known to be simple', async () => {
+    expect((await lookFor('simple')).status).toBe('off')
   })
 })
