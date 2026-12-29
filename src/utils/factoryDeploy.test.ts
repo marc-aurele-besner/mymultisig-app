@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getContractAddress, size, slice, type Address, type Hex } from 'viem'
+import { getContractAddress, size, slice, toHex, type Address, type Hex } from 'viem'
 
 import artifacts from '../constants/factoryDeployArtifacts.json'
 // Addresses computed by mymultisig-contract's own scripts/lib/create2.ts.
@@ -8,6 +8,7 @@ import {
   CREATE2_PROXY,
   FACTORY_CONTRACT_NAMES,
   FACTORY_DEPLOYMENT_PLAN,
+  OPCODE_PROBE,
   PREDICTED_FACTORY_ADDRESS,
   deployFactoryContracts,
   type FactoryDeploymentStep
@@ -26,6 +27,7 @@ const fakeChain = (proxyCode: Hex | undefined = artifacts.create2.proxyRuntimeCo
     sent,
     failOn: undefined as string | undefined,
     getCode: async (address: Address) => code.get(address),
+    call: async (_data: Hex): Promise<Hex | undefined> => toHex(42, { size: 32 }),
     send: async ({ name, data }: FactoryDeploymentStep) => {
       if (name === chain.failOn) throw new Error('User rejected the request')
       sent.push(name)
@@ -111,5 +113,58 @@ describe('factory CREATE2 deployment', () => {
     const chain = fakeChain()
     chain.readFactoryDeployers = async () => [simple, advanced, extended]
     await expect(deployFactoryContracts(chain)).rejects.toThrow('does not point at the expected deployers')
+  })
+})
+
+describe('opcode preflight', () => {
+  // viem wraps the node's words in `details`, a few causes down.
+  const nodeError = (details: string) => new Error('Missing or invalid parameters.', { cause: { details } })
+
+  it('deploys when the probe returns its value', async () => {
+    const chain = fakeChain()
+    const calls: Hex[] = []
+    chain.call = async (data) => {
+      calls.push(data)
+      expect(chain.sent).toEqual([])
+      return toHex(42, { size: 32 })
+    }
+    await expect(deployFactoryContracts(chain)).resolves.toBe(factory)
+    expect(calls).toEqual([OPCODE_PROBE])
+  })
+
+  it.each([
+    'invalid opcode: TSTORE',
+    'invalid opcode: opcode 0x5d not defined',
+    'EVM error: NotActivated',
+    'EVM error: OpcodeNotFound',
+    'Bad instruction'
+  ])('sends nothing when the node answers "%s"', async (details) => {
+    const chain = fakeChain()
+    chain.call = async () => {
+      throw nodeError(details)
+    }
+    await expect(deployFactoryContracts(chain)).rejects.toMatchObject({
+      chainSupport: 'unsupported',
+      message: expect.stringContaining('Nothing was sent')
+    })
+    expect(chain.sent).toEqual([])
+  })
+
+  it.each([
+    ['an RPC error', () => Promise.reject(new Error('HTTP request failed.'))],
+    ['a revert', () => Promise.reject(nodeError('execution reverted'))],
+    ['an empty answer', () => Promise.resolve(undefined)]
+  ])('could not tell after %s, and a retry can succeed', async (_label, answer) => {
+    const chain = fakeChain()
+    const working = chain.call
+    chain.call = answer
+    await expect(deployFactoryContracts(chain)).rejects.toMatchObject({
+      chainSupport: 'unknown',
+      message: expect.stringContaining('Try again')
+    })
+    expect(chain.sent).toEqual([])
+
+    chain.call = working
+    await expect(deployFactoryContracts(chain)).resolves.toBe(factory)
   })
 })

@@ -14,7 +14,11 @@ import NetworkIcon from '../icons/NetworkIcon'
 import contractConstants from 'mymultisig-contract/constants'
 import useDeployFactory, { DEPLOY_STEP_LABELS } from '../../hooks/useDeployFactory'
 import deployArtifacts from '../../constants/factoryDeployArtifacts.json'
-import { FACTORY_DEPLOYMENT_PLAN, PREDICTED_FACTORY_ADDRESS } from '../../utils/factoryDeploy'
+import {
+  FACTORY_DEPLOYMENT_PLAN,
+  PREDICTED_FACTORY_ADDRESS,
+  type FactoryDeployError
+} from '../../utils/factoryDeploy'
 import AddressRow from '../common/AddressRow'
 import useMultiSigs from '../../states/multiSigs'
 import { persistFactory } from '../../utils/accountSync'
@@ -44,6 +48,7 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
   const { saveMultiSigFactory } = useMultiSigs()
   const queryClient = useQueryClient()
 
+  const chainSupport = error?.name === 'FactoryDeployError' ? (error as FactoryDeployError).chainSupport : undefined
   const onCorrectChain = currentChainId === chain.id
   const explorerUrl = chain.blockExplorers?.default?.url
 
@@ -158,12 +163,23 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
                   {isSwitching ? 'Switching…' : `Switch to ${chain.name}`}
                 </Button>
               ) : (
-                <Button size="lg" disabled={isRunning} onClick={deploy} className="w-full">
+                <Button
+                  size="lg"
+                  disabled={isRunning || chainSupport === 'unsupported'}
+                  onClick={deploy}
+                  className="w-full"
+                >
                   {isRunning
-                    ? isPending
-                      ? `Confirm in your wallet… (${step}/${totalSteps})`
-                      : `${DEPLOY_STEP_LABELS[Math.max(step - 1, 0)]}… (${step}/${totalSteps})`
-                    : 'Deploy the factory'}
+                    ? step === 0
+                      ? `Checking ${chain.name}…`
+                      : isPending
+                        ? `Confirm in your wallet… (${step}/${totalSteps})`
+                        : `${DEPLOY_STEP_LABELS[step - 1]}… (${step}/${totalSteps})`
+                    : chainSupport === 'unsupported'
+                      ? `Cannot deploy on ${chain.name}`
+                      : chainSupport === 'unknown'
+                        ? 'Try again'
+                        : 'Deploy the factory'}
                 </Button>
               )}
               <p className="text-xs leading-relaxed text-muted-foreground">
