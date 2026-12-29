@@ -17,7 +17,8 @@ export interface InboxSectionProps {
 const ACTION = {
   sign: { label: 'Review & sign', icon: PenLineIcon },
   execute: { label: 'Review & execute', icon: PlayIcon },
-  waiting: { label: 'Open', icon: null }
+  waiting: { label: 'Open', icon: null },
+  scheduled: { label: 'Open', icon: null }
 } as const
 
 // One group of the inbox ("Needs your signature", ...). Each row opens the
@@ -41,7 +42,7 @@ const InboxSection: React.FC<InboxSectionProps> = ({ title, items, emptyText }) 
         <p className='px-5 py-4 text-sm text-muted-foreground'>{emptyText}</p>
       ) : (
         <ul className='divide-y divide-border'>
-          {items.map(({ request, wallet, status }) => {
+          {items.map(({ request, wallet, status, scheduleText }) => {
             const action = ACTION[status]
             const signed = Math.min(signatureCount(request), wallet.threshold)
             const submitted = formatRequestDate(request.dateSubmitted)
@@ -69,6 +70,7 @@ const InboxSection: React.FC<InboxSectionProps> = ({ title, items, emptyText }) 
                       {wallet.threshold === 1 ? '' : 's'} collected
                       {submitted != null && ` — submitted ${submitted}`}
                     </span>
+                    {scheduleText != null && <span className='text-xs font-semibold text-primary'>{scheduleText}</span>}
                   </span>
                   <span className='flex w-16 shrink-0 gap-1' aria-hidden>
                     {Array.from({ length: wallet.threshold }, (_, i) => (
@@ -78,7 +80,7 @@ const InboxSection: React.FC<InboxSectionProps> = ({ title, items, emptyText }) 
                   <span
                     className={cn(
                       'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold',
-                      status === 'waiting'
+                      action.icon == null
                         ? 'border border-border text-foreground'
                         : 'bg-primary text-primary-foreground'
                     )}

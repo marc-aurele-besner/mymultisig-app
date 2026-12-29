@@ -55,6 +55,7 @@ const Inbox: React.FC = () => {
   const toSign = items.filter((i) => i.status === 'sign')
   const toExecute = items.filter((i) => i.status === 'execute')
   const waiting = items.filter((i) => i.status === 'waiting')
+  const timelocked = items.filter((i) => i.status === 'scheduled')
   const needsYou = toSign.length + toExecute.length
 
   if (wallets.length === 0) {
@@ -167,6 +168,7 @@ const Inbox: React.FC = () => {
                 items={toExecute}
                 emptyText='No request has reached its threshold yet.'
               />
+              {timelocked.length > 0 && <InboxSection title='In the timelock' items={timelocked} emptyText='' />}
               <InboxSection
                 title='Waiting on other owners'
                 items={waiting}

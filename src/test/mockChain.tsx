@@ -52,7 +52,7 @@ export type MockChain = {
   fate: Fate
   sent: Call[]
   // Answers eth_call by target-independent selector.
-  reads: Map<string, () => Hex>
+  reads: Map<string, (data: Hex) => Hex>
   code: Map<string, Hex>
   logs: unknown[]
   // Runs when the transaction (or its speed-up) is mined successfully.
@@ -139,11 +139,11 @@ export const installMockChain = () => {
         functionName: 'aggregate3',
         result: calls.map(({ callData }) => {
           const read = chain.reads.get(callData.slice(0, 10))
-          return read ? { success: true, returnData: read() } : { success: false, returnData: '0x' as Hex }
+          return read ? { success: true, returnData: read(callData) } : { success: false, returnData: '0x' as Hex }
         })
       })
     }
-    return chain.reads.get(data.slice(0, 10))?.() ?? '0x'
+    return chain.reads.get(data.slice(0, 10))?.(data) ?? '0x'
   }
 
   const rpc = (method: string, params: any[]): unknown => {

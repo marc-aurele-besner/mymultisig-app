@@ -28,7 +28,12 @@ interface PaletteEntry extends Searchable {
   onSelect: () => void
 }
 
-const STATUS_HINT = { sign: 'needs your signature', execute: 'ready to execute', waiting: 'waiting on others' } as const
+const STATUS_HINT = {
+  sign: 'needs your signature',
+  execute: 'ready to execute',
+  waiting: 'waiting on others',
+  scheduled: 'in the timelock'
+} as const
 
 // Words for a wallet section that are not in its label.
 const SECTION_KEYWORDS: Record<string, string[]> = {
