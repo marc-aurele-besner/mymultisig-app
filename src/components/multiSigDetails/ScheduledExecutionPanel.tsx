@@ -6,6 +6,8 @@ import useScheduledTransaction, { type RequestSchedule } from '../../hooks/useSc
 import useCancelSchedule from '../../hooks/useCancelSchedule'
 import { SCHEDULE_EXECUTED_SENTINEL } from '../../utils/scheduleLookup'
 import useWalletType from '../../hooks/useWalletType'
+import { transactionFailureMessage } from '../../hooks/useFinalizeTransaction'
+import WalletActionNotice from '../buttons/WalletActionNotice'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 
 interface ScheduledExecutionPanelProps {
@@ -45,9 +47,18 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
   const isScheduled =
     (status === 'scheduled' || isUnconfirmed) && readyAt != null && readyAt !== SCHEDULE_EXECUTED_SENTINEL
   const isExecutedViaSchedule = status === 'executed'
+  // A hash is out and nothing says it did not run.
+  const scheduleSent = schedule.isSuccess && schedule.failure == null
+  const executionSent = executeScheduled.isSuccess && executeScheduled.failure == null
+  // What became of a transaction sent from here has to stay readable.
+  const hasOutcome = [schedule, executeScheduled].some((tx) => tx.isError || tx.failure != null || tx.receiptUnread)
   if (walletType !== 'extended' || status === 'off') return null
-  if (!timelockEnabled && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
-  if (expired && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
+  if (!hasOutcome && !timelockEnabled && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
+  if (!hasOutcome && expired && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
+
+  // The panel can outlast these to report a failure, but the wallet would
+  // refuse another schedule.
+  const canSchedule = timelockEnabled && !expired
 
   const nowSeconds = BigInt(Math.floor(Date.now() / 1000))
   const isReady = isScheduled && readyAt <= nowSeconds
@@ -61,7 +72,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
         <p className='text-sm text-muted-foreground'>
           This wallet enforces a {timelockDelay != null ? formatDelay(timelockDelay) : ''} timelock on sensitive calls
           (privileged self-calls and large transfers).{' '}
-          {isScheduled || isExecutedViaSchedule || isUnconfirmed
+          {expired || isScheduled || isExecutedViaSchedule || isUnconfirmed
             ? ''
             : looksSensitive
               ? 'This request looks sensitive: a direct execution will revert — schedule it instead.'
@@ -92,22 +103,30 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
           </Button>
         </div>
       ) : !isScheduled ? (
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            variant='outline'
-            disabled={
-              blocked || scheduled.isStale || !thresholdReached || !ready || schedule.isPending || schedule.isSuccess
-            }
-            onClick={() => void sendSchedule()}
-          >
-            {schedule.isPending ? 'Confirm in your wallet...' : 'Schedule with collected signatures'}
-          </Button>
-          {!thresholdReached && (
-            <span className='text-xs text-muted-foreground'>
-              Scheduling consumes the same {`owner signatures`} as a direct execution — reach the threshold first.
-            </span>
-          )}
-        </div>
+        canSchedule && (
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              variant='outline'
+              disabled={blocked || scheduled.isStale || !thresholdReached || !ready || schedule.isPending || scheduleSent}
+              onClick={() => {
+                // Clear the previous attempt's notice before prompting the wallet again.
+                if (schedule.isError || schedule.failure != null) schedule.reset()
+                void sendSchedule()
+              }}
+            >
+              {schedule.isPending
+                ? 'Confirm in your wallet...'
+                : schedule.isError || schedule.failure != null
+                  ? 'Try again'
+                  : 'Schedule with collected signatures'}
+            </Button>
+            {!thresholdReached && (
+              <span className='text-xs text-muted-foreground'>
+                Scheduling consumes the same {`owner signatures`} as a direct execution — reach the threshold first.
+              </span>
+            )}
+          </div>
+        )
       ) : (
         <div className='flex flex-wrap items-center gap-2'>
           <span className={`text-sm font-semibold ${isReady ? 'text-primary' : 'text-foreground'}`}>
@@ -119,10 +138,17 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
           </span>
           {isReady && (
             <Button
-              disabled={blocked || executeScheduled.isPending || executeScheduled.isSuccess}
-              onClick={() => executeScheduled.writeContract()}
+              disabled={blocked || executeScheduled.isPending || executionSent}
+              onClick={() => {
+                if (executeScheduled.isError || executeScheduled.failure != null) executeScheduled.reset()
+                executeScheduled.writeContract()
+              }}
             >
-              {executeScheduled.isPending ? 'Confirm in your wallet...' : 'Execute scheduled request'}
+              {executeScheduled.isPending
+                ? 'Confirm in your wallet...'
+                : executeScheduled.isError || executeScheduled.failure != null
+                  ? 'Try again'
+                  : 'Execute scheduled request'}
             </Button>
           )}
           {cancellation.requestId != null ? (
@@ -143,6 +169,30 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
           </span>
           {cancellation.error != null && <span className='text-xs text-destructive'>{cancellation.error}</span>}
         </div>
+      )}
+
+      {/* A failure the chain has since overtaken (someone else scheduled or executed) is not repeated. */}
+      {schedule.failure != null && !isScheduled && !isExecutedViaSchedule && (
+        <p role='alert' className='text-sm font-medium text-destructive'>
+          {transactionFailureMessage[schedule.failure]} The request was not scheduled.
+        </p>
+      )}
+      {executeScheduled.failure != null && !isExecutedViaSchedule && (
+        <p role='alert' className='text-sm font-medium text-destructive'>
+          {transactionFailureMessage[executeScheduled.failure]}
+        </p>
+      )}
+      {(schedule.receiptUnread || executeScheduled.receiptUnread) && (
+        <p role='status' className='text-sm text-muted-foreground'>
+          The transaction was sent, but its receipt could not be read yet. It may still go through: this page keeps
+          checking.
+        </p>
+      )}
+      {schedule.isError && (
+        <WalletActionNotice error={schedule.error} action='scheduling' onDismiss={() => schedule.reset()} />
+      )}
+      {executeScheduled.isError && (
+        <WalletActionNotice error={executeScheduled.error} action='execution' onDismiss={() => executeScheduled.reset()} />
       )}
     </div>
   )
