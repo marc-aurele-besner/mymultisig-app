@@ -24,18 +24,14 @@ const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTra
   const chainId = useChainId()
   const chain = useChains().find((c) => c.id === chainId)
   const publicClient = usePublicClient({ chainId: chain?.id })
-  const { walletType } = useWalletType(multiSigAddress)
+  const { walletType, status: walletTypeStatus, retry: retryWalletType } = useWalletType(multiSigAddress)
   const base = {
     chainId: chain?.id,
     address: multiSigAddress,
     abi: MyMultiSigExtended as JsonFragment[]
   }
-  const applies =
-    request != null &&
-    multiSigAddress !== '0x' &&
-    walletType === 'extended' &&
-    !request.isExecuted &&
-    request.request.mode !== 'userop'
+  const open = request != null && multiSigAddress !== '0x' && !request.isExecuted && request.request.mode !== 'userop'
+  const applies = open && walletType === 'extended'
 
   const {
     data: version,
@@ -130,21 +126,24 @@ const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTra
 
   const found = query.data ?? null
   const failed = query.isError || nonceError || versionError || nameError
-  // A schedule already found stays shown when a later read fails.
+  // A schedule already found stays shown when a later read fails. An unknown
+  // wallet type is not a simple wallet: the lookup has not run yet.
   const status: ScheduleStatus =
-    !applies || (version != null && !modern)
-      ? 'off'
-      : found != null
-        ? !found.confirmed
-          ? 'unconfirmed'
-          : found.readyAt === SCHEDULE_EXECUTED_SENTINEL
-            ? 'executed'
-            : 'scheduled'
-        : failed
-          ? 'failed'
-          : query.data === undefined
-            ? 'checking'
-            : 'none'
+    open && walletTypeStatus !== 'known'
+      ? walletTypeStatus
+      : !applies || (version != null && !modern)
+        ? 'off'
+        : found != null
+          ? !found.confirmed
+            ? 'unconfirmed'
+            : found.readyAt === SCHEDULE_EXECUTED_SENTINEL
+              ? 'executed'
+              : 'scheduled'
+          : failed
+            ? 'failed'
+            : query.data === undefined
+              ? 'checking'
+              : 'none'
 
   return {
     status,
@@ -156,6 +155,7 @@ const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTra
     currentNonce: nonce != null ? BigInt(nonce as bigint) : undefined,
     refetchNonce,
     refetch: () => {
+      if (walletType == null) return retryWalletType()
       void refetchVersion()
       void refetchName()
       void refetchNonce()
