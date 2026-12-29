@@ -19,6 +19,8 @@ import ScheduledExecutionPanel from './ScheduledExecutionPanel'
 import { transactionFailureMessage, type TransactionFailure } from '../../hooks/useFinalizeTransaction'
 import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
+import SessionKeyGrantDetails from './SessionKeyGrantDetails'
+import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
 import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
@@ -220,6 +222,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
     : failedSteps > 0
       ? 'partial'
       : 'success'
+  const grant = decodeSessionKeyGrant(requestDetails.request)
   const hasValue = requestDetails.request.value !== '' && requestDetails.request.value !== '0'
   const submittedOn = formatRequestDate(requestDetails.dateSubmitted)
 
@@ -363,12 +366,26 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
               Atomic — the first failing step reverts every step
             </Detail>
           )}
-          <Detail label='Data' mono wide>
-            <span className='block max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3'>
-              {requestDetails.request.data}
-            </span>
-          </Detail>
+          {grant == null && (
+            <Detail label='Data' mono wide>
+              <span className='block max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3'>
+                {requestDetails.request.data}
+              </span>
+            </Detail>
+          )}
         </dl>
+
+        {grant != null && (
+          <div className='border-t border-border p-5 md:p-6'>
+            <SessionKeyGrantDetails
+              grant={grant}
+              multiSigAddress={requestDetails.multiSigAddress}
+              value={requestDetails.request.value}
+              data={requestDetails.request.data}
+              executed={requestDetails.isExecuted}
+            />
+          </div>
+        )}
 
         {batchSteps != null && batchSteps.length > 0 && (
           <div className='border-t border-border p-5 md:p-6'>
