@@ -141,7 +141,8 @@ const useSignedMultiSigRequest = (
             multiSigAddress: multiSigAddress,
             request: {
               ...args,
-              signatures: combined
+              signatures: combined,
+              chainId: chain.id
             },
             description,
             submitter: address || '0x',

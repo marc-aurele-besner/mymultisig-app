@@ -167,6 +167,7 @@ const useUserOpSigning = ({
             request: {
               ...args,
               signatures: combined,
+              chainId: chain.id,
               mode: 'userop',
               userOpHash: userOpHash as `0x${string}`,
               userOpSigningHash: userOpSigningHash as `0x${string}`,

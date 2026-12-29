@@ -34,8 +34,12 @@ const encode = (value: string) => encodeURIComponent(value)
 
 // --- Multisig transaction requests ---------------------------------------
 
-export const listMultiSigRequests = (multiSigAddress: string) =>
-  fetchJson(`/api/multisig-requests?multiSigAddress=${encode(multiSigAddress)}`, { method: 'GET' })
+// `chainId` picks which saved wallet the returned walletNonce comes from.
+export const listMultiSigRequests = (multiSigAddress: string, chainId?: number) =>
+  fetchJson(
+    `/api/multisig-requests?multiSigAddress=${encode(multiSigAddress)}${chainId == null ? '' : `&chainId=${chainId}`}`,
+    { method: 'GET' }
+  )
 
 export const getMultiSigRequestById = (id: string) =>
   fetchJson(`/api/multisig-requests/${encode(id)}`, { method: 'GET' })
@@ -98,15 +102,25 @@ export const reportMultiSigFunded = (body: {
 // two verbs distinct is what tells the server which fields it may treat as
 // fresh (POST) versus partial (PATCH).
 
+// The server reads the wallet on chain before saving it, and answers 503 while
+// its RPC cannot (a wallet deployed a moment ago, typically): try again.
+export const WALLET_SAVE_RETRY_MS = 3_000
+const writeWallet = async (init: RequestInit, attempts = 3): Promise<any> => {
+  const response = await fetch('/api/multisig-wallets', init)
+  if (response.status !== 503 || attempts <= 1) return handleContentResponse(response)
+  await new Promise((resolve) => setTimeout(resolve, WALLET_SAVE_RETRY_MS))
+  return writeWallet(init, attempts - 1)
+}
+
 export const createMultiSigWallet = (wallet: MultiSig) =>
-  fetchJson('/api/multisig-wallets', {
+  writeWallet({
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify(wallet)
   })
 
 export const patchMultiSigWallet = (wallet: Partial<MultiSig> & { chainId: number; address: string }) =>
-  fetchJson('/api/multisig-wallets', {
+  writeWallet({
     method: 'PATCH',
     headers: JSON_HEADERS,
     body: JSON.stringify(wallet)

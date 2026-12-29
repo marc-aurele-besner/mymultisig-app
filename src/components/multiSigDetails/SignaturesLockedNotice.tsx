@@ -10,6 +10,8 @@ interface SignaturesLockedNoticeProps {
   // The connected wallet is an owner of this multisig: it gets a sign-in
   // button, everyone else an explanation.
   isOwner: boolean
+  // The server could not check ownership on chain: signing in again would not help.
+  unverified?: boolean
   requestId: string
   multiSigAddress: `0x${string}`
 }
@@ -18,13 +20,34 @@ interface SignaturesLockedNoticeProps {
 // without its signatures. The request reads only share raw signatures with
 // the wallet's signed-in owners, because anyone holding them could submit
 // the transaction. The session event makes the request views refetch.
-const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({ isOwner, requestId, multiSigAddress }) => {
+const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({
+  isOwner,
+  unverified,
+  requestId,
+  multiSigAddress
+}) => {
   const { address } = useAccount()
   const chainId = useChainId()
   const { signMessageAsync } = useSignMessage()
   const client = usePublicClient()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  if (unverified) {
+    return (
+      <div className='flex flex-col gap-2'>
+        <p className='text-sm text-muted-foreground'>
+          The collected signatures are hidden because wallet ownership could not be checked on chain just now. Try again
+          in a moment.
+        </p>
+        <div>
+          <Button variant='outline' onClick={() => window.location.reload()}>
+            Try again
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
   if (!isOwner) {
     return (
