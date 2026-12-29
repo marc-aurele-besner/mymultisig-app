@@ -106,6 +106,7 @@ Known gaps: `yarn prettier` already reports unformatted files on `main`, and `np
 - Wallet connectors configured in `src/components/web3/Web3Provider.tsx` (MetaMask, Coinbase, WalletConnect v2, Injected)
 - Supported chains defined in `src/constants/networks.ts` (15 chains from `viem/chains`)
 - Factory addresses and ABIs from the `mymultisig-contract` npm package
+- The Create and Import pages get their factory from `useFactory`: the bundled one, else one the connected account deployed through the app. A saved record is only offered after `src/utils/factoryLookup.ts` checks it on chain; never read a factory from the store to write to it.
 - `@ethersproject/abi` provides the `JsonFragment` ABI types (no ethers runtime dependency)
 
 ### Agent integrations (`packages/`, `plugins/`)
