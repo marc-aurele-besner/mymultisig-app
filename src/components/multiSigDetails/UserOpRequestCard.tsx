@@ -10,6 +10,8 @@ import ApproveUserOpRequest from '../buttons/ApproveUserOpRequest'
 import RevokeUserOpApproval from '../buttons/RevokeUserOpApproval'
 import CancelRequestButton from './CancelRequestButton'
 import SignaturesLockedNotice from './SignaturesLockedNotice'
+import SessionKeyGrantDetails from './SessionKeyGrantDetails'
+import { decodeUserOpSessionKeyGrant } from '../../utils/userOpSessionKeyGrant'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useAdvancedFeatures from '../../hooks/useAdvancedFeatures'
 import useEntryPointNonce from '../../hooks/useEntryPointNonce'
@@ -75,6 +77,8 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
 
   if (multiSigDetails == null) return null
 
+  const grant = decodeUserOpSessionKeyGrant(request)
+
   return (
     <Fragment>
       <div className='mt-4 rounded-lg border border-border p-4'>
@@ -91,10 +95,22 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
             request.request.to
           )
         )}
-        <div className='flex flex-wrap items-start gap-2'>
-          <span className='px-2 pt-2 text-xl font-bold text-foreground'>Data</span>
-          <Textarea readOnly defaultValue={request.request.data} className='min-h-[80px] flex-1' />
-        </div>
+        {grant == null ? (
+          <div className='flex flex-wrap items-start gap-2'>
+            <span className='px-2 pt-2 text-xl font-bold text-foreground'>Data</span>
+            <Textarea readOnly defaultValue={request.request.data} className='min-h-[80px] flex-1' />
+          </div>
+        ) : (
+          <div className='px-2 pt-4'>
+            <SessionKeyGrantDetails
+              grant={grant}
+              multiSigAddress={request.multiSigAddress}
+              value={request.request.value}
+              data={request.request.data}
+              executed={request.isExecuted}
+            />
+          </div>
+        )}
         {row('Value', request.request.value)}
         {row('Tx. Gas', request.request.txnGas)}
         {row('Mode', 'UserOp via bundler (ERC-4337)')}

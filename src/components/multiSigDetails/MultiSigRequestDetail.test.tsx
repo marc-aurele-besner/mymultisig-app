@@ -24,6 +24,8 @@ import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { buttons, click, installMiniDom } from '../../test/miniDom'
 import type { MultiSigTransactionRequest } from '../../models/MultiSigs'
+import { SESSION_KEY_MODULE_ADDRESS } from '../../constants/abi/sessionKeyModule'
+import { encodeGrantSessionKey } from '../../utils/sessionKeys'
 
 const WALLET = '0x1111111111111111111111111111111111111111' as const
 // Anvil's first public dev key; nothing here ever reaches a real chain.
@@ -592,6 +594,34 @@ describe('while the wallet type cannot be read', () => {
     chain.probeDown = false
     expect(click(page.container, 'Retry')).toBe(true)
     await until(() => page.has('Execute scheduled request'), 'the schedule', page.text)
+    page.close()
+  })
+})
+
+describe('a session-key grant', () => {
+  const data = encodeGrantSessionKey({
+    key: '0x4444444444444444444444444444444444444444',
+    validAfter: 0,
+    validUntil: 1000,
+    ethBudgetWei: '1',
+    targets: ['0x3333333333333333333333333333333333333333'],
+    selectors: []
+  })
+
+  it('is shown decoded, expired and wide, with the calldata still there', async () => {
+    const page = await open(fresh(), makeRequest({ to: SESSION_KEY_MODULE_ADDRESS, value: '0', data }))
+    await until(() => page.text().includes('Session-key grant'), 'the grant', page.text)
+    expect(page.text()).toContain('— expired')
+    expect(page.text()).toContain('Unusually wide grant')
+    expect(page.text()).toContain('covers ETH only')
+    expect(page.text()).toContain(data)
+    page.close()
+  })
+
+  it('is not claimed for another target', async () => {
+    const page = await open(fresh(), makeRequest({ to: owner.address, value: '0', data }))
+    await until(() => page.text().includes(data), 'the calldata', page.text)
+    expect(page.text()).not.toContain('Session-key grant')
     page.close()
   })
 })
