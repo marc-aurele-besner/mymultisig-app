@@ -24,6 +24,7 @@ import useMultiSigs from '../../states/multiSigs'
 import { persistFactory } from '../../utils/accountSync'
 import { type UndeployedStatus } from '../../constants/networkStatus'
 import { FACTORY_CODE_QUERY_KEY } from '../../hooks/useNetworkStatus'
+import { OWN_FACTORY_QUERY_KEY } from '../../hooks/useFactory'
 
 const statusExplanation: Record<UndeployedStatus, (name: string) => string> = {
   planned: (name) =>
@@ -68,6 +69,8 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
       persistFactory(factory, address)
       // Drops an earlier "no code there" answer for this network.
       void queryClient.invalidateQueries({ queryKey: [FACTORY_CODE_QUERY_KEY, chain.id] })
+      // The same for the Create and Import pages, which check again.
+      void queryClient.invalidateQueries({ queryKey: [OWN_FACTORY_QUERY_KEY] })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDeployed, deployedAddress])

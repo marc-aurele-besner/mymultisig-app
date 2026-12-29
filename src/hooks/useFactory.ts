@@ -1,16 +1,18 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAccount, useChainId, useChains, usePublicClient } from 'wagmi'
 
 import multiSigFactories from '../constants/multiSigFactory'
 import type { MultiSigFactory } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
-import { selectFactory, verifySavedFactory, type VerifiedFactory } from '../utils/factoryLookup'
+import { checkedAddress, selectFactory, verifySavedFactory, type VerifiedFactory } from '../utils/factoryLookup'
 
 export type FactoryState =
   | VerifiedFactory
   | { status: 'bundled'; factory: MultiSigFactory }
   | { status: 'checking' }
   | { status: 'none' }
+
+export const OWN_FACTORY_QUERY_KEY = 'own-factory'
 
 // The factory of the current chain, shared by the Create and Import pages.
 const useFactory = (): FactoryState & { recheck: () => void } => {
@@ -26,9 +28,19 @@ const useFactory = (): FactoryState & { recheck: () => void } => {
     bundled: multiSigFactories,
     saved
   })
+  const queryClient = useQueryClient()
+  // A verdict belongs to one account, chain and address: none of the three
+  // ever sees another's.
+  const queryKey = [OWN_FACTORY_QUERY_KEY, address?.toLowerCase(), chain?.id, checkedAddress(candidates)]
   const { data, isFetching, refetch } = useQuery({
-    queryKey: ['own-factory', chain?.id, candidates.map((f) => f.address.toLowerCase())],
-    queryFn: () => verifySavedFactory(candidates, (target) => publicClient!.getCode({ address: target })),
+    queryKey,
+    queryFn: async () => {
+      const verdict = await verifySavedFactory(candidates, (target) => publicClient!.getCode({ address: target }))
+      // A network that stops answering takes nothing from a check that passed,
+      // so the form stays with what was typed in it.
+      const previous = queryClient.getQueryData<VerifiedFactory>(queryKey)
+      return verdict.status === 'refused' && verdict.unanswered && previous?.status === 'own' ? previous : verdict
+    },
     enabled: candidates.length > 0 && publicClient != null,
     retry: false,
     // A verdict is never reused once the page is left.
