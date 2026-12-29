@@ -10,7 +10,7 @@ import useActiveWallet from '../../hooks/useActiveWallet'
 import useInbox from '../../hooks/useInbox'
 import useNavigateOnChain from '../../hooks/useNavigateOnChain'
 import useConnectModal from '../../states/connectModal'
-import { getNetworkStatus } from '../../constants/networkStatus'
+import useNetworkStatus from '../../hooks/useNetworkStatus'
 import truncateAddress from '../../utils/truncateAddress'
 import { WALLET_SECTIONS, walletHref } from './navigation'
 import { SEARCH_INDEX } from './searchIndex'
@@ -75,6 +75,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onOpenChange }) =
   const navigate = useNavigateOnChain()
   const chainId = useChainId()
   const { chains, switchChain } = useSwitchChain()
+  const { getStatus } = useNetworkStatus(chains)
   const { isConnected } = useAccount()
   const { disconnect } = useDisconnect()
   const { resolvedTheme, setTheme } = useTheme()
@@ -151,7 +152,8 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onOpenChange }) =
     // Only networks with a factory can be switched to; the rest are found
     // through the "Supported networks" page entry.
     for (const chain of chains) {
-      if (chain.id === chainId || getNetworkStatus(chain.id) !== 'active') continue
+      const status = getStatus(chain.id)
+      if (chain.id === chainId || (status !== 'active' && status !== 'own')) continue
       list.push({
         id: `chain:${chain.id}`,
         group: 'Switch network',
@@ -198,6 +200,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onOpenChange }) =
     wallet,
     chains,
     chainId,
+    getStatus,
     resolvedTheme,
     isConnected,
     navigate,

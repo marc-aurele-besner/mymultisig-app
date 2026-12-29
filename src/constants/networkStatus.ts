@@ -1,6 +1,8 @@
 import multiSigFactories from './multiSigFactory'
 
-export type NetworkStatus = 'active' | 'planned' | 'not-supported'
+// 'own' is never shipped: it is a factory the connected account deployed (useNetworkStatus).
+export type NetworkStatus = 'active' | 'own' | 'planned' | 'not-supported'
+export type UndeployedStatus = Extract<NetworkStatus, 'planned' | 'not-supported'>
 
 /*
  * Chains we intend to deploy the factory on. Everything else in the picker
@@ -19,6 +21,7 @@ const PLANNED_CHAIN_IDS = new Set<number>([
 
 export const NETWORK_STATUS_LABEL: Record<NetworkStatus, string> = {
   active: 'active',
+  own: 'your factory',
   planned: 'planned',
   'not-supported': 'not supported'
 }
