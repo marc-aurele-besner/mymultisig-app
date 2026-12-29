@@ -548,6 +548,38 @@ describe('a timelock transaction that did not run', () => {
   }
 })
 
+describe('a schedule that failed and can no longer be retried', () => {
+  const inAnHour = () => String(Math.floor(Date.now() / 1000) + 3600)
+  const realNow = Date.now
+  afterEach(() => {
+    Date.now = realNow
+  })
+
+  const cases = [
+    ['the request has expired', () => (Date.now = () => realNow() + 7_200_000)],
+    ['the timelock was turned off', (chain: Chain) => (chain.timelock = false)]
+  ] as const
+
+  for (const [when, change] of cases) {
+    it(`says why, without offering to schedule, once ${when}`, async () => {
+      const chain = fresh({ timelock: true, reverts: true })
+      const page = await sendExecution(
+        chain,
+        makeRequest({ validUntil: inAnHour() }),
+        'Schedule with collected signatures'
+      )
+      change(chain)
+      chain.mined = true
+      await page.poll()
+      await until(() => page.text().includes('The request was not scheduled.'), 'the failure', page.text)
+      await until(() => !page.has('Try again'), 'the retry to go', page.text)
+      expect(page.has('Schedule with collected signatures')).toBe(false)
+      expect(page.text()).not.toContain('schedule it')
+      page.close()
+    })
+  }
+})
+
 describe('while the wallet type cannot be read', () => {
   it('neither advises nor offers a reset, and Retry reads the type again', async () => {
     const chain = fresh({ nonce: 4n, scheduled: { nonce: 3n, readyAt: 100n }, probeDown: true })

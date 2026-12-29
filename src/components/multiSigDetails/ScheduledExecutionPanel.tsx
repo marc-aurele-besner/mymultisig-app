@@ -56,6 +56,10 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
   if (!hasOutcome && !timelockEnabled && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
   if (!hasOutcome && expired && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
 
+  // The panel can outlast these to report a failure, but the wallet would
+  // refuse another schedule.
+  const canSchedule = timelockEnabled && !expired
+
   const nowSeconds = BigInt(Math.floor(Date.now() / 1000))
   const isReady = isScheduled && readyAt <= nowSeconds
   const formatDelay = (seconds: bigint) =>
@@ -68,7 +72,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
         <p className='text-sm text-muted-foreground'>
           This wallet enforces a {timelockDelay != null ? formatDelay(timelockDelay) : ''} timelock on sensitive calls
           (privileged self-calls and large transfers).{' '}
-          {isScheduled || isExecutedViaSchedule || isUnconfirmed
+          {expired || isScheduled || isExecutedViaSchedule || isUnconfirmed
             ? ''
             : looksSensitive
               ? 'This request looks sensitive: a direct execution will revert — schedule it instead.'
@@ -99,28 +103,30 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
           </Button>
         </div>
       ) : !isScheduled ? (
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            variant='outline'
-            disabled={blocked || scheduled.isStale || !thresholdReached || !ready || schedule.isPending || scheduleSent}
-            onClick={() => {
-              // Clear the previous attempt's notice before prompting the wallet again.
-              if (schedule.isError || schedule.failure != null) schedule.reset()
-              void sendSchedule()
-            }}
-          >
-            {schedule.isPending
-              ? 'Confirm in your wallet...'
-              : schedule.isError || schedule.failure != null
-                ? 'Try again'
-                : 'Schedule with collected signatures'}
-          </Button>
-          {!thresholdReached && (
-            <span className='text-xs text-muted-foreground'>
-              Scheduling consumes the same {`owner signatures`} as a direct execution — reach the threshold first.
-            </span>
-          )}
-        </div>
+        canSchedule && (
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              variant='outline'
+              disabled={blocked || scheduled.isStale || !thresholdReached || !ready || schedule.isPending || scheduleSent}
+              onClick={() => {
+                // Clear the previous attempt's notice before prompting the wallet again.
+                if (schedule.isError || schedule.failure != null) schedule.reset()
+                void sendSchedule()
+              }}
+            >
+              {schedule.isPending
+                ? 'Confirm in your wallet...'
+                : schedule.isError || schedule.failure != null
+                  ? 'Try again'
+                  : 'Schedule with collected signatures'}
+            </Button>
+            {!thresholdReached && (
+              <span className='text-xs text-muted-foreground'>
+                Scheduling consumes the same {`owner signatures`} as a direct execution — reach the threshold first.
+              </span>
+            )}
+          </div>
+        )
       ) : (
         <div className='flex flex-wrap items-center gap-2'>
           <span className={`text-sm font-semibold ${isReady ? 'text-primary' : 'text-foreground'}`}>
