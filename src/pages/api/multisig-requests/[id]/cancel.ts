@@ -1,11 +1,13 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../../../../lib/db/neon'
-import { multisigRequests, multisigWallets } from '../../../../lib/db/schema'
+import { multisigRequests } from '../../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../../lib/db/mappers'
 import { cascadeInvalidate } from '../../../../lib/api/cascade'
 import { parseBody, parseIdParam, withVerifiedAsOwner } from '../../../../lib/api/middleware'
+import { cascadeScope } from '../../../../lib/api/requestAccess'
+import { findWalletRow } from '../../../../lib/db/walletRows'
 import { trackTransactionCancelled } from '../../../../lib/channlize/events'
 
 // POST /api/multisig-requests/[id]/cancel
@@ -21,22 +23,11 @@ import { trackTransactionCancelled } from '../../../../lib/channlize/events'
 //   { cancelledBy?: 'owner' | 'cascade' }
 // Defaults to 'owner'. The wrapper refuses non-owner wallets.
 
-const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _address, id) => {
+const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, address, id, access) => {
   const db = getDb()
-  const rows = await db
-    .select({
-      request: multisigRequests,
-      nonce: multisigWallets.nonce
-    })
-    .from(multisigRequests)
-    .leftJoin(
-      multisigWallets,
-      sql`LOWER(${multisigWallets.address}) = LOWER(${multisigRequests.multiSigAddress})`
-    )
-    .where(eq(multisigRequests.id, id))
-    .limit(1)
+  const rows = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   if (rows.length === 0) return res.status(404).json({ message: 'Data not found' })
-  const existing = rows[0].request
+  const existing = rows[0]
 
   // Already cancelled: idempotent return. Don't re-run the cascade.
   if (existing.isCancelled) {
@@ -66,6 +57,7 @@ const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _addres
     })
     .where(eq(multisigRequests.id, id))
 
+  const scope = await cascadeScope(existing, access, address)
   const cascade = await cascadeInvalidate(
     {
       id: existing.id,
@@ -73,7 +65,8 @@ const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, _addres
       txnNonce: existing.txnNonce ?? null
     },
     'cancelled',
-    rows[0].nonce
+    (await findWalletRow(existing.multiSigAddress, scope.chainId))?.nonce ?? null,
+    scope
   )
 
   await trackTransactionCancelled({

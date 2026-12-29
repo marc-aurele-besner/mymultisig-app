@@ -106,6 +106,9 @@ export type MultiSigExecTransactionArgs = {
   // 0.5.0 wallets only: unix-seconds deadline bound into the EIP-712 hash;
   // unset/'0' = no expiry. Signatures die past it (SignatureExpired).
   validUntil?: string
+  // The chain the request was created on; the server checks ownership there
+  // and refuses to change it. Absent on older requests.
+  chainId?: number
   // 0.5.0 Extended wallets only: '0' = CALL (default), '1' = DELEGATECALL
   // (gated on-chain to to == the wallet itself). Bound into the EIP-712 hash.
   operation?: string
@@ -173,6 +176,8 @@ export type MultiSigTransactionRequest = {
   // wallet: `signatures` is [] and `request.signatures` is '' even though
   // `ownerSigners` lists who signed. Count signatures with signatureCount().
   signaturesRedacted?: boolean
+  // Redacted because the server could not check ownership on chain just now.
+  signaturesUnverified?: boolean
 }
 
 export type MultiSigOnChainData = {

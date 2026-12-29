@@ -84,10 +84,23 @@ export const cascadePredicate = (source: CascadeSource, trigger: CascadeTrigger,
   return or(isNull(multisigRequests.txnNonce), sql`${pinnedNonceNumeric()} > ${walletNonce}::numeric`) as SQL
 }
 
+// Which of the wallet's requests a cascade may touch: those of the source's
+// chain, plus rows with no chain only when the caller owns the wallet wherever
+// it is deployed. A null chainId means the caller was checked on all of them.
+export type CascadeScope = { chainId: number | null; includeUntagged: boolean }
+
+export const chainPredicate = ({ chainId, includeUntagged }: CascadeScope): SQL | undefined => {
+  if (chainId == null) return undefined
+  const column = sql`(${multisigRequests.request}->>'chainId')`
+  const tagged = sql`${column} = ${String(chainId)}`
+  return includeUntagged ? sql`(${tagged} OR ${column} is null)` : tagged
+}
+
 export const cascadeInvalidate = async (
   source: CascadeSource,
   trigger: CascadeTrigger,
-  walletNonce: number | bigint | null
+  walletNonce: number | bigint | null,
+  scope: CascadeScope
 ): Promise<CascadeResult> => {
   const db = getDb()
   const walletNonceStr = walletNonce != null ? String(walletNonce) : '0'
@@ -112,6 +125,7 @@ export const cascadeInvalidate = async (
         sql`(${multisigRequests.id}) <> ${source.id}`,
         // UserOps use the EntryPoint nonce — exclude from wallet-nonce cascade.
         sql`(${multisigRequests.request}->>'mode') IS DISTINCT FROM 'userop'`,
+        chainPredicate(scope),
         cascadePredicate(source, trigger, walletNonceStr)
       )
     )
