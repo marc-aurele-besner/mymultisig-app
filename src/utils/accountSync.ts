@@ -123,13 +123,18 @@ export const syncFactoriesWithRemote = async (ownerAddress: string, chainId: num
     const response = await listFactories(ownerAddress)
     const remote = Array.isArray(response?.content) ? (response.content as MultiSigFactory[]) : null
     if (remote == null) return
-    const { multiSigFactory, addMultiSigFactory } = useMultiSigs.getState()
-    const localKeys = new Set(multiSigFactory.map(keyOf))
+    const { multiSigFactory, saveMultiSigFactory } = useMultiSigs.getState()
     const remoteKeys = new Set(remote.map(keyOf))
-    remote.filter((f) => !localKeys.has(keyOf(f))).forEach((f) => addMultiSigFactory(f))
+    remote.forEach((f) => saveMultiSigFactory(f, ownerAddress))
+    // Local-only factories go up, except those another account saved.
+    const owner = ownerAddress.toLowerCase()
     multiSigFactory
       .filter((f) => !isShippedFactory(f) && !remoteKeys.has(keyOf(f)))
-      .forEach((f) => persistFactory(f, ownerAddress))
+      .filter((f) => !f.savedBy?.length || f.savedBy.includes(owner))
+      .forEach((f) => {
+        saveMultiSigFactory(f, ownerAddress)
+        persistFactory(f, ownerAddress)
+      })
   } catch {
     // Offline or DB unavailable; localStorage keeps working.
   }

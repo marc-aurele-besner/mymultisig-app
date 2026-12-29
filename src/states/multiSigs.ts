@@ -27,7 +27,7 @@ interface MultiSigDefaultState {
 
 interface MultiSigState extends MultiSigDefaultState {
   setMultiSigFactory: (multiSigFactory: MultiSigFactory[]) => void
-  addMultiSigFactory: (multiSigFactory: MultiSigFactory) => void
+  saveMultiSigFactory: (multiSigFactory: MultiSigFactory, account: string) => void
   setMultiSigs: (multiSigs: MultiSig[]) => void
   addMultiSig: (multiSig: MultiSig) => void
   updateMultiSig: (address: `0x${string}`, patch: Partial<MultiSig>) => void
@@ -56,10 +56,21 @@ const useMultiSigs = create<MultiSigState>()(
     (set) => ({
       ...initialState,
       setMultiSigFactory: (multiSigFactory) => set(() => ({ multiSigFactory })),
-      addMultiSigFactory: (multiSigFactory) =>
-        set((state) => ({
-          multiSigFactory: [...state.multiSigFactory, multiSigFactory]
-        })),
+      // Adds the factory, or records that this account saved it too.
+      saveMultiSigFactory: (multiSigFactory, account) =>
+        set((state) => {
+          const owner = account.toLowerCase()
+          const isSame = (item: MultiSigFactory) =>
+            item.chainId === multiSigFactory.chainId &&
+            item.address.toLowerCase() === multiSigFactory.address.toLowerCase()
+          return {
+            multiSigFactory: state.multiSigFactory.some(isSame)
+              ? state.multiSigFactory.map((item) =>
+                  isSame(item) ? { ...item, savedBy: [...new Set([...(item.savedBy ?? []), owner])] } : item
+                )
+              : [...state.multiSigFactory, { ...multiSigFactory, savedBy: [owner] }]
+          }
+        }),
       setMultiSigs: (multiSigs) => set(() => ({ multiSigs })),
       addMultiSig: (multiSig) =>
         set((state) => ({

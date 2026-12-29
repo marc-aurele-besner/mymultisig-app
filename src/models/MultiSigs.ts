@@ -5,6 +5,9 @@ export type MultiSigFactory = {
   name: string
   version: string
   multiSigCount: number
+  // Lowercased accounts that deployed it from the app. Only set on factories
+  // that are not bundled.
+  savedBy?: string[]
 }
 
 // 'advanced' wallets share the Extended bytecode; the distinction is factory

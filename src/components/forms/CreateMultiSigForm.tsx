@@ -109,7 +109,7 @@ const CreateMultiSigForm: React.FC<CreateMultiSigFormProps> = ({ owner01, factor
     salt
   }
 
-  const { data, isPending, isSuccess, writeContract, config } = useCreateMultiSig(constructorArgs, factory.address)
+  const { data, isPending, isSuccess, writeContract, config } = useCreateMultiSig(constructorArgs, factory)
   // Ask the node what this exact factory call costs once the details are
   // valid; until then (or if it fails) the per-type figure is used.
   const publicClient = usePublicClient()

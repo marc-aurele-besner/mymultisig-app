@@ -39,7 +39,7 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
   const { switchChain, isPending: isSwitching } = useSwitchChain()
   const { deploy, reset, error, isPending, isRunning, step, totalSteps, isDeployed, deployedAddress, hash } =
     useDeployFactory(chain.id, chain.name)
-  const { addMultiSigFactory, multiSigFactory } = useMultiSigs()
+  const { saveMultiSigFactory } = useMultiSigs()
 
   const onCorrectChain = currentChainId === chain.id
   const explorerUrl = chain.blockExplorers?.default?.url
@@ -47,19 +47,17 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
   // Make the network usable locally right away; the GitHub issue below gets it
   // shipped for everyone.
   useEffect(() => {
-    if (isDeployed && deployedAddress != null) {
-      if (!multiSigFactory.some((f) => f.chainId === chain.id && f.address.toLowerCase() === deployedAddress.toLowerCase())) {
-        const factory = {
-          chainId: chain.id,
-          chainName: chain.name,
-          address: deployedAddress,
-          name: contractConstants.CONTRACT_FACTORY_NAME,
-          version: deployArtifacts.factoryVersion,
-          multiSigCount: 0
-        }
-        addMultiSigFactory(factory)
-        persistFactory(factory, address)
+    if (isDeployed && deployedAddress != null && address != null) {
+      const factory = {
+        chainId: chain.id,
+        chainName: chain.name,
+        address: deployedAddress,
+        name: contractConstants.CONTRACT_FACTORY_NAME,
+        version: deployArtifacts.factoryVersion,
+        multiSigCount: 0
       }
+      saveMultiSigFactory(factory, address)
+      persistFactory(factory, address)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDeployed, deployedAddress])

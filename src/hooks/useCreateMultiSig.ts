@@ -5,7 +5,7 @@ import { Abi } from 'viem'
 import { buildCreateMultiSigCall } from '@mymultisig/protocol'
 import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 
-import { MultiSigConstructorArgs, MultiSig, isExtendedWallet } from '../models/MultiSigs'
+import { MultiSigConstructorArgs, MultiSig, MultiSigFactory, isExtendedWallet } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
 import { useNotification } from './notifications'
 import useFinalizeTransaction from './useFinalizeTransaction'
@@ -13,21 +13,23 @@ import { extractMyMultiSigCreated } from '../utils/multiSigCreated'
 import { saveCreatedMultiSig } from '../utils/saveCreatedMultiSig'
 import { createMultiSigWallet } from '../utils'
 
-const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFactoryAddress: `0x${string}`) => {
+const useCreateMultiSig = (
+  constructorArgs: MultiSigConstructorArgs,
+  // The factory the page offers (useFactory): its version is trusted, unlike
+  // a saved record's.
+  { address: multiSigFactoryAddress, version: factoryVersion }: Pick<MultiSigFactory, 'address' | 'version'>
+) => {
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const { address: account } = useAccount()
   const publicClient = usePublicClient({ chainId: chain?.id })
-  const { addMultiSig, multiSigs, multiSigFactory } = useMultiSigs()
+  const { addMultiSig, multiSigs } = useMultiSigs()
   const { notificationInfo, notificationError, notificationSuccess } = useNotification()
   const isExtended = isExtendedWallet(constructorArgs.walletType)
   // 0.5.0 factories take the ERC-4337 EntryPoint on the Extended/Advanced
   // create calls; pre-0.5.0 factories keep the 4-arg shape, which the 0.5.0
   // package ABI no longer carries (vendored legacy fragment).
-  const factoryVersion = multiSigFactory.find(
-    (f) => f.chainId === chain?.id && f.address.toLowerCase() === multiSigFactoryAddress.toLowerCase()
-  )?.version
   // 0.5.0 factories also expose the CREATE2 path (same creator + salt + args
   // -> same wallet address on every chain). The function/args choice lives in
   // the shared protocol module so agent tooling creates wallets identically.
@@ -92,7 +94,7 @@ const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFac
       wallet,
       eventVersion,
       readVersion: async () => publicClient?.readContract({ address, abi: MyMultiSig as Abi, functionName: 'version' }),
-      fallbackVersion: factoryVersion ?? '',
+      fallbackVersion: factoryVersion,
       claimed: persistedAddresses.current,
       save: createMultiSigWallet,
       add: addMultiSig
