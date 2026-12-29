@@ -90,34 +90,35 @@ const HowItWorks: React.FC = () => {
 
   return (
     <section ref={ref} className='pin:h-[380svh]'>
-      <div className='grid items-center gap-8 pin:sticky pin:top-14 pin:h-[calc(100svh-7.5rem)] pin:content-center pin:gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-12 pin:lg:h-[calc(100svh-3.5rem)] pin:lg:gap-12'>
-        <div className='flex flex-col items-center gap-3'>
+      {/* Pinned below `lg` this is a column in which only the vault gives way, so the text always fits */}
+      <div className='grid items-center gap-8 pin:sticky pin:top-14 pin:flex pin:h-[calc(100svh-8.5rem)] pin:flex-col pin:items-stretch pin:justify-center pin:gap-4 pin:lg:grid pin:lg:content-center pin:lg:items-center lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-12 pin:lg:h-[calc(100svh-3.5rem)] pin:lg:gap-12'>
+        <div className='flex min-h-0 flex-col items-center gap-3'>
           <VaultStage
             owners={OWNERS}
             approved={approved}
             look={look}
-            className='h-80 w-full pin:h-[42svh] pin:lg:h-[66svh]'
+            className='h-80 w-full pin:h-[42svh] pin:min-h-0 pin:shrink pin:lg:h-[66svh]'
           />
           <OwnerChips owners={OWNERS} approved={approved} />
           <p className='text-center font-mono text-xs text-muted-foreground'>{statusAt(progress)}</p>
         </div>
 
-        <div>
+        <div className='shrink-0'>
           <h2 className='font-display text-2xl font-bold tracking-tight text-foreground md:text-3xl'>How it works</h2>
           <div className='relative mt-4 lg:mt-6'>
             {/* A fuse that burns down the steps with the scroll */}
             <div aria-hidden className='absolute bottom-4 left-[17px] top-4 hidden w-px bg-border pin:lg:block'>
               <motion.div className='h-full w-full origin-top bg-primary' style={{ scaleY: scrollYProgress }} />
             </div>
-            <ol className='flex flex-col gap-6 pin:grid pin:lg:flex pin:lg:gap-9'>
+            <ol className='flex flex-col gap-6 pin:grid pin:lg:flex pin:lg:gap-5 pin:xl:gap-9'>
               {STEPS.map((step, i) => {
                 const reached = !pinned || i <= active
                 return (
                   <li
                     key={step.title}
                     className={cn(
-                      'relative flex gap-4 transition-[opacity,transform] duration-300 pin:[grid-area:1/1] pin:lg:translate-y-0 pin:lg:opacity-100',
-                      i === active ? 'pin:opacity-100' : 'pin:pointer-events-none pin:opacity-0 pin:lg:pointer-events-auto',
+                      'relative flex gap-4 transition-[opacity,transform,visibility] duration-300 pin:[grid-area:1/1] pin:lg:visible pin:lg:translate-y-0 pin:lg:opacity-100',
+                      i === active ? 'pin:opacity-100' : 'pin:invisible pin:opacity-0',
                       i < active && 'pin:-translate-y-3',
                       i > active && 'pin:translate-y-3'
                     )}
