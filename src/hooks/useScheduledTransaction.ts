@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { toast } from 'sonner'
 import { useChainId, useChains, useReadContract } from 'wagmi'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { JsonFragment } from '@ethersproject/abi'
@@ -115,12 +116,15 @@ const useScheduledTransaction = (
   const sendSchedule = async () => {
     // Someone else may have scheduled or executed since this page was read.
     const { data: freshNonce } = await scheduled.refetchNonce()
-    if (freshNonce == null || BigInt(freshNonce as bigint) !== scheduled.currentNonce) return
+    if (freshNonce == null || BigInt(freshNonce as bigint) !== scheduled.currentNonce)
+      return void toast('Not scheduled', { description: 'The wallet nonce could not be confirmed. Check and try again.' })
     if (!pinned) {
-      const next = { ...request.request, scheduledNonce: String(txnNonce) }
+      // Only the field that changes: this page's copy of the signature blob may
+      // be one another owner has since reset.
+      const changed = { scheduledNonce: String(txnNonce) }
       try {
-        await patchMultiSigRequest(request.id, { request: next })
-        updateMultiSigTransactionRequest(request.id, { ...request, request: next })
+        await patchMultiSigRequest(request.id, { request: changed })
+        updateMultiSigTransactionRequest(request.id, { ...request, request: { ...request.request, ...changed } })
       } catch (e) {
         // The chain lookup still finds the schedule from the signatures.
         console.error('could not record the schedule nonce', e)

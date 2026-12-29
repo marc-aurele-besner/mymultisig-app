@@ -184,7 +184,7 @@ When a request is **reset**, **executed** (success or fail), or **manually cance
 
 ### Timelocked requests
 
-`scheduleTransaction` consumes the nonce and keys the schedule by the transaction hash, so an unpinned request's current-nonce hash no longer leads to it. The app stores `request.scheduledNonce` before sending (no column; it lives in the request JSON) and `src/utils/scheduleLookup.ts` checks it against `scheduledReadyAt`, falling back to a walk over consumed nonces bound by the request's own signatures. `cancelScheduled` is `onlyThis`: cancelling a schedule is itself a queued request.
+`scheduleTransaction` consumes the nonce and keys the schedule by the transaction hash, so an unpinned request's current-nonce hash no longer leads to it. The app stores `request.scheduledNonce` before sending (no column; it lives in the request JSON) and `src/utils/scheduleLookup.ts` checks it against `scheduledReadyAt`, falling back to a walk over consumed nonces bound by the request's own signatures. `scheduleTransaction` also prunes the on-chain approvals it consumed, so a schedule nothing ties to the request is reported as `unconfirmed`, never as absent. An execution is recorded by the component that sent it: nothing read from the chain may unmount it before the receipt (the nonce moves first). `PATCH` merges `request` over the stored JSON, so send only the fields that change. `cancelScheduled` is `onlyThis`: cancelling a schedule is itself a queued request.
 
 ### Manual cancel UX
 

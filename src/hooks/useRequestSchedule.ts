@@ -8,14 +8,16 @@ import { MultiSigTransactionRequest } from '../models/MultiSigs'
 import useWalletType from './useWalletType'
 import { isModernWallet } from '../utils/contractVersions'
 import { buildTransactionTypedData } from '../utils/transactionTypedData'
-import { findSchedule, signaturesApprove } from '../utils/scheduleLookup'
+import { findSchedule, signaturesApprove, SCHEDULE_EXECUTED_SENTINEL } from '../utils/scheduleLookup'
 
-// Sentinel scheduledReadyAt writes after executeScheduled to block replays.
-export const SCHEDULE_EXECUTED_SENTINEL = 2n ** 256n - 1n
+export { SCHEDULE_EXECUTED_SENTINEL }
 
 // 'off': nothing to look up (not a timelock-capable wallet, or the request is
-// done). 'checking' and 'failed' mean unknown: never offer Schedule on them.
-export type ScheduleStatus = 'off' | 'checking' | 'none' | 'scheduled' | 'executed' | 'failed'
+// done). 'checking' and 'failed' mean unknown: never offer Schedule on them,
+// nor advise a reset. 'unconfirmed': a call identical to this request is (or
+// was) scheduled, and the chain cannot say whether this request's approvals
+// did it.
+export type ScheduleStatus = 'off' | 'checking' | 'none' | 'scheduled' | 'executed' | 'unconfirmed' | 'failed'
 
 // Whether, and at which nonce, this request is scheduled on chain.
 const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTransactionRequest | null) => {
@@ -69,6 +71,18 @@ const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTra
       String(nonce)
     ],
     enabled: ready,
+    // The nonce is part of the key: keep the last answer about this request on
+    // screen while the new one is read.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === chain?.id &&
+      previousQuery?.queryKey[2] === multiSigAddress &&
+      previousQuery?.queryKey[3] === request?.id
+        ? previous
+        : undefined,
+    // executeScheduled by another owner moves no nonce, so a live schedule is
+    // polled.
+    refetchInterval: (q) =>
+      q.state.data != null && q.state.data.readyAt !== SCHEDULE_EXECUTED_SENTINEL ? 15_000 : false,
     queryFn: async () => {
       const { request: args, signatures, ownerSigners } = request!
       return findSchedule({
@@ -115,22 +129,27 @@ const useRequestSchedule = (multiSigAddress: `0x${string}`, request: MultiSigTra
   })
 
   const found = query.data ?? null
-  const status: ScheduleStatus = !applies
-    ? 'off'
-    : version != null && !modern
+  const failed = query.isError || nonceError || versionError || nameError
+  // A schedule already found stays shown when a later read fails.
+  const status: ScheduleStatus =
+    !applies || (version != null && !modern)
       ? 'off'
-      : query.isError || nonceError || versionError || nameError
-        ? 'failed'
-        : query.data === undefined
-          ? 'checking'
-          : found == null
-            ? 'none'
-            : found.readyAt === SCHEDULE_EXECUTED_SENTINEL
-              ? 'executed'
-              : 'scheduled'
+      : found != null
+        ? !found.confirmed
+          ? 'unconfirmed'
+          : found.readyAt === SCHEDULE_EXECUTED_SENTINEL
+            ? 'executed'
+            : 'scheduled'
+        : failed
+          ? 'failed'
+          : query.data === undefined
+            ? 'checking'
+            : 'none'
 
   return {
     status,
+    // The answer shown is the one for the previous nonce or signatures.
+    isStale: query.isPlaceholderData,
     nonce: found?.nonce,
     hash: found?.hash,
     readyAt: found?.readyAt,

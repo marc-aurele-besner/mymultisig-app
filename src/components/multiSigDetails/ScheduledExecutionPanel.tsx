@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 
 import useScheduledTransaction, { type RequestSchedule } from '../../hooks/useScheduledTransaction'
 import useCancelSchedule from '../../hooks/useCancelSchedule'
+import { SCHEDULE_EXECUTED_SENTINEL } from '../../utils/scheduleLookup'
 import useWalletType from '../../hooks/useWalletType'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 
@@ -12,6 +13,8 @@ interface ScheduledExecutionPanelProps {
   request: MultiSigTransactionRequest
   scheduled: RequestSchedule
   thresholdReached: boolean
+  // Past its validUntil: only a schedule of it is still worth showing.
+  expired?: boolean
   // The request can no longer run (its owner change is out of date): nothing
   // can be scheduled or executed, but a schedule can still be cancelled.
   blocked?: boolean
@@ -27,6 +30,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
   request,
   scheduled,
   thresholdReached,
+  expired = false,
   blocked = false
 }) => {
   const { walletType } = useWalletType(multiSigAddress)
@@ -35,10 +39,15 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
   const cancellation = useCancelSchedule(multiSigAddress, scheduled.hash)
 
   const { status, readyAt } = scheduled
-  const isScheduled = status === 'scheduled' && readyAt != null
+  const isUnconfirmed = status === 'unconfirmed'
+  // Live: on chain and not yet run. It may be run or cancelled from here even
+  // when it cannot be tied to this request, since it is the same call.
+  const isScheduled =
+    (status === 'scheduled' || isUnconfirmed) && readyAt != null && readyAt !== SCHEDULE_EXECUTED_SENTINEL
   const isExecutedViaSchedule = status === 'executed'
   if (walletType !== 'extended' || status === 'off') return null
-  if (!timelockEnabled && !isScheduled && !isExecutedViaSchedule) return null
+  if (!timelockEnabled && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
+  if (expired && !isScheduled && !isExecutedViaSchedule && !isUnconfirmed) return null
 
   const nowSeconds = BigInt(Math.floor(Date.now() / 1000))
   const isReady = isScheduled && readyAt <= nowSeconds
@@ -52,7 +61,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
         <p className='text-sm text-muted-foreground'>
           This wallet enforces a {timelockDelay != null ? formatDelay(timelockDelay) : ''} timelock on sensitive calls
           (privileged self-calls and large transfers).{' '}
-          {isScheduled || isExecutedViaSchedule
+          {isScheduled || isExecutedViaSchedule || isUnconfirmed
             ? ''
             : looksSensitive
               ? 'This request looks sensitive: a direct execution will revert — schedule it instead.'
@@ -60,7 +69,18 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
         </p>
       )}
 
-      {isExecutedViaSchedule ? (
+      {isUnconfirmed && (
+        <p className='text-sm font-medium text-destructive'>
+          A call identical to this one {isScheduled ? 'is already scheduled' : 'was already executed through the timelock'}{' '}
+          (nonce {String(scheduled.nonce)}). It cannot be confirmed that it was scheduled from this request: nothing
+          readable here ties the two together.{' '}
+          {isScheduled
+            ? 'Executing or cancelling it acts on that scheduled call.'
+            : 'Check the wallet history before signing or running it again.'}
+        </p>
+      )}
+
+      {isUnconfirmed && !isScheduled ? null : isExecutedViaSchedule ? (
         <span className='text-sm font-semibold text-primary'>This request was executed through the timelock.</span>
       ) : status === 'checking' ? (
         <span className='text-sm text-muted-foreground'>Checking whether this request is already scheduled…</span>
@@ -75,7 +95,9 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
         <div className='flex flex-wrap items-center gap-2'>
           <Button
             variant='outline'
-            disabled={blocked || !thresholdReached || !ready || schedule.isPending || schedule.isSuccess}
+            disabled={
+              blocked || scheduled.isStale || !thresholdReached || !ready || schedule.isPending || schedule.isSuccess
+            }
             onClick={() => void sendSchedule()}
           >
             {schedule.isPending ? 'Confirm in your wallet...' : 'Schedule with collected signatures'}

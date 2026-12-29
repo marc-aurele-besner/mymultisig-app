@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { MultiSigExecTransactionArgs, MultiSigTransactionRequest } from '../../models/MultiSigs'
@@ -13,6 +13,9 @@ interface ExecuteRequestProps {
   existingRequestId: string
   // False where the surrounding view already explains an unknown wallet type.
   showWalletTypeNotice?: boolean
+  // True from the wallet prompt on. This component records the execution from
+  // the receipt, so its parent must keep it mounted while this is true.
+  onSendingChange?: (sending: boolean) => void
 }
 
 const ExecuteRequest: React.FC<ExecuteRequestProps> = ({
@@ -20,7 +23,8 @@ const ExecuteRequest: React.FC<ExecuteRequestProps> = ({
   args,
   requestDetails,
   existingRequestId,
-  showWalletTypeNotice = true
+  showWalletTypeNotice = true,
+  onSendingChange
 }) => {
   const {
     preparationError,
@@ -40,6 +44,13 @@ const ExecuteRequest: React.FC<ExecuteRequestProps> = ({
     requestDetails,
     existingRequestId
   )
+
+  const sending = isPending || isSuccess
+  useEffect(() => {
+    onSendingChange?.(sending)
+    // The parent's callback is recreated per render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sending])
 
   const errorReason =
     preparationError != null && typeof preparationError === 'object' && 'reason' in preparationError

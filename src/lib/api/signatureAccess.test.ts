@@ -121,6 +121,20 @@ describe('keepSignatureBlob', () => {
     expect(keepSignatureBlob(scheduled, { request: { scheduledNonce: '6' } }).scheduledNonce).toBe('6')
   })
 
+  it('merges a patch of one field into the stored request', () => {
+    const next = keepSignatureBlob(existing, { request: { scheduledNonce: '6' } })
+    expect(next).toEqual({ ...request.request, scheduledNonce: '6' })
+  })
+
+  it('does not bring back a blob another owner has cleared', () => {
+    const cleared = { signatures: [], ownerSigners: [], request: { ...request.request, signatures: '' } }
+    expect(keepSignatureBlob(cleared, { request: { scheduledNonce: '6' } }).signatures).toBe('')
+  })
+
+  it('lets a reset clear the blob when its patch names none', () => {
+    expect(keepSignatureBlob(existing, { request: { scheduledNonce: '6' }, signatures: [] }).signatures).toBe('')
+  })
+
   it('lets a reset clear the blob', () => {
     expect(
       keepSignatureBlob(existing, { request: { ...request.request, signatures: '' }, signatures: [] }).signatures

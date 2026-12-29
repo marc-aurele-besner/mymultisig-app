@@ -11,7 +11,15 @@ import { recoverAddress } from 'viem'
 // it was signed after any schedule at an older one.
 export type ScheduleBinding = 'request' | 'current' | 'unknown'
 
-export type FoundSchedule = { nonce: bigint; hash: `0x${string}`; readyAt: bigint }
+// `confirmed` is false for a schedule of a call identical to the request that
+// nothing ties to the request itself. scheduleTransaction prunes the on-chain
+// approvals it consumed, so a request approved only that way (or one whose
+// signatures were wiped or are not readable) leaves no evidence once the
+// nonce was not recorded.
+export type FoundSchedule = { nonce: bigint; hash: `0x${string}`; readyAt: bigint; confirmed: boolean }
+
+// Sentinel scheduledReadyAt writes after executeScheduled to block replays.
+export const SCHEDULE_EXECUTED_SENTINEL = 2n ** 256n - 1n
 
 export type ScheduleLookupInput = {
   pinned?: bigint
@@ -41,7 +49,7 @@ export const findSchedule = async ({
 
   if (pinned != null) {
     const [entry] = await read([pinned])
-    return entry!.readyAt > 0n ? entry! : null
+    return entry!.readyAt > 0n ? { ...entry!, confirmed: true } : null
   }
 
   if (recorded != null && /^\d+$/.test(recorded) && BigInt(recorded) < currentNonce) {
@@ -52,21 +60,29 @@ export const findSchedule = async ({
     // were wiped (cascade, reset) or cannot be recovered (contract owners)
     // prove nothing.
     if (entry!.readyAt > 0n && ((await approves(entry!.hash)) || !(await approves(hashAt(currentNonce))))) {
-      return entry!
+      return { ...entry!, confirmed: true }
     }
   }
 
   // Never recorded: scheduled outside this page, or the record was not saved.
-  // Walk back from the newest consumed nonce, keeping only a hash the request
-  // itself approves.
+  // Walk back from the newest consumed nonce for a hash the request itself
+  // approves. Failing that, remember the newest identical schedule, a live one
+  // before an executed one.
+  let unconfirmed: FoundSchedule | null = null
   for (let end = currentNonce; end > 0n; end -= CHUNK) {
     const start = end > CHUNK ? end - CHUNK : 0n
     const nonces = Array.from({ length: Number(end - start) }, (_, i) => end - 1n - BigInt(i))
     for (const entry of await read(nonces)) {
-      if (entry.readyAt > 0n && (await approves(entry.hash))) return entry
+      if (entry.readyAt === 0n) continue
+      if (await approves(entry.hash)) return { ...entry, confirmed: true }
+      const better =
+        unconfirmed == null ||
+        (unconfirmed.readyAt === SCHEDULE_EXECUTED_SENTINEL && entry.readyAt !== SCHEDULE_EXECUTED_SENTINEL)
+      if (better) unconfirmed = { ...entry, confirmed: false }
     }
   }
-  return null
+  // Approved for the current nonce: signed after that schedule, so not its own.
+  return unconfirmed != null && !(await approves(hashAt(currentNonce))) ? unconfirmed : null
 }
 
 // True when one of the request's off-chain signatures recovers to its stored

@@ -26,7 +26,7 @@ import useDeleteMultiSigRequest from '../../hooks/useDeleteMultiSigRequest'
 import useResetMultiSigRequest from '../../hooks/useResetMultiSigRequest'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useRequestApprovalState from '../../hooks/useRequestApprovalState'
-import useRequestSchedule from '../../hooks/useRequestSchedule'
+import useRequestSchedule, { SCHEDULE_EXECUTED_SENTINEL } from '../../hooks/useRequestSchedule'
 import useMultiSigs from '../../states/multiSigs'
 
 interface MultiSigRequestDetailProps {
@@ -76,6 +76,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   const [isReset, setIsReset] = useState(false)
   // Amounts are shown in friendly native units by default; this flips them to raw wei.
   const [showRawAmount, setShowRawAmount] = useState(false)
+  // The request whose execution is in the wallet or on its way.
+  const [sendingId, setSendingId] = useState<string | null>(null)
   const chainId = useChainId()
   const chain = useChains().find((c) => c.id === chainId)
   const nativeSymbol = chain?.nativeCurrency.symbol ?? 'ETH'
@@ -100,7 +102,9 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   } = useRequestApprovalState(
     requestDetails != null ? requestDetails.multiSigAddress : '0x',
     requestDetails,
-    scheduled.nonce
+    // An unconfirmed schedule may be another request's: this one is still
+    // signed and approved at the current nonce.
+    scheduled.status === 'unconfirmed' ? undefined : scheduled.nonce
   )
 
   const deleted = useDeleteMultiSigRequest(multiSigRequestId, multiSigRequestId, isDeleted)
@@ -220,6 +224,18 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   // whatever the queue says about the request (a cascade can cancel it).
   const isScheduled = scheduled.status === 'scheduled'
   const isSpent = isScheduled || scheduled.status === 'executed'
+  // Whether it is scheduled is not known (yet): a reset could throw away what
+  // ties the request to its schedule, so it is neither advised nor offered.
+  const scheduleUnknown =
+    scheduled.status === 'failed' ||
+    scheduled.status === 'checking' ||
+    (scheduled.status === 'none' && scheduled.isStale)
+  const isUnconfirmed = scheduled.status === 'unconfirmed'
+  const unconfirmedLabel = scheduled.readyAt === SCHEDULE_EXECUTED_SENTINEL ? 'May be executed' : 'May be scheduled'
+  // ExecuteRequest records the execution from the receipt. The nonce (and with
+  // an admin call the owners or threshold) changes on chain before that, so
+  // nothing read from the chain may unmount it once it has sent.
+  const isSending = sendingId === requestDetails.id
 
   const statusLabel = requestDetails.isExecuted
     ? executionOutcome === 'failed'
@@ -233,6 +249,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
         ? 'Executed'
         : requestDetails.isCancelled
           ? 'Cancelled'
+          : isUnconfirmed
+            ? unconfirmedLabel
           : isExpired
             ? 'Expired'
             : staleOwners?.blocking
@@ -402,53 +420,72 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
         ) : (
           <Fragment>
             <div className='flex flex-col gap-6 border-t border-border p-5 md:p-6'>
-              {isExpired && !isSpent && (
+              {isExpired && !isSpent && !isSending && (
                 <Callout>
                   This request&apos;s signatures expired on {new Date(Number(validUntil) * 1000).toLocaleString()}. The
-                  wallet refuses them (SignatureExpired). Reset the signatures and collect them again with a new
-                  deadline.
+                  wallet refuses them (SignatureExpired).
+                  {!scheduleUnknown && !isUnconfirmed && ' Reset the signatures and collect them again with a new deadline.'}
                 </Callout>
               )}
-              {staleCallout}
+              {!isSending && staleCallout}
               {/* On-chain approvals and the timelock stay hidden until the type is known. */}
               <WalletTypeNotice status={walletTypeStatus} onRetry={retryWalletType} />
               {/* Waits for the schedule lookup: a scheduled request's approvals fail at the current nonce. */}
-              {thresholdReached &&
-                !isExpired &&
-                !isSpent &&
-                scheduled.status !== 'checking' &&
-                !staleOwners?.blocking && (
-                  <ActionRow
-                    title='Execute this request'
-                    hint={preflightBlocked ? undefined : 'Enough approvals are collected.'}
-                  >
-                    {signaturesRedacted ? (
-                      <SignaturesLockedNotice isOwner={isOwner} />
-                    ) : preflightBlocked ? (
-                      <Callout>
-                        The wallet rejects the collected approvals (owners may have changed or the nonce moved). Reset the
-                        signatures and collect them again.
-                      </Callout>
+              {(isSending ||
+                (thresholdReached &&
+                  !isExpired &&
+                  !isSpent &&
+                  scheduled.status !== 'checking' &&
+                  !staleOwners?.blocking)) && (
+                <ActionRow
+                  title='Execute this request'
+                  hint={preflightBlocked || isSending ? undefined : 'Enough approvals are collected.'}
+                >
+                  {signaturesRedacted ? (
+                    <SignaturesLockedNotice isOwner={isOwner} />
+                  ) : preflightBlocked && !isSending ? (
+                    scheduleUnknown ? (
+                      <Fragment>
+                        <Callout>
+                          The wallet rejects the collected approvals at its current nonce, and whether this request is
+                          already scheduled could not be checked yet. Keep the signatures until it is.
+                        </Callout>
+                        <Button variant='outline' onClick={() => scheduled.refetch()}>
+                          Retry
+                        </Button>
+                      </Fragment>
                     ) : (
-                      <ExecuteRequest
-                        multiSigAddress={requestDetails.multiSigAddress}
-                        args={requestDetails.request}
-                        requestDetails={requestDetails}
-                        existingRequestId={requestDetails.id}
-                        showWalletTypeNotice={false}
-                      />
-                    )}
-                  </ActionRow>
-                )}
-              {modern && (isSpent || !isExpired) && (
+                      <Callout>
+                        {isUnconfirmed
+                          ? 'The wallet rejects the collected approvals at its current nonce. Read the timelock notice below before collecting new ones.'
+                          : 'The wallet rejects the collected approvals (owners may have changed or the nonce moved). Reset the signatures and collect them again.'}
+                      </Callout>
+                    )
+                  ) : (
+                    <ExecuteRequest
+                      key={requestDetails.id}
+                      multiSigAddress={requestDetails.multiSigAddress}
+                      args={requestDetails.request}
+                      requestDetails={requestDetails}
+                      existingRequestId={requestDetails.id}
+                      showWalletTypeNotice={false}
+                      onSendingChange={(sending) => setSendingId(sending ? requestDetails.id : null)}
+                    />
+                  )}
+                </ActionRow>
+              )}
+              {/* Stays mounted for the same reason: it records executeScheduled. */}
+              {modern && (
                 <ScheduledExecutionPanel
+                  key={requestDetails.id}
                   multiSigAddress={requestDetails.multiSigAddress}
                   request={requestDetails}
                   scheduled={scheduled}
+                  expired={isExpired}
                   thresholdReached={thresholdReached && !signaturesRedacted}
                   // Stale signatures (another schedule or execution took their nonce)
                   // cannot be scheduled either. A scheduled request's own are spent.
-                  blocked={staleOwners?.blocking || (!isSpent && preflightBlocked)}
+                  blocked={staleOwners?.blocking || (!isSpent && !isUnconfirmed && preflightBlocked)}
                 />
               )}
               {!isSpent && (
@@ -500,7 +537,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
 
             <div className='flex flex-col gap-6 border-t border-border bg-muted/20 p-5 md:p-6'>
               <p className='text-xs font-medium uppercase tracking-wider text-muted-foreground'>Manage</p>
-              {!isSpent && (
+              {!isSpent && !scheduleUnknown && !isSending && (
                 <ActionRow title='Clear signatures' hint='Removes every collected signature so owners sign again.'>
                   <Button variant='outline' onClick={() => setIsReset(true)}>
                     Reset signatures

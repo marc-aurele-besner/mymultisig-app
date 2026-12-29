@@ -17,6 +17,7 @@ Basic.args = {
   multiSigAddress: '0x2222222222222222222222222222222222222222',
   scheduled: {
     status: 'scheduled',
+    isStale: false,
     nonce: 4n,
     hash: '0x1111111111111111111111111111111111111111111111111111111111111111',
     readyAt: 1750000000n,

@@ -240,6 +240,61 @@ describe('an unpinned request after a reload', () => {
   })
 })
 
+// scheduleTransaction prunes the approvals it consumed (the mocked chain, like
+// the wallet, answers none), so these leave nothing tying them to the request.
+describe('a schedule nothing ties to the request', () => {
+  const unsigned = { signatures: [], ownerSigners: [] }
+
+  it('is unconfirmed, not absent, when only on-chain approvals backed it', async () => {
+    const chain: Chain = { nonce: 3n, readyAt: new Map() }
+    const request = await signed('a', transfer('1'), 3n, unsigned)
+    schedule(chain, request.request)
+    const found = await look(chain, request)
+    expect(found.status).toBe('unconfirmed')
+    expect(found.nonce).toBe(3n)
+    expect(found.readyAt).toBe(100n)
+  })
+
+  it('is unconfirmed for a reader who is not served the signatures', async () => {
+    const chain: Chain = { nonce: 3n, readyAt: new Map() }
+    const request = await signed('a', transfer('1'), 3n, { signatures: [], signaturesRedacted: true })
+    schedule(chain, request.request)
+    expect((await look(chain, request)).status).toBe('unconfirmed')
+  })
+
+  it('reports a live identical schedule before an executed one', async () => {
+    const chain: Chain = { nonce: 3n, readyAt: new Map() }
+    schedule(chain, transfer('1'))
+    schedule(chain, transfer('1'), SCHEDULE_EXECUTED_SENTINEL)
+    const found = await look(chain, await signed('a', transfer('1'), 3n, unsigned))
+    expect(found.nonce).toBe(3n)
+    expect(found.readyAt).toBe(100n)
+  })
+})
+
+describe('sending the schedule', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  it('records the nonce and nothing else from this copy of the request', async () => {
+    const patches: unknown[] = []
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') patches.push(JSON.parse(String(init.body)))
+      return Response.json({ content: [] })
+    }) as typeof fetch
+    const chain: Chain = { nonce: 3n, readyAt: new Map() }
+    const request = await signed('a', transfer('1'), 3n, { request: { ...transfer('1'), signatures: '0xstale' } })
+    const browser = await openBrowser(chain)
+    const actions = await browser.load(() =>
+      useScheduledTransaction(WALLET, request, useRequestSchedule(WALLET, request), true)
+    )
+    await actions.sendSchedule()
+    expect(patches).toEqual([{ request: { scheduledNonce: '3' } }])
+  })
+})
+
 describe('executing a scheduled request', () => {
   it('sends the scheduled nonce, not the current one', async () => {
     const chain: Chain = { nonce: 3n, readyAt: new Map() }
