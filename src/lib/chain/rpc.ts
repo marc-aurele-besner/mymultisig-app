@@ -28,11 +28,13 @@ export const serverClient = (chainId: number): PublicClient => {
     const options = { timeout: RPC_TIMEOUT_MS, retryCount: 0 }
     const override = process.env[`RPC_URL_${chainId}`]
     const slug = alchemyNetworkSlug(chainId)
+    // || rather than ??: a copied .env.sample leaves ALCHEMY_API_KEY empty.
+    const alchemyKey = process.env.ALCHEMY_API_KEY || process.env.NEXT_PUBLIC_ALCHEMY_API_KEY
     const urls = override
       ? [override]
       : [
-          ...(process.env.ALCHEMY_API_KEY && slug
-            ? [`https://${slug}.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`]
+          ...(alchemyKey && slug
+            ? [`https://${slug}.g.alchemy.com/v2/${alchemyKey}`]
             : []),
           undefined // the chain's public RPC
         ]
