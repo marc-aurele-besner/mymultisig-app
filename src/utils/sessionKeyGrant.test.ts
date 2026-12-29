@@ -1,5 +1,9 @@
+import { encodeFunctionData, type Abi } from 'viem'
+import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
+
 import { SESSION_KEY_MODULE_ADDRESS } from '../constants/abi/sessionKeyModule'
 import { decodeSessionKeyGrant, encodeGrantSessionKey, grantBreadth, grantRejections } from './sessionKeys'
+import { decodeBatchSessionKeyGrants } from './batchSessionKeyGrant'
 import { encodeUserOpCallData } from './userOp'
 import { decodeUserOpSessionKeyGrant } from './userOpSessionKeyGrant'
 
@@ -68,6 +72,42 @@ describe('decodeUserOpSessionKeyGrant', () => {
     expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: same })).not.toBeNull()
     const differs = { ...request, userOpJson: json(OTHER) }
     expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: differs })).toBeNull()
+  })
+})
+
+describe('decodeBatchSessionKeyGrants', () => {
+  const grantModule = SESSION_KEY_MODULE_ADDRESS
+  const steps = [OTHER, grantModule].map((to) => ({ to: to as `0x${string}`, value: '0', data, txnGas: '1' }))
+  const encode = (functionName: string, gas: bigint[] = [1n, 1n]) =>
+    encodeFunctionData({
+      abi: MyMultiSigExtended as Abi,
+      functionName,
+      args: [steps.map((s) => s.to), [0n, 0n], steps.map((s) => s.data), gas]
+    })
+  const request = { to: WALLET, value: '0', data: encode('multiRequest'), txnGas: '1', signatures: '' }
+  const decode = (changes: object) =>
+    decodeBatchSessionKeyGrants({ multiSigAddress: WALLET, request: { ...request, ...changes } as never })
+
+  it('decodes only the steps that call the module', () => {
+    for (const functionName of ['multiRequest', 'multiRequestStrict']) {
+      const found = decode({ data: encode(functionName), batchSteps: steps })
+      expect(found.map((g) => [g.index, g.listed, g.grant.key])).toEqual([[1, true, KEY]])
+    }
+  })
+
+  it('does not tie a grant to a stored step that differs from the signed one', () => {
+    for (const batchSteps of [undefined, [steps[1]], [steps[0], { ...steps[1], value: '1' }]]) {
+      expect(decode({ batchSteps }).map((g) => g.listed)).toEqual([false])
+    }
+  })
+
+  it('claims nothing unless the wallet CALLs a well-formed batch on itself', () => {
+    expect(decode({ to: OTHER, batchSteps: steps })).toEqual([])
+    expect(decode({ operation: '1' })).toEqual([])
+    expect(decode({ data: `${request.data}00` })).toEqual([])
+    expect(decode({ data: encode('multiRequest', [1n]) })).toEqual([])
+    // Stored steps alone claim nothing.
+    expect(decode({ data: '0x', batchSteps: steps })).toEqual([])
   })
 })
 
