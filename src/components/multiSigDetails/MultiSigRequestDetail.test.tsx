@@ -46,6 +46,10 @@ type Chain = {
   // The wallet replaced what it sent; only the replacement is mined.
   replacement?: 'speed-up' | 'cancel'
   receiptDown?: boolean
+  // A timelock with nothing scheduled yet.
+  timelock?: boolean
+  // The owner dismisses the wallet prompt.
+  rejects?: boolean
   probeDown?: boolean
   // The mined execution's inner call failed.
   callFails?: boolean
@@ -82,7 +86,7 @@ const answer = (chain: Chain, data: Hex): Hex => {
     isOwner: true,
     getOwners: [owner.address],
     allowOnlyOwnerRequest: false,
-    timelockDelay: chain.scheduled || chain.lookupDown ? 60n : 0n,
+    timelockDelay: chain.scheduled || chain.lookupDown || chain.timelock ? 60n : 0n,
     sensitiveValueThreshold: 0n,
     isSensitiveSelector: false,
     getApprovedOwners: [],
@@ -194,7 +198,8 @@ const open = async (chain: Chain, request: MultiSigTransactionRequest) => {
       if (init?.method === 'PATCH') {
         const patch = JSON.parse(String(init.body))
         patches.push(patch)
-        stored = { ...stored, ...patch }
+        // As the route does: `request` is merged field by field.
+        stored = { ...stored, ...patch, request: { ...stored.request, ...patch.request } }
         return Response.json({ content: stored })
       }
       return Response.json({ content: [stored] })
@@ -202,7 +207,11 @@ const open = async (chain: Chain, request: MultiSigTransactionRequest) => {
     if (url.startsWith('/api/')) return Response.json({ content: [] })
     // The mock connector sends wallet calls to the chain's default RPC.
     const body = JSON.parse(String(init?.body ?? (await (input as Request).text())))
-    if (body.method === 'eth_sendTransaction') chain.sent.push(body.params[0])
+    if (body.method === 'eth_sendTransaction') {
+      if (chain.rejects)
+        return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: 4001, message: 'User rejected the request.' } })
+      chain.sent.push(body.params[0])
+    }
     // Every send gets its own hash, as it would.
     const result = chain.sent.length > 1 ? `0x${word(chain.sent.length)}` : TX_HASH
     return Response.json({ jsonrpc: '2.0', id: body.id, result })
@@ -490,6 +499,53 @@ describe('executing a scheduled call', () => {
     await until(() => recorded(page.patches).length > 0, 'the request to be marked executed', page.text)
     page.close()
   })
+})
+
+const timelockSends = [
+  ['Schedule with collected signatures', { timelock: true }, 'The request was not scheduled.', makeRequest()],
+  [
+    'Execute scheduled request',
+    { nonce: 4n, scheduled: { nonce: 3n, readyAt: 100n } },
+    'nothing was executed',
+    makeRequest({ scheduledNonce: '3' })
+  ]
+] as const
+
+describe('a timelock transaction that did not run', () => {
+  const failures = [
+    ['reverted', { reverts: true }, 'reverted on chain'],
+    ['was replaced by a cancel', { replacement: 'cancel' }, 'cancelled in your wallet']
+  ] as const
+
+  for (const [button, state, consequence, request] of timelockSends) {
+    for (const [what, outcome, message] of failures) {
+      it(`"${button}" says it ${what} and can be tried again`, async () => {
+        const chain = fresh({ ...state, ...outcome })
+        const page = await sendExecution(chain, request, button)
+        chain.mined = true
+        await until(() => page.text().includes(message), `"${message}"`, page.text)
+        expect(page.text()).toContain(consequence)
+        expect(recorded(page.patches)).toEqual([])
+        // Trying again also takes the message away.
+        chain.mined = false
+        await until(() => click(page.container, 'Try again'), '"Try again"', page.text)
+        await until(() => chain.sent.length === 2, 'the second transaction')
+        await until(() => !page.text().includes(message), 'the message to go')
+        page.close()
+      })
+    }
+
+    it(`"${button}" can be tried again after the wallet prompt is dismissed`, async () => {
+      const chain = fresh({ ...state, rejects: true })
+      const page = await open(chain, request)
+      await until(() => click(page.container, button), `"${button}"`, page.text)
+      await until(() => page.text().includes('Cancelled in your wallet'), 'the notice', page.text)
+      chain.rejects = false
+      await until(() => click(page.container, 'Try again'), '"Try again"', page.text)
+      await until(() => chain.sent.length === 1, 'the transaction')
+      page.close()
+    })
+  }
 })
 
 describe('while the wallet type cannot be read', () => {
