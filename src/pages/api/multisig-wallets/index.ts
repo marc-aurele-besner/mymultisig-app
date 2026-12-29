@@ -7,6 +7,7 @@ import { rowToMultiSig } from '../../../lib/db/mappers'
 import { ensureUserId } from '../../../lib/db/users'
 import { trackMultisigCreated } from '../../../lib/channlize/events'
 import { parseBody, parseQueryString, withSession, withVerifiedAs } from '../../../lib/api/middleware'
+import { readWalletState, WalletReadError } from '../../../lib/chain/walletState'
 
 // /api/multisig-wallets hosts three actions on one path:
 //   POST   createMultiSigWallet  (idempotent upsert on (chainId, address))
@@ -16,23 +17,35 @@ import { parseBody, parseQueryString, withSession, withVerifiedAs } from '../../
 // The two writes have distinct shapes (POST = upsert, PATCH = partial patch)
 // — splitting them on the HTTP verb keeps the URL flat while staying honest
 // about the payload each call expects.
+//
+// Owners, threshold, owner count, nonce, type and request policy are never taken
+// from the client: a saved row mirrors what the wallet reports on its chain.
+// Ownership is not decided from these rows (see lib/api/requestAccess.ts).
+
+const sendReadError = (res: NextApiResponse, error: unknown) => {
+  if (!(error instanceof WalletReadError)) throw error
+  return res.status(error.status).json({ message: error.message, retryable: error.status === 503 })
+}
 
 const upsertHandler = withSession(async (req, res, callerAddress) => {
   const db = getDb()
   const doc = parseBody(req) as Record<string, unknown>
   const existing = await db
-    .select({ id: multisigWallets.id })
+    .select({ id: multisigWallets.id, owners: multisigWallets.owners })
     .from(multisigWallets)
     .where(and(eq(multisigWallets.chainId, Number(doc.chainId)), sql`LOWER(${multisigWallets.address}) = LOWER(${String(doc.address)})`))
     .limit(1)
-  const walletPatch = {
-    threshold: Number(doc.threshold),
-    ownerCount: Number(doc.ownerCount),
-    nonce: Number(doc.nonce ?? 0),
-    owners: (doc.owners as string[]) ?? [],
-    walletType: (doc.walletType as string) ?? 'simple',
-    allowOnlyOwnerRequest: Boolean(doc.allowOnlyOwnerRequest ?? false)
+  let state
+  try {
+    state = await readWalletState(Number(doc.chainId), String(doc.address), [
+      ...((existing[0]?.owners as string[] | undefined) ?? []),
+      ...(Array.isArray(doc.owners) ? doc.owners : []),
+      callerAddress
+    ])
+  } catch (error) {
+    return sendReadError(res, error)
   }
+  const { version, ...walletPatch } = state
   if (existing.length > 0) {
     await db.update(multisigWallets).set(walletPatch).where(eq(multisigWallets.id, existing[0].id))
     console.log('Add content done (updated existing wallet)')
@@ -44,7 +57,7 @@ const upsertHandler = withSession(async (req, res, callerAddress) => {
     factoryAddress: String(doc.factoryAddress),
     contractId: Number(doc.id),
     name: String(doc.name),
-    version: String(doc.version),
+    version,
     address: String(doc.address),
     ...walletPatch,
     isDeployed: Boolean(doc.isDeployed ?? true),
@@ -63,7 +76,7 @@ const upsertHandler = withSession(async (req, res, callerAddress) => {
   return res.status(200).json({ message: 'Add content done' })
 }, { apiKeyScope: 'manage', wallet: (req) => (parseBody(req) as { address?: string }).address })
 
-const patchHandler = withSession(async (req, res) => {
+const patchHandler = withSession(async (req, res, callerAddress) => {
   const db = getDb()
   const doc = parseBody(req) as Record<string, unknown>
   if (!doc.address || doc.chainId === undefined) {
@@ -79,17 +92,18 @@ const patchHandler = withSession(async (req, res) => {
     return res.status(400).json({ message: 'Unknown wallet' })
   }
   const existing = rows[0]
-  await db
-    .update(multisigWallets)
-    .set({
-      threshold: (doc.threshold as number | undefined) ?? existing.threshold,
-      ownerCount: (doc.ownerCount as number | undefined) ?? existing.ownerCount,
-      nonce: (doc.nonce as number | undefined) ?? existing.nonce,
-      owners: (doc.owners as string[] | undefined) ?? existing.owners ?? [],
-      walletType: (doc.walletType as string | undefined) ?? existing.walletType,
-      allowOnlyOwnerRequest: (doc.allowOnlyOwnerRequest as boolean | undefined) ?? existing.allowOnlyOwnerRequest
-    })
-    .where(eq(multisigWallets.id, existing.id))
+  let state
+  try {
+    state = await readWalletState(existing.chainId, existing.address, [
+      ...(existing.owners ?? []),
+      ...(Array.isArray(doc.owners) ? doc.owners : []),
+      callerAddress
+    ])
+  } catch (error) {
+    return sendReadError(res, error)
+  }
+  const { version: _version, ...walletPatch } = state
+  await db.update(multisigWallets).set(walletPatch).where(eq(multisigWallets.id, existing.id))
   console.log('Update wallet done')
   return res.status(200).json({ message: 'Update wallet done' })
 }, { apiKeyScope: 'manage', wallet: (req) => (parseBody(req) as { address?: string }).address })

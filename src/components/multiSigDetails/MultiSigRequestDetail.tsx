@@ -452,6 +452,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       isOwner={isOwner}
                       requestId={requestDetails.id}
                       multiSigAddress={requestDetails.multiSigAddress}
+                      unverified={requestDetails.signaturesUnverified}
                     />
                   ) : preflightBlocked && !isSending ? (
                     scheduleUnknown ? (
@@ -519,6 +520,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                         isOwner={isOwner}
                         requestId={requestDetails.id}
                         multiSigAddress={requestDetails.multiSigAddress}
+                        unverified={requestDetails.signaturesUnverified}
                       />
                     ) : (
                       <SignRequest

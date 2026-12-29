@@ -155,6 +155,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
               isOwner={isOwner}
               requestId={request.id}
               multiSigAddress={request.multiSigAddress}
+              unverified={request.signaturesUnverified}
             />
           </div>
         ) : (

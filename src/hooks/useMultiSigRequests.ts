@@ -22,7 +22,7 @@ const useMultiSigRequests = (multiSigAddress: `0x${string}`) => {
     setIsLoading(true)
     setIsError(false)
     try {
-      const data = (await listMultiSigRequests(multiSigAddress)) as {
+      const data = (await listMultiSigRequests(multiSigAddress, chain.id)) as {
         content?: MultiSigTransactionRequest[]
         walletNonce?: number | null
       }

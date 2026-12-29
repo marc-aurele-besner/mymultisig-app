@@ -15,7 +15,14 @@ jest.mock('../db/neon', () => ({
 import { SQL } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 
-import { cascadeInvalidate, cascadePredicate, CascadeTrigger, requestWithoutBlob, triggerFromState } from './cascade'
+import {
+  cascadeInvalidate,
+  cascadePredicate,
+  CascadeScope,
+  CascadeTrigger,
+  requestWithoutBlob,
+  triggerFromState
+} from './cascade'
 
 const dialect = new PgDialect()
 const render = (...args: Parameters<typeof cascadePredicate>) => dialect.sqlToQuery(cascadePredicate(...args))
@@ -78,7 +85,7 @@ describe('cascadeInvalidate WHERE clause', () => {
   const cases = triggers.flatMap((trigger) => [null, '7'].map((txnNonce) => ({ trigger, txnNonce })))
 
   it.each(cases)('keeps every condition in force ($trigger, nonce $txnNonce)', async ({ trigger, txnNonce }) => {
-    await cascadeInvalidate(source(txnNonce), trigger, 3)
+    await cascadeInvalidate(source(txnNonce), trigger, 3, { chainId: null, includeUntagged: false })
     const { terms, operators } = topLevel(dialect.sqlToQuery(mockWhere as SQL).sql)
 
     expect(operators).toEqual(Array(6).fill('and'))
@@ -91,6 +98,21 @@ describe('cascadeInvalidate WHERE clause', () => {
       `("multisig_requests"."request"->>'mode') IS DISTINCT FROM 'userop'`
     ])
     expect(terms[6]).toBe(dialect.sqlToQuery(cascadePredicate(source(txnNonce), trigger, '3')).sql.replace(/\$1/, '$6'))
+  })
+
+  const scopes: CascadeScope[] = [
+    { chainId: 1, includeUntagged: false },
+    { chainId: 1, includeUntagged: true }
+  ]
+
+  it.each(scopes)('adds the chain as one more condition (untagged rows: $includeUntagged)', async (scope) => {
+    for (const { trigger, txnNonce } of cases) {
+      await cascadeInvalidate(source(txnNonce), trigger, 3, scope)
+      const { terms, operators } = topLevel(dialect.sqlToQuery(mockWhere as SQL).sql)
+
+      expect(operators).toEqual(Array(7).fill('and'))
+      expect(terms[6]).toContain("->>'chainId')")
+    }
   })
 })
 

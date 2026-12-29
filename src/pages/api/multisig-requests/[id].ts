@@ -1,8 +1,8 @@
-import { desc, eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../../../lib/db/neon'
-import { multisigRequests, multisigWallets } from '../../../lib/db/schema'
+import { multisigRequests } from '../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../lib/db/mappers'
 import { clearRequestSignatures, ensureUserId, recordRequestSignature } from '../../../lib/db/users'
 import { cascadeInvalidate } from '../../../lib/api/cascade'
@@ -14,9 +14,13 @@ import { parseBody, parseIdParam, withSession, withVerifiedAsOwner } from '../..
 import {
   checkSignaturesPatch,
   keepSignatureBlob,
+  mayAskFor,
   resolveReader,
   withSignatureAccess
 } from '../../../lib/api/signatureAccess'
+import { cascadeScope, resolveRequestAccess, UNVERIFIED_MESSAGE, Verdict } from '../../../lib/api/requestAccess'
+import { findOwnExecution } from '../../../lib/api/recordExecution'
+import { findWalletRow } from '../../../lib/db/walletRows'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
 //   GET    getMultiSigRequestById     (public read; returns {content: [row]},
@@ -35,22 +39,19 @@ const getHandler = async (req: NextApiRequest, res: NextApiResponse) => {
   const reader = await resolveReader(req)
   if (!reader.ok) return res.status(reader.status).json({ message: reader.message })
   const db = getDb()
-  const rows = await db
-    .select({ request: multisigRequests, walletOwners: multisigWallets.owners })
-    .from(multisigRequests)
-    .leftJoin(multisigWallets, sql`LOWER(${multisigWallets.address}) = LOWER(${multisigRequests.multiSigAddress})`)
-    .where(eq(multisigRequests.id, id))
-    .orderBy(desc(multisigWallets.id))
-    .limit(1)
+  const rows = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   if (rows.length === 0) return res.status(404).json({ message: 'Data not found' })
+  // Raw signatures only for the wallet's owners (see signatureAccess.ts).
+  const verdict: Verdict = mayAskFor(reader.caller, rows[0].multiSigAddress)
+    ? (await resolveRequestAccess(rows[0], reader.caller.address)).verdict
+    : 'not-owner'
   return res.status(200).json({
-    message: 'Data retrieved',
-    // Raw signatures only for the wallet's owners (see signatureAccess.ts).
-    content: [withSignatureAccess(rowToMultiSigRequest(rows[0].request), reader.caller, rows[0].walletOwners)]
+    message: verdict === 'unknown' ? UNVERIFIED_MESSAGE : 'Data retrieved',
+    content: [withSignatureAccess(rowToMultiSigRequest(rows[0]), verdict)]
   })
 }
 
-const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAddress, id) => {
+const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAddress, id, access) => {
   const db = getDb()
   const existingRows = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   if (existingRows.length === 0) {
@@ -58,6 +59,17 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   }
   const existing = existingRows[0]
   const patch = parseBody(req) as Record<string, unknown>
+
+  // The chain is fixed when the request is created: ownership is checked on it.
+  const changes = patch.request as { chainId?: unknown } | null | undefined
+  if (
+    changes != null &&
+    typeof changes === 'object' &&
+    'chainId' in changes &&
+    changes.chainId !== (existing.request as { chainId?: unknown }).chainId
+  ) {
+    return res.status(409).json({ message: 'The chain of a request cannot be changed' })
+  }
 
   // State-machine guards. Once a request is cancelled or executed, those
   // flags are terminal — letting callers flip them off lets a stale
@@ -124,12 +136,7 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   //     cascade; this catches PATCH-based resets too).
   let cascade: { cancelledIds: string[] } = { cancelledIds: [] }
   if (execFlipped || signaturesReset) {
-    const walletRows = await db
-      .select({ nonce: multisigWallets.nonce })
-      .from(multisigWallets)
-      .leftJoin(multisigRequests, sql`LOWER(${multisigWallets.address}) = LOWER(${multisigRequests.multiSigAddress})`)
-      .where(eq(multisigRequests.id, id))
-      .limit(1)
+    const scope = await cascadeScope(existing, access, callerAddress)
     cascade = await cascadeInvalidate(
       {
         id: existing.id,
@@ -137,7 +144,8 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
         txnNonce: existing.txnNonce ?? null
       },
       execFlipped ? (nextSuccessful ? 'executed' : 'failed') : 'reset',
-      walletRows[0]?.nonce ?? null
+      (await findWalletRow(existing.multiSigAddress, scope.chainId))?.nonce ?? null,
+      scope
     )
   }
 
@@ -165,19 +173,7 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   // wallet threshold, so later signatures don't re-send it. Best-effort; the
   // wallet lookup is one indexed read and the sends run detached.
   if (!execFlipped && !signaturesReset && newSignatureCount != null && newSignatureCount > existing.signatures.length) {
-    const walletRows = await db
-      .select({
-        name: multisigWallets.name,
-        chainName: multisigWallets.chainName,
-        owners: multisigWallets.owners,
-        threshold: multisigWallets.threshold,
-        chainId: multisigWallets.chainId
-      })
-      .from(multisigWallets)
-      .where(sql`LOWER(${multisigWallets.address}) = LOWER(${existing.multiSigAddress})`)
-      .orderBy(desc(multisigWallets.id))
-      .limit(1)
-    const wallet = walletRows[0]
+    const wallet = await findWalletRow(existing.multiSigAddress, access.chainId)
     if (wallet != null && existing.signatures.length < wallet.threshold && newSignatureCount >= wallet.threshold) {
       void notifyThresholdReached(
         {
@@ -212,10 +208,10 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   const updated = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   return res.status(200).json({
     message: 'Data updated',
-    content: rowToMultiSigRequest(updated[0]),
+    content: withSignatureAccess(rowToMultiSigRequest(updated[0]), access.verdict),
     cascade
   })
-}, { apiKeyScope: 'sign' })
+}, { apiKeyScope: 'sign', alsoAllow: (req, row, address) => findOwnExecution(parseBody(req), row, address) })
 
 const deleteHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, _address, id) => {
   // Delete does NOT cascade — it is the explicit "gone" verb and wipes the
