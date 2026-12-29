@@ -1,12 +1,16 @@
 import React from 'react'
 import { erc20Abi } from 'viem'
-import { useChainId, useSendTransaction, useWaitForTransactionReceipt, useWriteContract } from 'wagmi'
-import { useQueryClient } from '@tanstack/react-query'
+import { useChainId, useChains, usePublicClient, useSendTransaction, useWriteContract } from 'wagmi'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import decodeContractError from '../utils/decodeContractError'
 import { reportMultiSigFunded } from '../utils/api'
 import { useNotification } from './notifications'
+import { callFailureReason, toastUnknownResult, waitForCall } from '../utils/waitForCall'
+
+// How long to wait before asking again after the receipt could not be read.
+const RETRY_MS = 5_000
 
 // Direct deposit into the multisig from the connected wallet: a plain native
 // transfer or an ERC-20 `transfer`. Receiving funds needs no signature flow,
@@ -40,19 +44,25 @@ const useFundMultiSig = (multiSigAddress: `0x${string}`) => {
     }
   }, [hash, notificationInfo])
 
-  const { data: receipt, isSuccess: isFinal } = useWaitForTransactionReceipt({
-    hash,
-    confirmations: 1,
-    timeout: 120_000,
-    query: {
-      enabled: !!hash
-    }
+  const chains = useChains()
+  const publicClient = usePublicClient({ chainId })
+  const { data: result } = useQuery({
+    queryKey: ['callResult', chainId, hash],
+    enabled: !!hash && publicClient != null,
+    staleTime: Infinity,
+    // The transaction may still be mined, so keep asking.
+    refetchInterval: (query) => (query.state.data?.outcome === 'unknown' ? RETRY_MS : false),
+    queryFn: () => waitForCall(publicClient!, hash!, 120_000)
   })
+  const outcome = hash != null ? result?.outcome : undefined
+  // Only a successful receipt of the deposit that was sent.
+  const receipt = hash != null && result?.outcome === 'success' ? result.receipt : undefined
+  const isFinal = receipt != null
 
   React.useEffect(() => {
-    if (isFinal && receipt) {
+    if (receipt) {
       const deposit = pendingDeposit.current
-      if (deposit && receipt.status === 'success' && reportedHash.current !== receipt.transactionHash) {
+      if (deposit && reportedHash.current !== receipt.transactionHash) {
         reportedHash.current = receipt.transactionHash
         reportMultiSigFunded({
           multiSigAddress,
@@ -71,7 +81,26 @@ const useFundMultiSig = (multiSigAddress: `0x${string}`) => {
     }
     // queryClient is stable; the receipt is the real dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFinal, receipt, notificationSuccess])
+  }, [receipt, notificationSuccess])
+
+  React.useEffect(() => {
+    if (hash == null || outcome == null || outcome === 'success') return
+    if (outcome === 'unknown') {
+      toastUnknownResult(
+        'Deposit result unknown',
+        'Check before sending again: it may still go through.',
+        hash,
+        chains.find((c) => c.id === chainId)?.blockExplorers?.default?.url
+      )
+      return
+    }
+    toast.error('Nothing was sent', { description: callFailureReason[outcome] })
+    // Nothing moved: clear the hash so the deposit can be sent again.
+    native.reset()
+    token.reset()
+    // One message per result: the other values change on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hash, outcome])
 
   const fundNative = (amount: bigint) => {
     pendingDeposit.current = { asset: 'native', amount: amount.toString() }
@@ -97,9 +126,11 @@ const useFundMultiSig = (multiSigAddress: `0x${string}`) => {
   return {
     fundNative,
     fundToken,
-    hash,
+    // A speed-up mines under a new hash.
+    hash: receipt?.transactionHash ?? hash,
     receipt,
     isFinal,
+    isUnknown: outcome === 'unknown',
     isPending: native.isPending || token.isPending,
     error,
     reset

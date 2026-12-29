@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 
 import useAdvancedFeatures from './useAdvancedFeatures'
 import decodeContractError from '../utils/decodeContractError'
+import { callFailureReason, toastUnknownResult, waitForCall } from '../utils/waitForCall'
 import {
   CANONICAL_CREATE2_DEPLOYER,
   SESSION_KEY_MODULE_ADDRESS,
@@ -246,14 +247,48 @@ const useSessionKeys = (multiSigAddress: `0x${string}`) => {
         chainId: chain?.id
       })
       toast.info('Deploying the session-key module...')
-      await publicClient.waitForTransactionReceipt({ hash, confirmations: 1, timeout: 180_000 })
-      toast.success('Session-key module deployed on this network')
-      await refetchModuleCode()
+      const { outcome } = await waitForCall(publicClient, hash, 180_000)
+      // null: the code could not be read.
+      const code =
+        outcome === 'success'
+          ? await publicClient.getCode({ address: SESSION_KEY_MODULE_ADDRESS }).catch(() => null)
+          : null
+      if (outcome === 'success' && code != null && code !== '0x') {
+        toast.success('Session-key module deployed on this network')
+      } else if (outcome === 'success' || outcome === 'unknown') {
+        toastUnknownResult(
+          'Module deployment result unknown',
+          outcome === 'success'
+            ? `The transaction succeeded, but no code could be read at ${SESSION_KEY_MODULE_ADDRESS} yet. Reload this page before deploying again.`
+            : 'Reload this page to see whether the module is there before deploying again.',
+          hash,
+          chain?.blockExplorers?.default?.url
+        )
+      } else {
+        toast.error('The session-key module was not deployed', { description: callFailureReason[outcome] })
+      }
+      void refetchModuleCode()
     } catch (error) {
       console.error('Session-key module deploy failed', error)
       toast.error(decodeContractError(error) ?? 'The module deployment failed.')
     } finally {
       setIsDeploying(false)
+    }
+  }
+
+  // What the module has on record for a key; undefined when it cannot be read.
+  const readRevoked = async (key: `0x${string}`): Promise<boolean | undefined> => {
+    try {
+      const record = (await publicClient!.readContract({
+        address: SESSION_KEY_MODULE_ADDRESS,
+        abi: sessionKeyModuleAbi,
+        functionName: 'sessionKey',
+        args: [multiSigAddress, key]
+      })) as { validUntil: number }
+      return Number(record.validUntil) === 0
+    } catch (error) {
+      console.error('Session key record not read', error)
+      return undefined
     }
   }
 
@@ -271,10 +306,45 @@ const useSessionKeys = (multiSigAddress: `0x${string}`) => {
         args: [multiSigAddress, key]
       })
       toast.info('Revoking the session key...')
-      await publicClient.waitForTransactionReceipt({ hash, confirmations: 1, timeout: 120_000 })
-      toast.success('Session key revoked')
+      const { outcome } = await waitForCall(publicClient, hash, 120_000)
+      const explorerUrl = chain?.blockExplorers?.default?.url
+      if (outcome === 'unknown') {
+        toastUnknownResult(
+          'Revoke result unknown',
+          'Refresh the list, and treat the key as still active until it shows as Revoked.',
+          hash,
+          explorerUrl
+        )
+      } else {
+        // The receipt is not enough: the key is dead only if its record says so.
+        const revoked = await readRevoked(key)
+        if (outcome === 'success' && revoked === true) {
+          toast.success('Session key revoked')
+        } else if (outcome === 'success' && revoked === undefined) {
+          toastUnknownResult(
+            'Revoke result unknown',
+            'The transaction succeeded, but the key could not be read back. Refresh the list, and treat the key as still active until it shows as Revoked.',
+            hash,
+            explorerUrl
+          )
+        } else if (revoked === true) {
+          toast.warning('Your revoke did not run', {
+            description: `${outcome === 'success' ? '' : callFailureReason[outcome]} The key already reads as revoked on chain.`,
+            duration: Infinity
+          })
+        } else {
+          const why =
+            outcome === 'success'
+              ? 'The transaction succeeded, but the key is not revoked on chain.'
+              : callFailureReason[outcome]
+          toast.error('Session key NOT revoked', {
+            description: `${why} ${revoked === false ? 'The key is still active.' : 'Treat the key as still active.'}`,
+            duration: Infinity
+          })
+        }
+      }
       setRefreshNonce((n) => n + 1)
-      await refetchRecords()
+      void refetchRecords()
     } catch (error) {
       console.error('Session key revoke failed', error)
       toast.error(decodeContractError(error) ?? 'Revoking the session key failed.')
