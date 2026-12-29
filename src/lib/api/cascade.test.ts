@@ -1,8 +1,21 @@
-jest.mock('../db/neon', () => ({ getDb: () => ({}) }))
+let mockWhere: unknown
+jest.mock('../db/neon', () => ({
+  getDb: () => ({
+    update: () => ({
+      set: () => ({
+        where: (where: unknown) => {
+          mockWhere = where
+          return { returning: async () => [] }
+        }
+      })
+    })
+  })
+}))
 
+import { SQL } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
 
-import { cascadePredicate, requestWithoutBlob, triggerFromState } from './cascade'
+import { cascadeInvalidate, cascadePredicate, CascadeTrigger, requestWithoutBlob, triggerFromState } from './cascade'
 
 const dialect = new PgDialect()
 const render = (...args: Parameters<typeof cascadePredicate>) => dialect.sqlToQuery(cascadePredicate(...args))
@@ -35,6 +48,49 @@ describe('cascadePredicate', () => {
   it('treats a non-numeric stored nonce as unpinned', () => {
     const { sql } = render(source('abc'), 'reset', '4')
     expect(sql).toContain('"txn_nonce" is null')
+  })
+})
+
+// Splits a rendered clause at the AND / OR operators that sit outside every
+// inner pair of parentheses, once the pair and() puts around the whole is gone.
+const topLevel = (clause: string) => {
+  const body = clause.slice(1, -1)
+  const terms: string[] = []
+  const operators: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '(') depth++
+    if (body[i] === ')') depth--
+    const operator = depth === 0 ? /^ (and|or) /i.exec(body.slice(i)) : null
+    if (operator) {
+      terms.push(body.slice(start, i))
+      operators.push(operator[1].toLowerCase())
+      start = i + operator[0].length
+    }
+  }
+  terms.push(body.slice(start))
+  return { terms, operators }
+}
+
+describe('cascadeInvalidate WHERE clause', () => {
+  const triggers: CascadeTrigger[] = ['executed', 'failed', 'reset', 'cancelled']
+  const cases = triggers.flatMap((trigger) => [null, '7'].map((txnNonce) => ({ trigger, txnNonce })))
+
+  it.each(cases)('keeps every condition in force ($trigger, nonce $txnNonce)', async ({ trigger, txnNonce }) => {
+    await cascadeInvalidate(source(txnNonce), trigger, 3)
+    const { terms, operators } = topLevel(dialect.sqlToQuery(mockWhere as SQL).sql)
+
+    expect(operators).toEqual(Array(6).fill('and'))
+    expect(terms.slice(0, 6)).toEqual([
+      'LOWER("multisig_requests"."multi_sig_address") = LOWER($1)',
+      '"multisig_requests"."is_active" = $2',
+      '"multisig_requests"."is_executed" = $3',
+      '"multisig_requests"."is_cancelled" = $4',
+      '("multisig_requests"."id") <> $5',
+      `("multisig_requests"."request"->>'mode') IS DISTINCT FROM 'userop'`
+    ])
+    expect(terms[6]).toBe(dialect.sqlToQuery(cascadePredicate(source(txnNonce), trigger, '3')).sql.replace(/\$1/, '$6'))
   })
 })
 

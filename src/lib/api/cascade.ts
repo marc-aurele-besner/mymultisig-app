@@ -29,7 +29,7 @@
 // pinnedNonceNumeric (numeric cast) — a text comparison would rank '10'
 // below '9'.
 
-import { and, eq, inArray, isNull, sql, SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql, SQL } from 'drizzle-orm'
 
 import { getDb } from '../db/neon'
 import { multisigRequests, requestSignatures } from '../db/schema'
@@ -79,7 +79,9 @@ export const cascadePredicate = (source: CascadeSource, trigger: CascadeTrigger,
   // nonce below a pinned one), so nothing else in the queue survives as-is.
   if (trigger === 'executed' || trigger === 'failed') return sql`TRUE`
   if (isPinned(source.txnNonce)) return sql`${pinnedNonceNumeric()} > ${source.txnNonce}::numeric`
-  return sql`(${isNull(multisigRequests.txnNonce)}) OR (${pinnedNonceNumeric()} > ${walletNonce}::numeric)`
+  // or() parenthesises its terms, which and() in cascadeInvalidate does not do
+  // for a raw fragment: the OR must stay inside the wallet's own conditions.
+  return or(isNull(multisigRequests.txnNonce), sql`${pinnedNonceNumeric()} > ${walletNonce}::numeric`) as SQL
 }
 
 export const cascadeInvalidate = async (
