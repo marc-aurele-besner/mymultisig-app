@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { parseEventLogs, type Abi } from 'viem'
 import { useAccount, useChainId, useChains, usePublicClient, useReadContract, useSignTypedData, useSwitchChain, useWriteContract } from 'wagmi'
 import { toast } from 'sonner'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
@@ -7,6 +8,7 @@ import { JsonFragment } from '@ethersproject/abi'
 import useMultiSigDetails from './useMultiSigDetails'
 import decodeContractError from '../utils/decodeContractError'
 import { buildAllowanceTypedData } from '../utils/transactionTypedData'
+import { callFailureReason, toastUnknownResult, waitForCall } from '../utils/waitForCall'
 
 // Per-owner daily allowance (0.5.0 Extended wallets): a single owner with a
 // non-zero daily cap can move funds with just their own EIP-712 signature —
@@ -87,9 +89,28 @@ const useSpendingAllowance = (multiSigAddress: `0x${string}`) => {
         args: [to, BigInt(valueWei), '0x', BigInt(txnGas), 0n, signature]
       })
       toast.info('Allowance transfer submitted...')
-      await publicClient.waitForTransactionReceipt({ hash, confirmations: 1, timeout: 120_000 })
-      toast.success('Allowance transfer confirmed')
-      setIsSuccess(true)
+      const result = await waitForCall(publicClient, hash, 120_000)
+      if (result.outcome === 'unknown') {
+        toastUnknownResult(
+          'Allowance transfer result unknown',
+          'Do not send it again before you have checked: it may still go through, and a second one would pay twice.',
+          hash,
+          chain.blockExplorers?.default?.url
+        )
+      } else if (result.outcome !== 'success') {
+        toast.error('Nothing was sent', { description: callFailureReason[result.outcome] })
+      } else if (
+        // A wallet that does not require inner calls to succeed mines a failed
+        // transfer as a successful transaction, and only logs TxFailure.
+        parseEventLogs({ abi: MyMultiSigExtended as Abi, eventName: 'TxFailure', logs: result.receipt.logs }).some(
+          (log) => log.address.toLowerCase() === multiSigAddress.toLowerCase()
+        )
+      ) {
+        toast.error('Nothing was sent', { description: 'The transaction was mined, but the transfer inside it failed.' })
+      } else {
+        toast.success('Allowance transfer confirmed')
+        setIsSuccess(true)
+      }
       refetchRemaining()
       refetchAllowanceNonce()
     } catch (spendError) {
