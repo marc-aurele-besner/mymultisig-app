@@ -50,10 +50,48 @@ export const PREDICTED_FACTORY_ADDRESS = FACTORY_DEPLOYMENT_PLAN[FACTORY_DEPLOYM
 // An error whose message is written for the person deploying.
 export class FactoryDeployError extends Error {
   name = 'FactoryDeployError'
+  // Set when the opcode check is what stopped the run.
+  chainSupport?: Exclude<ChainSupport, 'supported'>
+
+  constructor(message: string, chainSupport?: Exclude<ChainSupport, 'supported'>) {
+    super(message)
+    this.chainSupport = chainSupport
+  }
+}
+
+// The only Cancun opcodes in the artifacts are TSTORE and TLOAD, in the Extended
+// wallet's reentrancy guard. Deploying the four contracts runs neither, so a
+// chain without them takes the factory and then fails inside those wallets.
+//
+// Init code that stores 0x2a in transient storage, loads it back and returns it:
+// PUSH1 2a PUSH1 00 TSTORE PUSH1 00 TLOAD PUSH1 00 MSTORE PUSH1 20 PUSH1 00 RETURN
+export const OPCODE_PROBE: Hex = '0x602a60005d60005c60005260206000f3'
+const OPCODE_PROBE_RESULT: Hex = `0x${'2a'.padStart(64, '0')}`
+
+export type ChainSupport = 'supported' | 'unsupported' | 'unknown'
+
+// How nodes word an opcode their EVM does not have (geth, reth, anvil, besu,
+// erigon, nethermind). Anything else, a revert included, proves nothing.
+const MISSING_OPCODE = /invalid ?opcode|opcode ?not ?found|not ?activated|undefined instruction|bad ?instruction/i
+
+const errorText = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) return String(error)
+  const { message, details, data, cause } = error as Record<string, unknown>
+  return [message, details, data, cause && errorText(cause)].filter((part) => typeof part === 'string').join('\n')
+}
+
+export const checkChainSupport = async (call: (data: Hex) => Promise<Hex | undefined>): Promise<ChainSupport> => {
+  try {
+    return (await call(OPCODE_PROBE)) === OPCODE_PROBE_RESULT ? 'supported' : 'unknown'
+  } catch (error) {
+    return MISSING_OPCODE.test(errorText(error)) ? 'unsupported' : 'unknown'
+  }
 }
 
 export interface FactoryDeployClient {
   getCode: (address: Address) => Promise<Hex | undefined>
+  // A read-only eth_call of init code (no `to`), resolving to what it returns.
+  call: (data: Hex) => Promise<Hex | undefined>
   // Sends the step to the proxy and resolves once it is mined.
   send: (step: FactoryDeploymentStep) => Promise<void>
   // The factory's three deployer immutables, simple / extended / advanced.
@@ -82,6 +120,18 @@ export const deployFactoryContracts = async (
   if (keccak256(proxyCode) !== artifacts.create2.proxyCodeHash)
     throw new FactoryDeployError(
       `The code at the CREATE2 proxy address ${CREATE2_PROXY} is not the expected proxy. Nothing was sent.`
+    )
+
+  const support = await checkChainSupport(client.call)
+  if (support === 'unsupported')
+    throw new FactoryDeployError(
+      'This network does not support transient storage (the TLOAD and TSTORE opcodes of the Cancun upgrade), which wallets made by this factory need. Nothing was sent.',
+      support
+    )
+  if (support === 'unknown')
+    throw new FactoryDeployError(
+      'Could not check whether this network supports the opcodes the factory needs: its RPC node did not give a clear answer. Nothing was sent. Try again.',
+      support
     )
 
   const waitForCode = async (address: Address) => {
