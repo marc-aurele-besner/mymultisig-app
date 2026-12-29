@@ -13,17 +13,19 @@ import { Button } from '@/components/ui/button'
 import { ChevronDownIcon, CheckIcon } from '../icons/ChakraIcons'
 import NetworkIcon from '../icons/NetworkIcon'
 import DeployFactoryModal from '../modals/DeployFactoryModal'
-import { getNetworkStatus, NETWORK_STATUS_LABEL, type NetworkStatus } from '../../constants/networkStatus'
+import { NETWORK_STATUS_LABEL, type NetworkStatus, type UndeployedStatus } from '../../constants/networkStatus'
+import useNetworkStatus from '../../hooks/useNetworkStatus'
 import { cn } from '@/lib/utils'
 import { useChainId, useChains, useSwitchChain } from 'wagmi'
 
 interface DeployTarget {
   chain: Chain
-  status: Exclude<NetworkStatus, 'active'>
+  status: UndeployedStatus
 }
 
 const statusClassName: Record<NetworkStatus, string> = {
   active: 'text-primary',
+  own: 'text-primary',
   planned: 'text-muted-foreground',
   'not-supported': 'text-muted-foreground/60'
 }
@@ -37,6 +39,8 @@ const HeaderNetworkSelector: React.FC = () => {
   const chain = allChains.find((c) => c.id === chainId)
   const { chains: switchableChains, switchChain } = useSwitchChain()
 
+  const { getStatus, recheck } = useNetworkStatus(allChains)
+
   useEffect(() => {
     setHasMounted(true)
   }, [])
@@ -48,8 +52,8 @@ const HeaderNetworkSelector: React.FC = () => {
 
   const selectChain = (item: Chain) => {
     setOpen(false)
-    const status = getNetworkStatus(item.id)
-    if (status === 'active') {
+    const status = getStatus(item.id)
+    if (status === 'active' || status === 'own') {
       switchChain({ chainId: item.id })
     } else {
       setDeployTarget({ chain: item, status })
@@ -57,7 +61,7 @@ const HeaderNetworkSelector: React.FC = () => {
   }
 
   const renderItem = (item: Chain) => {
-    const status = getNetworkStatus(item.id)
+    const status = getStatus(item.id)
     return (
       <CommandItem key={item.id} value={item.name} onSelect={() => selectChain(item)}>
         <NetworkIcon chainId={item.id} name={item.name} size={18} />
@@ -72,7 +76,13 @@ const HeaderNetworkSelector: React.FC = () => {
 
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) recheck()
+          setOpen(nextOpen)
+        }}
+      >
         <PopoverTrigger asChild>
           <Button
             variant="outline"

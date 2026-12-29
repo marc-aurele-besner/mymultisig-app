@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
 import { type Chain } from 'viem/chains'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAccount, useChainId, useSwitchChain } from 'wagmi'
 import {
   Dialog,
@@ -17,18 +18,19 @@ import { FACTORY_DEPLOYMENT_PLAN, PREDICTED_FACTORY_ADDRESS } from '../../utils/
 import AddressRow from '../common/AddressRow'
 import useMultiSigs from '../../states/multiSigs'
 import { persistFactory } from '../../utils/accountSync'
-import { type NetworkStatus } from '../../constants/networkStatus'
+import { type UndeployedStatus } from '../../constants/networkStatus'
+import { FACTORY_CODE_QUERY_KEY } from '../../hooks/useNetworkStatus'
 
-const statusExplanation: Record<Exclude<NetworkStatus, 'active'>, (name: string) => string> = {
+const statusExplanation: Record<UndeployedStatus, (name: string) => string> = {
   planned: (name) =>
     `Support for ${name} is planned but the factory contract that creates multisig wallets is not deployed there yet. Anyone can deploy it.`,
   'not-supported': (name) =>
-    `${name} is not supported: the factory contract that creates multisig wallets was never deployed there. If you need it, you can deploy it yourself.`
+    `${name} is not supported: MyMultiSig ships no factory contract to create multisig wallets there. If you need it, you can deploy it yourself.`
 }
 
 interface DeployFactoryModalProps {
   chain: Chain
-  status: Exclude<NetworkStatus, 'active'>
+  status: UndeployedStatus
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -40,6 +42,7 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
   const { deploy, reset, error, isPending, isRunning, step, totalSteps, isDeployed, deployedAddress, hash } =
     useDeployFactory(chain.id, chain.name)
   const { saveMultiSigFactory } = useMultiSigs()
+  const queryClient = useQueryClient()
 
   const onCorrectChain = currentChainId === chain.id
   const explorerUrl = chain.blockExplorers?.default?.url
@@ -58,6 +61,8 @@ const DeployFactoryModal: React.FC<DeployFactoryModalProps> = ({ chain, status, 
       }
       saveMultiSigFactory(factory, address)
       persistFactory(factory, address)
+      // Drops an earlier "no code there" answer for this network.
+      void queryClient.invalidateQueries({ queryKey: [FACTORY_CODE_QUERY_KEY, chain.id] })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDeployed, deployedAddress])

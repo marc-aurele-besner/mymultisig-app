@@ -30,6 +30,12 @@ export const selectFactory = ({ chainId, account, bundled, saved }: SelectFactor
   }
 }
 
+const isPredicted = (factory: MultiSigFactory) => factory.address.toLowerCase() === PREDICTED_FACTORY_ADDRESS.toLowerCase()
+
+// Whether the account saved a factory on this chain that verifySavedFactory can
+// accept, i.e. the chain is worth asking for its code.
+export const hasOwnCandidate = (args: SelectFactoryArgs) => selectFactory(args).candidates.some(isPredicted)
+
 const shorten = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
 
 // The only factory that can be verified is the one this app deploys: CREATE2
@@ -40,7 +46,7 @@ export const verifySavedFactory = async (
   candidates: MultiSigFactory[],
   getCode: (address: Address) => Promise<Hex | undefined>
 ): Promise<VerifiedFactory> => {
-  const saved = candidates.find((f) => f.address.toLowerCase() === PREDICTED_FACTORY_ADDRESS.toLowerCase())
+  const saved = candidates.find(isPredicted)
   if (saved == null)
     return {
       status: 'refused',
