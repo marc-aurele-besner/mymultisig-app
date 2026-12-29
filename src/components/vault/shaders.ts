@@ -75,7 +75,7 @@ export const coreVertex = /* glsl */ `
 
 export const coreFragment = /* glsl */ `
   uniform float uTime, uHeat;
-  uniform vec3 uEmber;
+  uniform vec3 uEmber, uCrust;
   varying vec3 vPos, vNormal2, vView;
   ${NOISE}
   void main() {
@@ -88,7 +88,7 @@ export const coreFragment = /* glsl */ `
     float open = mix(0.86, 0.5, uHeat);
     float melt = smoothstep(open, 1.0, crack);
     float rim = pow(1.0 - max(dot(normalize(vNormal2), normalize(vView)), 0.0), 2.4);
-    vec3 crust = vec3(0.022, 0.014, 0.011) + uEmber * 0.05 * b;
+    vec3 crust = uCrust + uEmber * 0.05 * b;
     vec3 fire = mix(uEmber * 0.9, vec3(1.0, 0.72, 0.36), smoothstep(0.55, 1.0, melt * (0.55 + 0.4 * uHeat)));
     vec3 color = mix(crust, fire * (1.0 + 0.2 * uHeat), melt);
     color += uEmber * rim * (0.35 + 0.9 * uHeat);

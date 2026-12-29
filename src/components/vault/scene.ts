@@ -178,12 +178,15 @@ const readColor = (token: string) => {
   return new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace)
 }
 
-// A dark studio with a few warm softboxes: what the metal reflects.
-const studio = (renderer: WebGLRenderer) => {
-  const room = new Scene()
-  room.background = new Color(0.012, 0.01, 0.009)
-  const plane = new PlaneGeometry(1, 1)
-  const panels: [Vector3, number, number, Color][] = [
+interface Studio {
+  walls: Color
+  panels: [position: Vector3, width: number, height: number, color: Color][]
+}
+
+// What the metal reflects. On dark: a black room with a few warm softboxes.
+const NIGHT: Studio = {
+  walls: new Color(0.012, 0.01, 0.009),
+  panels: [
     [new Vector3(-4, 5, 4), 5, 1.6, new Color(9, 8.2, 7.4)],
     [new Vector3(6, 1.5, 2), 1, 7, new Color(6, 4.6, 3.6)],
     [new Vector3(-6, -2, -1), 1.2, 6, new Color(4, 1.5, 0.5)],
@@ -192,6 +195,27 @@ const studio = (renderer: WebGLRenderer) => {
     // Dim and wide, behind the viewer: keeps faces turned to the front off black
     [new Vector3(2, 2, 8), 9, 5, new Color(0.62, 0.5, 0.42)]
   ]
+}
+
+// On paper: a pale room, where a few grey flags give the silver its smoke.
+const DAY: Studio = {
+  walls: new Color(0.62, 0.61, 0.6),
+  panels: [
+    [new Vector3(-4, 5, 4), 6, 2.4, new Color(3.2, 3.15, 3.1)],
+    [new Vector3(6, 1.5, 2), 1.4, 7, new Color(2.4, 2.35, 2.3)],
+    [new Vector3(1, 3, -7), 6, 1.4, new Color(2.6, 2.55, 2.5)],
+    // In front, above the grey flag: faces turned to the viewer grade from pale to smoke
+    [new Vector3(-1, 3.5, 8), 12, 7, new Color(1.25, 1.23, 1.21)],
+    [new Vector3(-6, -1, 1), 1.6, 6, new Color(0.13, 0.125, 0.12)],
+    [new Vector3(3, -6, 2), 7, 1.8, new Color(0.16, 0.15, 0.145)],
+    [new Vector3(5, 4, -3), 2, 3, new Color(0.18, 0.175, 0.17)]
+  ]
+}
+
+const buildStudio = (renderer: WebGLRenderer, { walls, panels }: Studio) => {
+  const room = new Scene()
+  room.background = walls
+  const plane = new PlaneGeometry(1, 1)
   const materials = panels.map(([position, width, height, color]) => {
     const material = new MeshBasicMaterial({ color, side: DoubleSide })
     const panel = new Mesh(plane, material)
@@ -231,14 +255,20 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
 
   const scene = new Scene()
   const camera = new PerspectiveCamera(FOV, 1, 10, 10000)
-  const environment = studio(renderer)
-  scene.environment = environment.texture
+  // Built the first time a theme is shown, then kept
+  const studios = new Map<Studio, ReturnType<typeof buildStudio>>()
+  const studioFor = (studio: Studio) => {
+    const built = studios.get(studio) ?? buildStudio(renderer, studio)
+    studios.set(studio, built)
+    return built.texture
+  }
 
   const vault = new Group()
   scene.add(vault)
 
   const ember = new Color()
   const etch = new Color()
+  const crust = new Color()
   const glow = { value: 1 }
   const time = { value: 0 }
   const heat = { value: 0 }
@@ -284,7 +314,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
   const coreMaterial = new ShaderMaterial({
     vertexShader: coreVertex,
     fragmentShader: coreFragment,
-    uniforms: { uTime: time, uHeat: heat, uEmber: { value: ember } }
+    uniforms: { uTime: time, uHeat: heat, uEmber: { value: ember }, uCrust: { value: crust } }
   })
   const core = new Mesh(new IcosahedronGeometry(CORE_RADIUS, compact ? 16 : 28), coreMaterial)
   vault.add(core)
@@ -351,10 +381,12 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
   const applyTheme = () => {
     const light = document.documentElement.classList.contains('light')
     ember.copy(readColor('--primary'))
-    etch.copy(readColor(light ? '--background' : '--muted-foreground'))
+    etch.copy(readColor(light ? '--foreground' : '--muted-foreground'))
     glow.value = light ? 0 : 1
-    metal.color.set(light ? 0x6b5f57 : 0x4a413b)
-    metal.envMapIntensity = light ? 1.5 : 1
+    metal.color.set(light ? 0xd6d3d0 : 0x4a413b)
+    scene.environment = studioFor(light ? DAY : NIGHT)
+    if (light) crust.setRGB(0.1, 0.092, 0.088)
+    else crust.setRGB(0.022, 0.014, 0.011)
     coreLight.color.copy(ember)
     cursorLight.color.set(0xffe2c8)
   }
@@ -639,7 +671,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     textures.forEach((texture) => texture.dispose())
     ;[core.geometry, haloGeometry, emberGeometry].forEach((geometry) => geometry.dispose())
     ;[metal, coreMaterial, haloMaterial, emberMaterial].forEach((material) => material.dispose())
-    environment.dispose()
+    studios.forEach((built) => built.dispose())
     renderer.dispose()
   }
 
