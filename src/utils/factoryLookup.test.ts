@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import artifacts from '../constants/factoryDeployArtifacts.json'
 import type { MultiSigFactory } from '../models/MultiSigs'
 import { PREDICTED_FACTORY_ADDRESS } from './factoryDeploy'
-import { selectFactory, verifySavedFactory } from './factoryLookup'
+import { hasOwnCandidate, selectFactory, verifySavedFactory } from './factoryLookup'
 
 const account = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
 const factory = (over: Partial<MultiSigFactory> = {}): MultiSigFactory => ({
@@ -41,6 +41,16 @@ describe('selectFactory', () => {
     const saved = [factory({ savedBy: [other] }), factory({ savedBy: undefined })]
     expect(selectFactory({ chainId: 10, account, bundled: [], saved }).candidates).toEqual([])
     expect(selectFactory({ chainId: 10, account: undefined, bundled: [], saved: [factory()] }).candidates).toEqual([])
+  })
+})
+
+describe('hasOwnCandidate', () => {
+  const args = { chainId: 10, account, bundled: [] as MultiSigFactory[] }
+
+  it('is true only for a saved factory the check can accept', () => {
+    expect(hasOwnCandidate({ ...args, saved: [factory()] })).toBe(true)
+    expect(hasOwnCandidate({ ...args, saved: [factory({ address: other })] })).toBe(false)
+    expect(hasOwnCandidate({ ...args, saved: [factory({ savedBy: [other] })] })).toBe(false)
   })
 })
 
