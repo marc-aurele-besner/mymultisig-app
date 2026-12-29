@@ -23,7 +23,7 @@ MyMultiSig (`mymultisig-app`) is the web app for creating and operating on-chain
 - `src/lib/db/schema.sql` — database schema.
 - `packages/sdk`, `packages/mcp`, `packages/cli` — agent packages (`mymultisig-sdk`, `mymultisig-mcp`, `mymultisig-cli`), yarn workspaces built with tsup and tested with vitest. They are excluded from the root tsconfig.
 - `plugins/mymultisig` — Claude Code plugin (skills + `.mcp.json`); `plugins/mymultisig-skills` is a server-less copy of its skills. Edit `plugins/mymultisig/skills`, then copy to `plugins/mymultisig-skills/skills`; CI runs `diff -r` on the two.
-- `docs/` — integration docs (`ai-agents.md`, `slack-integration.md`, `email-notifications.md`, …).
+- `docs/` — integration docs (`ai-agents.md`, `slack-integration.md`, `email-notifications.md`, …) and plans (`contract-deployment-plan.md`, `monetization-plan.md`).
 - Protocol code (EIP-712 typed data, signature blobs, call builders) lives in `packages/sdk`. The app imports it via the `@mymultisig/protocol` tsconfig alias; the matching files in `src/utils/` are re-export shims, so change the package, not the shims.
 
 ## Setup and commands

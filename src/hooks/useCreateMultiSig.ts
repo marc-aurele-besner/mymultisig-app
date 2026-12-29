@@ -1,13 +1,16 @@
 import { useEffect, useRef } from 'react'
-import { useAccount, useChainId, useChains } from 'wagmi'
+import { useAccount, useChainId, useChains, usePublicClient } from 'wagmi'
 import { JsonFragment } from '@ethersproject/abi'
+import { Abi } from 'viem'
 import { buildCreateMultiSigCall } from '@mymultisig/protocol'
+import MyMultiSig from 'mymultisig-contract/abi/MyMultiSig.json'
 
 import { MultiSigConstructorArgs, MultiSig, isExtendedWallet } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
 import { useNotification } from './notifications'
 import useFinalizeTransaction from './useFinalizeTransaction'
 import { extractMyMultiSigCreated } from '../utils/multiSigCreated'
+import { saveCreatedMultiSig } from '../utils/saveCreatedMultiSig'
 import { createMultiSigWallet } from '../utils'
 
 const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFactoryAddress: `0x${string}`) => {
@@ -15,6 +18,7 @@ const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFac
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const { address: account } = useAccount()
+  const publicClient = usePublicClient({ chainId: chain?.id })
   const { addMultiSig, multiSigs, multiSigFactory } = useMultiSigs()
   const { notificationInfo, notificationError, notificationSuccess } = useNotification()
   const isExtended = isExtendedWallet(constructorArgs.walletType)
@@ -48,12 +52,12 @@ const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFac
     dataFinal,
     isFinal
   } = useFinalizeTransaction(config, notificationInfo, notificationSuccess, notificationError)
-  // Addresses already handed to createMultiSigWallet this session, so the
-  // receipt path and the event-watcher path cannot double-write to Neon (the
-  // Zustand duplicate check alone races with the async API round-trip).
+  // Addresses already being saved this session, so a repeated receipt cannot
+  // double-write to Neon (the Zustand duplicate check alone races with the
+  // async version read and API round-trip).
   const persistedAddresses = useRef(new Set<string>())
 
-  const persistCreatedMultiSig = (log: any, contractVersion: string) => {
+  const persistCreatedMultiSig = (log: any, eventVersion?: string) => {
     const args = log.args || (log as any)
     const creator = String(args.creator ?? '')
     const contractAddress = String(args.contractAddress ?? '')
@@ -68,16 +72,14 @@ const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFac
     // Only persist wallets created by the connected account.
     if (account && creator.toLowerCase() !== account.toLowerCase()) return
     if (multiSigs.some((m) => m.address.toLowerCase() === contractAddress.toLowerCase())) return
-    if (persistedAddresses.current.has(contractAddress.toLowerCase())) return
-    persistedAddresses.current.add(contractAddress.toLowerCase())
-    const dataToAdd: MultiSig = {
+    const address = `0x${contractAddress.substring(2)}` as const
+    const wallet: Omit<MultiSig, 'version'> = {
       chainId: chain.id,
       chainName: chain.name,
       factoryAddress: multiSigFactoryAddress,
       id: Number(contractIndex),
       name: contractName,
-      version: contractVersion,
-      address: `0x${contractAddress.substring(2)}`,
+      address,
       threshold,
       ownerCount: originalOwners.length,
       nonce: 0,
@@ -86,8 +88,14 @@ const useCreateMultiSig = (constructorArgs: MultiSigConstructorArgs, multiSigFac
       walletType: constructorArgs.walletType ?? 'simple',
       allowOnlyOwnerRequest: isExtended ? (constructorArgs.isOnlyOwnerRequest ?? false) : false
     }
-    createMultiSigWallet(dataToAdd).then(() => {
-      addMultiSig(dataToAdd)
+    void saveCreatedMultiSig({
+      wallet,
+      eventVersion,
+      readVersion: async () => publicClient?.readContract({ address, abi: MyMultiSig as Abi, functionName: 'version' }),
+      fallbackVersion: factoryVersion ?? '',
+      claimed: persistedAddresses.current,
+      save: createMultiSigWallet,
+      add: addMultiSig
     })
   }
 
