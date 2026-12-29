@@ -40,7 +40,8 @@ const walletAbi = parseAbi([
   'function getOwners() view returns (address[])',
   'function isOwner(address) view returns (bool)',
   'function allowOnlyOwnerRequest() view returns (bool)',
-  'function execTransaction(address to, uint256 value, bytes data, uint256 txnGas, bytes signatures)'
+  'function execTransaction(address to, uint256 value, bytes data, uint256 txnGas, bytes signatures)',
+  'function executeScheduled(address to, uint256 value, bytes data, uint256 txnGas, uint256 txnNonce, uint256 validUntil)'
 ])
 const multicallAbi = parseAbi([
   'struct Call3 { address target; bool allowFailure; bytes callData; }',
@@ -614,5 +615,110 @@ describe('owners changed on chain', () => {
     arrange()
     expect((await patch(mallory.address, record)).statusCode).toBe(403)
     expect(stored().isExecuted).toBe(false)
+  })
+})
+
+describe('recording an execution after losing ownership', () => {
+  const hash = `0x${'d'.repeat(64)}`
+  const record = { request: { executionTxHash: hash }, isExecuted: true, isSuccessful: true }
+  const send = (input: `0x${string}`) =>
+    transactions.set(hash, { from: lower(mallory.address), to: lower(WALLET), input, success: true })
+  const direct = (signatures: `0x${string}` = '0xb10b') =>
+    send(encodeFunctionData({ abi: walletAbi, functionName: 'execTransaction', args: [TARGET, 1n, '0x', 50000n, signatures] }))
+  const scheduled = (change: { value?: bigint; txnGas?: bigint; nonce?: bigint; validUntil?: bigint } = {}) =>
+    send(
+      encodeFunctionData({
+        abi: walletAbi,
+        functionName: 'executeScheduled',
+        args: [TARGET, change.value ?? 1n, '0x', change.txnGas ?? 50000n, change.nonce ?? 3n, change.validUntil ?? 0n]
+      })
+    )
+  // The cascade's chain filter, as the values it was given.
+  const cascadeChain = () => {
+    const cascade = statements.find((s) => s.sql.includes('<>'))!
+    return {
+      chain: cascade.sql.includes("->>'chainId') = ") ? cascade.params.includes(String(sepolia.id)) : null,
+      untagged: cascade.sql.includes("->>'chainId') is null")
+    }
+  }
+
+  describe('through a timelock', () => {
+    beforeEach(() => {
+      stored().request.scheduledNonce = '3'
+    })
+
+    it('accepts the scheduled call of the stored request', async () => {
+      scheduled()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+      expect(stored().isExecuted).toBe(true)
+    })
+
+    it('matches a pinned nonce and an expiry', async () => {
+      Object.assign(stored().request, { txnNonce: '5', validUntil: '99' })
+      scheduled({ nonce: 5n, validUntil: 99n })
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it.each([
+      ['value', { value: 2n }],
+      ['gas', { txnGas: 1n }],
+      ['nonce', { nonce: 4n }],
+      ['expiry', { validUntil: 9n }]
+    ])('refuses a scheduled call with another %s', async (_, change) => {
+      scheduled(change)
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+  })
+
+  describe('of a request stored without a chain', () => {
+    beforeEach(async () => {
+      tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id, bob)] })]
+    })
+
+    it('finds the transaction by the stored signature blob', async () => {
+      direct()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+      expect(stored().isExecuted).toBe(true)
+      expect(cascadeChain()).toEqual({ chain: true, untagged: true })
+    })
+
+    it('leaves rows without a chain alone when the address is also on another chain', async () => {
+      deploy(mainnet.id, { owners: [bob.address] })
+      direct()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+      expect(cascadeChain()).toEqual({ chain: true, untagged: false })
+    })
+
+    it('refuses a transaction with other signatures', async () => {
+      direct('0x0ddb')
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+
+    it('refuses a request whose stored blob is empty', async () => {
+      stored().request.signatures = ''
+      direct('0x')
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+
+    it('ties a scheduled call to its chain by the stored signatures', async () => {
+      tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id, bob, 3)] })]
+      stored().request.scheduledNonce = '3'
+      deploy(sepolia.id, { owners: [bob.address], nonce: 4 })
+      scheduled()
+      expect((await patch(mallory.address, record)).statusCode).toBe(200)
+    })
+
+    it('refuses a scheduled call on a chain the signatures were not made for', async () => {
+      tables.multisig_requests = [storedRequest({ signatures: [await signOn(mainnet.id, bob, 3)] })]
+      stored().request.scheduledNonce = '3'
+      scheduled()
+      expect((await patch(mallory.address, record)).statusCode).toBe(403)
+    })
+  })
+
+  it('records a call run on on-chain approvals alone', async () => {
+    stored().request.signatures = ''
+    direct('0x')
+    expect((await patch(mallory.address, record)).statusCode).toBe(200)
   })
 })

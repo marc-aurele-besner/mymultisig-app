@@ -19,7 +19,7 @@ import {
   withSignatureAccess
 } from '../../../lib/api/signatureAccess'
 import { cascadeScope, resolveRequestAccess, UNVERIFIED_MESSAGE, Verdict } from '../../../lib/api/requestAccess'
-import { isOwnExecutionRecord } from '../../../lib/api/recordExecution'
+import { findOwnExecution } from '../../../lib/api/recordExecution'
 import { findWalletRow } from '../../../lib/db/walletRows'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
@@ -211,7 +211,7 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
     content: withSignatureAccess(rowToMultiSigRequest(updated[0]), access.verdict),
     cascade
   })
-}, { apiKeyScope: 'sign', alsoAllow: (req, row, address) => isOwnExecutionRecord(parseBody(req), row, address) })
+}, { apiKeyScope: 'sign', alsoAllow: (req, row, address) => findOwnExecution(parseBody(req), row, address) })
 
 const deleteHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, _address, id) => {
   // Delete does NOT cascade — it is the explicit "gone" verb and wipes the

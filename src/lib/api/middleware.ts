@@ -121,7 +121,8 @@ export const withVerifiedAs = <T extends unknown[] = []>(
 // 503: the chain could not be read, so nothing is allowed; retryable.
 //
 // `alsoAllow` lets one route accept a narrow write from a wallet that is not
-// (or no longer) an owner. It is never asked when the answer is unknown.
+// (or no longer) an owner, and says what it learnt about the chain. It is never
+// asked when the answer is unknown.
 export const withVerifiedAsOwner = <T extends unknown[] = []>(
   extractId: (req: NextApiRequest) => string | null,
   handler: (
@@ -133,7 +134,11 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
     ...rest: T
   ) => Promise<unknown> | unknown,
   options: Omit<AuthOptions, 'wallet'> & {
-    alsoAllow?: (req: NextApiRequest, row: MultisigRequestRow, address: string) => Promise<boolean>
+    alsoAllow?: (
+      req: NextApiRequest,
+      row: MultisigRequestRow,
+      address: string
+    ) => Promise<Pick<RequestAccess, 'chainId' | 'soleDeployment'> | null>
   } = {}
 ): Handler<T> => async (req, res, ...rest) => {
   const result = await resolveCaller(req, options)
@@ -146,10 +151,12 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
   if (rows.length === 0) return res.status(404).json({ message: 'Data not found' })
   if (!callerMayActOn(result.caller, rows[0].multiSigAddress))
     return res.status(403).json({ message: WALLET_NOT_ALLOWED })
-  const access = await resolveRequestAccess(rows[0], verified)
+  let access = await resolveRequestAccess(rows[0], verified)
   if (access.verdict === 'unknown') return res.status(503).json({ message: UNVERIFIED_MESSAGE, retryable: true })
-  if (access.verdict === 'not-owner' && !(await options.alsoAllow?.(req, rows[0], verified))) {
-    return res.status(403).json({ message: 'Only an owner of this wallet can modify this request' })
+  if (access.verdict === 'not-owner') {
+    const allowed = await options.alsoAllow?.(req, rows[0], verified)
+    if (!allowed) return res.status(403).json({ message: 'Only an owner of this wallet can modify this request' })
+    access = { ...access, ...allowed }
   }
   return handler(req, res, verified, id, access, ...rest)
 }

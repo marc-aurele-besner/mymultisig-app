@@ -28,6 +28,9 @@ export type RequestAccess = {
   verdict: Verdict
   // The chain the request belongs to, when it is known.
   chainId: number | null
+  // The request was seen to execute on chainId and no other supported chain has
+  // the wallet, so its rows without a chain can only belong there.
+  soleDeployment?: boolean
 }
 
 export const UNVERIFIED_MESSAGE =
@@ -134,12 +137,22 @@ const signedOn = async (
   return (await filterOwners(chainId, wallet, Array.from(signers))).length > 0
 }
 
-// Chains on which a stored signature recovers to an owner of the wallet.
-const signatureChains = async (wallet: Address, row: RequestChainFields) => {
-  // UserOp votes sign a hash the client supplied, so they prove no chain.
-  const signatures = ((row.request as StoredArgs | null)?.mode === 'userop' ? [] : (row.signatures ?? []))
+// UserOp votes sign a hash the client supplied, so they prove no chain.
+const ecdsaSignatures = (row: RequestChainFields) =>
+  ((row.request as StoredArgs | null)?.mode === 'userop' ? [] : (row.signatures ?? []))
     .filter((s): s is `0x${string}` => typeof s === 'string' && ECDSA_SIGNATURE.test(s))
     .slice(0, MAX_SIGNATURES)
+
+// Whether a stored signature recovers to an owner of the wallet on this chain.
+export const signedOnChain = async (chainId: number, row: RequestChainFields): Promise<boolean> => {
+  const signatures = ecdsaSignatures(row)
+  const wallet = row.multiSigAddress.toLowerCase() as Address
+  return signatures.length > 0 && signedOn(chainId, wallet, row, signatures)
+}
+
+// Chains on which a stored signature recovers to an owner of the wallet.
+const signatureChains = async (wallet: Address, row: RequestChainFields) => {
+  const signatures = ecdsaSignatures(row)
   const matches: number[] = []
   let unanswered = false
   if (signatures.length > 0) {
@@ -192,5 +205,7 @@ export const resolveRequestAccess = async (row: RequestChainFields, account: str
 export const cascadeScope = async (row: RequestChainFields, access: RequestAccess, account: string) => {
   const chainId = access.chainId ?? requestChainId(row.request)
   const wallet = row.multiSigAddress.toLowerCase() as Address
-  return { chainId, includeUntagged: chainId != null && (await ownerEverywhere(wallet, account)) === 'owner' }
+  const includeUntagged =
+    chainId != null && (access.soleDeployment === true || (await ownerEverywhere(wallet, account)) === 'owner')
+  return { chainId, includeUntagged }
 }
