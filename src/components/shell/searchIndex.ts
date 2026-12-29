@@ -19,6 +19,8 @@ import {
   type LucideIcon
 } from 'lucide-react'
 
+import { catalog } from '../../content/catalog'
+
 export interface SearchEntry {
   label: string
   href: string
@@ -237,5 +239,33 @@ export const SEARCH_INDEX: SearchEntry[] = [
     icon: BookOpenIcon,
     hint: 'API keys, MCP server, CLI and SDK',
     keywords: ['docs', 'how to', 'ai', 'agent', 'mcp', 'claude', 'cursor', 'cli', 'sdk', 'api key', 'automation']
-  }
+  },
+  {
+    label: 'Use cases',
+    href: '/use-cases',
+    group: 'Guides',
+    icon: BookOpenIcon,
+    hint: 'Setups for DAOs, startups, families and agents',
+    keywords: ['docs', 'examples', 'who is it for', 'treasury']
+  },
+  {
+    label: 'Compare',
+    href: '/compare',
+    group: 'Guides',
+    icon: BookOpenIcon,
+    hint: 'Multisig vs Safe, MPC and hardware wallets',
+    keywords: ['docs', 'versus', 'alternative', 'difference']
+  },
+  // Reference articles come from the content catalog, so they are searchable
+  // as soon as they are published.
+  ...catalog.map(
+    (entry): SearchEntry => ({
+      label: entry.title,
+      href: entry.path,
+      group: 'Guides',
+      icon: BookOpenIcon,
+      hint: entry.description,
+      keywords: ['docs', ...entry.keywords]
+    })
+  )
 ]

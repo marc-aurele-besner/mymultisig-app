@@ -46,7 +46,8 @@ const Page: React.FC = () => {
         }}
         related={[
           { title: 'Propose, sign, and execute transactions', href: '/docs/propose-sign-execute' },
-          { title: 'Create a multisig', href: '/docs/create-a-multisig' }
+          { title: 'Create a multisig', href: '/docs/create-a-multisig' },
+          { title: 'What happens if an owner loses their key?', href: '/docs/lost-owner-key' }
         ]}
       >
         <GuideSection title='When to import'>

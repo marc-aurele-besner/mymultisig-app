@@ -27,6 +27,18 @@ const footerColumns: FooterColumn[] = [
     ]
   },
   {
+    title: 'Learn',
+    items: [
+      { name: 'What is a multisig?', href: '/docs/what-is-a-multisig' },
+      { name: 'Use cases', href: '/use-cases' },
+      { name: 'Compare', href: '/compare' },
+      { name: 'Threshold calculator', href: '/multisig-threshold-calculator' },
+      { name: 'Is it safe?', href: '/docs/security-model' },
+      { name: 'Contract errors', href: '/docs/contract-errors' },
+      { name: 'REST API', href: '/docs/api-reference' }
+    ]
+  },
+  {
     title: 'Resources',
     items: [
       { name: 'Guides', href: '/docs' },
@@ -54,8 +66,8 @@ const FooterBox: React.FC = () => {
       <div className="pointer-events-none absolute left-[10%] right-[10%] top-0 h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent" />
 
       <div className="mx-auto w-full max-w-6xl px-4 py-10 md:px-6 md:py-12">
-        <div className="grid grid-cols-2 gap-8 md:grid-cols-[2fr_1fr_1fr_1fr] md:gap-6">
-          <div className="col-span-2 flex flex-col gap-3 md:col-span-1 md:pr-8">
+        <div className="grid grid-cols-2 gap-8 md:grid-cols-4 md:gap-6 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
+          <div className="col-span-2 flex flex-col gap-3 md:col-span-4 lg:col-span-1 lg:pr-8">
             <div className="flex items-center gap-2.5">
               <Image
                 src="/favicon/favicon-96x96.png"
@@ -67,7 +79,7 @@ const FooterBox: React.FC = () => {
               <span className="font-display text-sm font-bold tracking-tight text-foreground">MyMultiSig.app</span>
             </div>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Open-source, non-custodial multisig wallets on 15+ EVM chains. Your keys, your cosigners, your rules.
+              Open-source, non-custodial multisig wallets for EVM networks. Your keys, your cosigners, your rules.
             </p>
           </div>
 

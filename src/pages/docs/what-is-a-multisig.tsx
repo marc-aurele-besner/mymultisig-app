@@ -34,7 +34,8 @@ const Page: React.FC = () => {
         }}
         related={[
           { title: 'Create a multisig', href: '/docs/create-a-multisig' },
-          { title: 'Propose, sign, and execute transactions', href: '/docs/propose-sign-execute' }
+          { title: 'Multisig threshold calculator', href: '/multisig-threshold-calculator' },
+          { title: 'Multisig compared with the alternatives', href: '/compare' }
         ]}
       >
         <GuideSection title='The problem with a single key'>
@@ -93,8 +94,8 @@ const Page: React.FC = () => {
 
         <GuideSection title='How MyMultiSig implements it'>
           <GuideText>
-            MyMultiSig deploys a lightweight, open-source multisig contract on{' '}
-            <Link href='/networks'>15 networks</Link>. Owners approve a transaction with a{' '}
+            MyMultiSig creates each wallet as its own lightweight, open-source contract, on any of the{' '}
+            <Link href='/networks'>networks where it is live</Link>. Owners approve a transaction with a{' '}
             <Term id='signature' /> from their own wallet, which shows the details in readable form. Approving sends
             nothing to the network, so it costs no <Term id='gas' />. Once the threshold is met, any owner sends one
             final transaction, and the contract checks every approval before anything moves.

@@ -8,6 +8,8 @@ import GuidePath from '../../components/docs/GuidePath'
 import { ArrowForwardIcon } from '../../components/icons/ChakraIcons'
 import PageHero from '../../components/layout/PageHero'
 import { glossary, glossaryOrder } from '../../constants/glossary'
+import { ArticleCards } from '../../components/docs/ArticleHub'
+import { catalog, entriesIn } from '../../content/catalog'
 
 const siteUrl = 'https://mymultisig.app'
 
@@ -50,11 +52,14 @@ const structuredData = {
   '@context': 'https://schema.org',
   '@type': 'ItemList',
   name: 'MyMultiSig guides',
-  itemListElement: guides.map((guide, index) => ({
+  itemListElement: [
+    ...guides.map((guide) => ({ name: guide.title, path: guide.href })),
+    ...catalog.map((entry) => ({ name: entry.title, path: entry.path }))
+  ].map((item, index) => ({
     '@type': 'ListItem',
     position: index + 1,
-    name: guide.title,
-    url: `${siteUrl}${guide.href}`
+    name: item.name,
+    url: `${siteUrl}${item.path}`
   }))
 }
 
@@ -89,6 +94,14 @@ const guideMeta: Record<string, { icon: LucideIcon; hint: string; goal: string }
 }
 
 const [startHere, ...howTos] = guides
+
+const articleSections = [
+  { title: 'Run a wallet', entries: [...entriesIn('run'), ...entriesIn('tool')] },
+  { title: 'Protect it', entries: entriesIn('protect') },
+  { title: 'Build on it', entries: entriesIn('build') },
+  { title: 'Use cases', entries: entriesIn('use-case') },
+  { title: 'Compare', entries: entriesIn('compare') }
+]
 
 const Page: React.FC = () => {
   // Term popovers link to /docs#glossary-<term>. On a client-side navigation
@@ -223,6 +236,13 @@ const Page: React.FC = () => {
           </div>
         </section>
 
+        {articleSections.map((group) => (
+          <section key={group.title} className='flex flex-col gap-4'>
+            <h2 className='font-display text-xl font-bold tracking-tight text-foreground md:text-2xl'>{group.title}</h2>
+            <ArticleCards entries={group.entries} />
+          </section>
+        ))}
+
         {/* Plain-language definitions; <Term> popovers across the app link here */}
         <section id='glossary' className='flex scroll-mt-24 flex-col gap-4'>
           <div>
@@ -274,7 +294,7 @@ export async function getStaticProps() {
     props: {
       title: 'Multisig wallet guides and docs · MyMultiSig',
       description:
-        'Guides to multisig wallets on EVM networks: what a multisig is, how to create one, how to propose, sign and execute transactions, and how to import a wallet.',
+        'Multisig guides from first wallet to API: create and run a multisig, choose a threshold, recover from a lost key, use session keys and fix contract errors.',
       path: '/docs'
     }
   }

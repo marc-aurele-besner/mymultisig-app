@@ -5,7 +5,7 @@ import { EyeIcon, FeatherIcon, FuelIcon, LayersIcon, type LucideIcon } from 'luc
 import { AddIcon, ExternalLinkIcon, WarningTwoIcon } from '../icons/ChakraIcons'
 import PageHero from '../layout/PageHero'
 import Term from '../common/Term'
-import networks from '../../constants/networks'
+import { liveNetworkNames, plannedNetworks } from '../../constants/liveNetworks'
 import { Button } from '@/components/ui/button'
 
 const sectionVariants = {
@@ -25,8 +25,6 @@ const childVariants = {
 const GITHUB_APP_URL = 'https://github.com/marc-aurele-besner/mymultisig-app'
 const GITHUB_CONTRACT_URL = 'https://github.com/marc-aurele-besner/mymultisig-contract'
 
-const mainnetCount = networks.filter((chain) => !chain.testnet).length
-
 const facts: { label: string; value: React.ReactNode }[] = [
   {
     label: 'Custody',
@@ -41,8 +39,10 @@ const facts: { label: string; value: React.ReactNode }[] = [
     label: 'Networks',
     value: (
       <>
-        {mainnetCount} live networks, {networks.length - mainnetCount} practice networks (
-        <Term id='testnet'>testnets</Term>)
+        <Link href="/networks" className="text-primary underline-offset-4 hover:underline">
+          Live on {liveNetworkNames}
+        </Link>
+        , {plannedNetworks.length} more planned
       </>
     )
   },
@@ -244,7 +244,11 @@ const About: React.FC = () => {
           <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground">
             MyMultiSig is an early-stage project. The contracts are available for review but have not been
             professionally audited, and some features may be incomplete. Start on a <Term id='testnet' />, verify every request
-            before you sign it, and treat the app accordingly.
+            before you sign it, and treat the app accordingly. More in{' '}
+            <Link href="/docs/security-model" className="text-primary underline-offset-4 hover:underline">
+              custody, audits and trust
+            </Link>
+            .
           </p>
         </div>
       </section>
