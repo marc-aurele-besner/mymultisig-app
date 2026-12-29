@@ -60,10 +60,8 @@ export const LegacyWalletErrors = [
   { inputs: [], name: 'OwnerAlreadySigned', type: 'error' }
 ] as const
 
-// The community factory deployment ships the pre-0.5.0 bytecode snapshot in
-// factoryDeployArtifacts.json (the 0.5.0 package publishes no bytecode), whose
-// constructor takes two deployers — the 0.5.0 ABI's takes three, so deployment
-// must encode against this legacy shape.
+// Constructor and initializer of pre-0.5.0 factories, which the current
+// package ABI no longer describes (their constructor takes two deployers).
 export const LegacyFactoryDeployAbi = [
   {
     inputs: [
@@ -76,8 +74,8 @@ export const LegacyFactoryDeployAbi = [
   { inputs: [], name: 'initialize', outputs: [], stateMutability: 'nonpayable', type: 'function' }
 ] as const
 
-// Version reported by the factory bytecode in factoryDeployArtifacts.json
-// (built from the pre-0.5.0 source commit recorded in that file).
+// Version reported by factories the app deployed before it moved to CREATE2;
+// they stay saved under it.
 export const LEGACY_FACTORY_DEPLOY_VERSION = '0.1.1'
 
 // Factories deployed before 0.5.0 create Extended wallets without the

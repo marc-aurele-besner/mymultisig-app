@@ -24,5 +24,9 @@ jobs:
       # plugin directory; its skills must match the bundled plugin's.
       - name: Check plugin skills are in sync
         run: diff -r plugins/mymultisig/skills plugins/mymultisig-skills/skills
+      # CREATE2 addresses of the in-app factory deployment must match the
+      # contract repo's for the commit in factoryDeployArtifacts.json.
+      - name: Test factory deployment
+        run: yarn test:factory
       - name: Next Build
         run: yarn build

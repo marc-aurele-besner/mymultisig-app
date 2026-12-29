@@ -1,87 +1,86 @@
 import { useState } from 'react'
-import { useDeployContract, usePublicClient, useWriteContract } from 'wagmi'
+import { usePublicClient, useSendTransaction } from 'wagmi'
+import { zeroAddress, type Abi, type Address } from 'viem'
 import { toast } from 'sonner'
-import MyMultiSigDeployerAbi from 'mymultisig-contract/abi/MyMultiSigDeployer.json'
-import MyMultiSigExtendedDeployerAbi from 'mymultisig-contract/abi/MyMultiSigExtendedDeployer.json'
+import MyMultiSigFactoryAbi from 'mymultisig-contract/abi/MyMultiSigFactory.json'
 
-import deployArtifacts from '../constants/factoryDeployArtifacts.json'
-import { LegacyFactoryDeployAbi } from '../constants/abi/legacy'
+import {
+  CREATE2_PROXY,
+  FACTORY_DEPLOYMENT_PLAN,
+  FactoryDeployError,
+  deployFactoryContracts
+} from '../utils/factoryDeploy'
 
-export const DEPLOY_STEP_LABELS = [
-  'Deploy MyMultiSigDeployer',
-  'Deploy MyMultiSigExtendedDeployer',
-  'Deploy MyMultiSigFactory',
-  'Initialize the factory'
-]
+export const DEPLOY_STEP_LABELS = FACTORY_DEPLOYMENT_PLAN.map((step) => `Deploy ${step.name}`)
 
-// The factory keeps its runtime under the EIP-170 limit by delegating the
-// actual `new MyMultiSig(...)` calls to two external deployer contracts, so a
-// community deployment is a 4-step sequence: both deployers, then the factory
-// pointed at them, then initialize().
-const useDeployFactory = (chainName: string) => {
-  const publicClient = usePublicClient()
-  const { deployContractAsync, isPending: isDeployPending, reset: resetDeploy } = useDeployContract()
-  const { writeContractAsync, isPending: isWritePending, reset: resetWrite } = useWriteContract()
+// The factory keeps its runtime under the EIP-170 limit by delegating wallet
+// creation to three external deployer contracts, so a community deployment is
+// up to four transactions to the CREATE2 proxy. Contracts already on the chain
+// are skipped, which also makes an interrupted run safe to start again.
+const useDeployFactory = (chainId: number, chainName: string) => {
+  const publicClient = usePublicClient({ chainId })
+  const { sendTransactionAsync, isPending, reset: resetSend } = useSendTransaction()
   const [step, setStep] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
   const [hash, setHash] = useState<`0x${string}` | undefined>(undefined)
   const [deployedAddress, setDeployedAddress] = useState<`0x${string}` | undefined>(undefined)
   const [error, setError] = useState<Error | null>(null)
-
-  const deployOne = async (abi: unknown[], bytecode: `0x${string}`, args?: unknown[]) => {
-    if (!publicClient) throw new Error('No public client')
-    const txHash = await deployContractAsync({ abi, bytecode, args } as never)
-    setHash(txHash)
-    const receipt = await publicClient.waitForTransactionReceipt({
-      hash: txHash,
-      confirmations: 1,
-      timeout: 120_000
-    })
-    if (!receipt.contractAddress) throw new Error('Deployment receipt has no contract address')
-    return receipt.contractAddress
-  }
+  const totalSteps = FACTORY_DEPLOYMENT_PLAN.length
 
   const deploy = async () => {
     if (!publicClient || isRunning) return
     setIsRunning(true)
     setError(null)
     try {
-      setStep(1)
-      toast.info(`Deploying MyMultiSigDeployer on ${chainName} (1/4)…`)
-      const deployer = await deployOne(
-        MyMultiSigDeployerAbi,
-        deployArtifacts.MyMultiSigDeployer.bytecode as `0x${string}`
+      const factory = await deployFactoryContracts(
+        {
+          getCode: (address) => publicClient.getCode({ address }),
+          send: async ({ name, data }) => {
+            const txHash = await sendTransactionAsync({ chainId, to: CREATE2_PROXY, data })
+            setHash(txHash)
+            const receipt = await publicClient.waitForTransactionReceipt({
+              hash: txHash,
+              confirmations: 1,
+              timeout: 120_000
+            })
+            if (receipt.status !== 'success') throw new FactoryDeployError(`The ${name} deployment reverted.`)
+          },
+          readFactoryDeployers: async (address) =>
+            (await Promise.all(
+              ['myMultiSigDeployer', 'myMultiSigExtendedDeployer', 'myMultiSigAdvancedDeployer'].map(
+                // An explicit `account` keeps viem from routing the read
+                // through Multicall3, which a new chain may not have.
+                (functionName) =>
+                  publicClient.readContract({
+                    address,
+                    abi: MyMultiSigFactoryAbi as Abi,
+                    functionName,
+                    account: zeroAddress
+                  })
+              )
+            )) as Address[]
+        },
+        {
+          onStep: ({ name }, index, alreadyDeployed) => {
+            setStep(index + 1)
+            toast.info(
+              alreadyDeployed
+                ? `${name} is already on ${chainName} (${index + 1}/${totalSteps})`
+                : `Deploying ${name} on ${chainName} (${index + 1}/${totalSteps})…`
+            )
+          }
+        }
       )
-      setStep(2)
-      toast.info(`Deploying MyMultiSigExtendedDeployer on ${chainName} (2/4)…`)
-      const extendedDeployer = await deployOne(
-        MyMultiSigExtendedDeployerAbi,
-        deployArtifacts.MyMultiSigExtendedDeployer.bytecode as `0x${string}`
-      )
-      setStep(3)
-      toast.info(`Deploying MyMultiSigFactory on ${chainName} (3/4)…`)
-      // The shipped bytecode is the pre-0.5.0 snapshot: its constructor takes
-      // two deployers, unlike the 0.5.0 ABI's three (see LegacyFactoryDeployAbi).
-      const factory = await deployOne(
-        LegacyFactoryDeployAbi as unknown as unknown[],
-        deployArtifacts.MyMultiSigFactory.bytecode as `0x${string}`,
-        [deployer, extendedDeployer]
-      )
-      setStep(4)
-      toast.info(`Initializing the factory (4/4)…`)
-      const initHash = await writeContractAsync({
-        address: factory,
-        abi: LegacyFactoryDeployAbi,
-        functionName: 'initialize'
-      })
-      setHash(initHash)
-      await publicClient.waitForTransactionReceipt({ hash: initHash, confirmations: 1, timeout: 120_000 })
       setDeployedAddress(factory)
       toast.success(`Factory deployed on ${chainName}`)
     } catch (deployError) {
       console.error('Factory deployment error', deployError)
       setError(deployError as Error)
-      toast.error(`The factory could not be deployed on ${chainName}.`)
+      toast.error(
+        deployError instanceof FactoryDeployError
+          ? deployError.message
+          : `The factory could not be deployed on ${chainName}.`
+      )
     } finally {
       setIsRunning(false)
     }
@@ -93,8 +92,7 @@ const useDeployFactory = (chainName: string) => {
     setHash(undefined)
     setDeployedAddress(undefined)
     setError(null)
-    resetDeploy()
-    resetWrite()
+    resetSend()
   }
 
   return {
@@ -102,10 +100,10 @@ const useDeployFactory = (chainName: string) => {
     reset,
     hash,
     error,
-    isPending: isDeployPending || isWritePending,
+    isPending,
     isRunning,
     step,
-    totalSteps: DEPLOY_STEP_LABELS.length,
+    totalSteps,
     isDeployed: deployedAddress != null,
     deployedAddress
   }
