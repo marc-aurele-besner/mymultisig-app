@@ -75,7 +75,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
           (nonce {String(scheduled.nonce)}). It cannot be confirmed that it was scheduled from this request: nothing
           readable here ties the two together.{' '}
           {isScheduled
-            ? 'Executing or cancelling it acts on that scheduled call.'
+            ? 'Executing or cancelling it acts on that scheduled call, and no request in the queue will be marked as executed.'
             : 'Check the wallet history before signing or running it again.'}
         </p>
       )}

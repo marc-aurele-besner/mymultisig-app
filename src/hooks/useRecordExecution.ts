@@ -28,7 +28,10 @@ const useRecordExecution = (
   existingRequest: MultiSigTransactionRequest,
   existingRequestId: string,
   isFinal: boolean,
-  dataFinal: TransactionReceipt | undefined
+  dataFinal: TransactionReceipt | undefined,
+  // False when the call that ran cannot be tied to this request: the wallet's
+  // owners and threshold are still mirrored, but no request is marked.
+  markRequest = true
 ) => {
   const chainId = useChainId()
   const chain = useChains().find((c) => c.id === chainId)
@@ -50,12 +53,14 @@ const useRecordExecution = (
       isExecuted: true,
       isSuccessful
     }
-    patchMultiSigRequest(existingRequestId, patch).then(() => {
-      // The server now returns { content, cascade } — apply both so the
-      // local Zustand mirrors what every other client will see on their
-      // next refresh.
-      updateMultiSigTransactionRequest(existingRequest.id, { ...existingRequest, ...patch })
-    })
+    if (markRequest) {
+      patchMultiSigRequest(existingRequestId, patch).then(() => {
+        // The server now returns { content, cascade } — apply both so the
+        // local Zustand mirrors what every other client will see on their
+        // next refresh.
+        updateMultiSigTransactionRequest(existingRequest.id, { ...existingRequest, ...patch })
+      })
+    }
     // Owner/threshold operations are self-calls; once executed, mirror their
     // effect onto the locally stored wallet and into Neon (there is no
     // getOwners() to re-read; useAdminEventSync covers changes made by other

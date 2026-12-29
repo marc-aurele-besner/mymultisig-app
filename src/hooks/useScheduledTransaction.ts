@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useChainId, useChains, useReadContract } from 'wagmi'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
@@ -98,7 +98,18 @@ const useScheduledTransaction = (
     notificationError
   )
 
-  useRecordExecution(multiSigAddress, request, request.id, executeScheduled.isFinal, executeScheduled.dataFinal)
+  // An identical call scheduled from another request shares its hash, so an
+  // unconfirmed schedule that is run from here marks no request. Kept from the
+  // click: the lookup reads again while the transaction is pending.
+  const [confirmedWhenSent, setConfirmedWhenSent] = useState(false)
+  useRecordExecution(
+    multiSigAddress,
+    request,
+    request.id,
+    executeScheduled.isFinal,
+    executeScheduled.dataFinal,
+    confirmedWhenSent
+  )
 
   const { isFinal: scheduleMined } = schedule
   const { isFinal: executionMined } = executeScheduled
@@ -148,7 +159,13 @@ const useScheduledTransaction = (
     ready: scheduleArgs != null,
     schedule,
     sendSchedule,
-    executeScheduled
+    executeScheduled: {
+      ...executeScheduled,
+      writeContract: () => {
+        setConfirmedWhenSent(scheduled.status === 'scheduled')
+        executeScheduled.writeContract()
+      }
+    }
   }
 }
 
