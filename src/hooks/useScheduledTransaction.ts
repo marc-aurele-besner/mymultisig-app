@@ -111,14 +111,16 @@ const useScheduledTransaction = (
     confirmedWhenSent
   )
 
-  const { isFinal: scheduleMined } = schedule
-  const { isFinal: executionMined } = executeScheduled
+  // A failure is read back too: the revert may be because someone else got
+  // there first.
+  const { isFinal: scheduleMined, failure: scheduleFailure } = schedule
+  const { isFinal: executionMined, failure: executionFailure } = executeScheduled
   const { refetch } = scheduled
   useEffect(() => {
-    if (scheduleMined || executionMined) refetch()
+    if (scheduleMined || executionMined || scheduleFailure != null || executionFailure != null) refetch()
     // refetch is recreated per render; the receipts are the real dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scheduleMined, executionMined])
+  }, [scheduleMined, executionMined, scheduleFailure, executionFailure])
 
   // An unpinned request's nonce moves as soon as this is mined, so it is saved
   // on the request before the transaction is sent: a closed or reloaded tab
