@@ -16,6 +16,9 @@ export type ExecTransactionArgs = {
   validUntil?: string
   // 0.5.0 Extended wallets only: '0' = CALL (default), '1' = DELEGATECALL.
   operation?: string
+  // The chain the request was created on. Not part of the signed struct; the
+  // API checks wallet ownership there and refuses to change it.
+  chainId?: number
 }
 
 export type WalletType = 'simple' | 'extended' | 'advanced'

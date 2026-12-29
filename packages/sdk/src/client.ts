@@ -283,7 +283,7 @@ export class MyMultiSigClient {
 
   async listRequests(chainId: number, walletAddress: string) {
     const wallet = await this.getWallet(chainId, walletAddress)
-    const { requests, walletNonce } = await this.api.listRequests(wallet.address)
+    const { requests, walletNonce } = await this.api.listRequests(wallet.address, chainId)
     return {
       wallet,
       walletNonce,
@@ -416,7 +416,11 @@ export class MyMultiSigClient {
     const record: StoredRequest = {
       id: crypto.randomUUID(),
       multiSigAddress: wallet.address,
-      request: { ...args, signatures: combineSignatures(wallet.version, ownerSigners, signatures) },
+      request: {
+        ...args,
+        chainId: input.chainId,
+        signatures: combineSignatures(wallet.version, ownerSigners, signatures)
+      },
       description: input.description,
       submitter,
       signatures,
