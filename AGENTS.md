@@ -159,7 +159,8 @@ All contract writes follow the same flow:
 - `DATABASE_URL` — Neon PostgreSQL connection string (required for API routes)
 - `SESSION_SECRET` — HMAC secret for SIWE session cookies (falls back to legacy `PRIVATE_KEY` if set)
 - `ETHERSCAN_API_KEY` — ABI fetching via `/api/getABI`
-- `ALCHEMY_API_KEY` — token/NFT balances via `/api/get-assets` (falls back to `NEXT_PUBLIC_ALCHEMY_API_KEY`)
+- `ALCHEMY_API_KEY` — token/NFT balances via `/api/get-assets`, and the on-chain wallet ownership checks (`src/lib/chain/rpc.ts`); falls back to `NEXT_PUBLIC_ALCHEMY_API_KEY`
+- `RPC_URL_<chainId>` — optional RPC used for that chain's ownership checks, instead of Alchemy and the public RPC
 - `ADMIN_ADDRESSES` — comma-separated wallets allowed to view publicly shared address book entries on `/admin`
 - `RESEND_API_KEY` / `RESEND_CONTACT_TO` — contact form via `/api/contact` (`RESEND_FROM` optional, defaults to Resend's onboarding sender); also powers owner email notifications (`src/lib/email/`, see `docs/email-notifications.md`)
 - `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` / `SLACK_SIGNING_SECRET` / `SLACK_TOKEN_ENCRYPTION_KEY` — Slack app (`src/lib/slack/`); manifest and setup in `docs/slack-integration.md`. `SLACK_REDIRECT_URI` optional
@@ -170,12 +171,12 @@ All contract writes follow the same flow:
 The `multisig_requests` table is the source of truth for queued requests. Mutations are split across dedicated endpoints with strict auth:
 
 - **POST** `/api/multisig-requests` — `withVerifiedAs` (SIWE wallet matches body `submitter`); also enforces `allow_only_owner_request` when set.
-- **PATCH / DELETE / POST .../reset / POST .../cancel** — `withVerifiedAsOwner` (the connected wallet must be on the wallet's owners list). Non-owner wallets get **403**.
+- **PATCH / DELETE / POST .../reset / POST .../cancel** — `withVerifiedAsOwner` (the wallet contract must report the connected wallet as an owner on the request's chain, see `src/lib/api/requestAccess.ts`). A non-owner gets **403**; when the chain cannot be read the answer is **503** with `retryable: true`. One exception: `PATCH` lets the account that sent the transaction that ran a request record that execution after it removed itself (`src/lib/api/recordExecution.ts`).
 - **POST .../cascade** — `withVerifiedAsOwner`; re-runs the cascade for a request that is already executed, cancelled or reset. The trigger is derived from the stored request (`triggerFromState`), never taken from the caller; a live request gets 409.
 
 ### Cascade invalidation
 
-When a request is **reset**, **executed** (success or fail), or **manually cancelled**, other active requests in the same wallet on the same chain (rows without a chain only when the caller owns the wallet on every chain that has it) have their signatures wiped (the `signatures` / `ownerSigners` columns and the combined `request.signatures` blob, as on a reset) and are marked `isActive=false, isCancelled=true, cancelledBy='cascade', dateCancelled=<ISO>`:
+When a request is **reset**, **executed** (success or fail), or **manually cancelled**, other active requests in the same wallet on the same chain (rows without a chain only when the caller owns the wallet on every chain that has it, or records their own execution on the only chain that has it) have their signatures wiped (the `signatures` / `ownerSigners` columns and the combined `request.signatures` blob, as on a reset) and are marked `isActive=false, isCancelled=true, cancelledBy='cascade', dateCancelled=<ISO>`:
 
 - **Executed / failed**: every other request. Execution moves the wallet nonce past the source's effective nonce, and on Extended wallets the pinned-nonce `execTransaction` consumes every nonce below a pinned one (`NonceTooLow`), so lower-pinned and unpinned requests can never run; higher-pinned ones are reset so owners re-confirm.
 - **Reset / cancelled**: requests with a strictly greater *effective nonce* (see below); nothing changed on-chain.
@@ -200,7 +201,7 @@ When a request is **reset**, **executed** (success or fail), or **manually cance
 3. `txn_nonce` ASC NULLS LAST — pinned ascending; NULLS LAST keeps unpinned (effective nonce = wallet nonce) at the top. `txn_nonce` is TEXT, so ordering and the cascade compare it through `pinnedNonceNumeric()` (numeric cast); `POST` rejects a non-integer `txnNonce` with 400.
 4. `date_submitted` ASC — submission-time tiebreaker.
 
-The response envelope now includes `walletNonce: number | null` (LEFT JOIN on `multisig_wallets.nonce`) so the list view can draw a "Next" badge without a second round-trip.
+The response envelope includes `walletNonce: number | null`, read from the saved `multisig_wallets` row in a separate lookup (`src/lib/db/walletRows.ts`), so the list view can draw a "Next" badge without a second round-trip. The optional `chainId` query parameter picks the row of that chain; without it the newest row for the address is used.
 
 ## Never commit
 
