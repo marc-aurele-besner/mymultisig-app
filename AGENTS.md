@@ -174,7 +174,7 @@ The `multisig_requests` table is the source of truth for queued requests. Mutati
 
 ### Cascade invalidation
 
-When a request is **reset**, **executed** (success or fail), or **manually cancelled**, other active requests in the same wallet have their signatures wiped and are marked `isActive=false, isCancelled=true, cancelledBy='cascade', dateCancelled=<ISO>`:
+When a request is **reset**, **executed** (success or fail), or **manually cancelled**, other active requests in the same wallet have their signatures wiped (the `signatures` / `ownerSigners` columns and the combined `request.signatures` blob, as on a reset) and are marked `isActive=false, isCancelled=true, cancelledBy='cascade', dateCancelled=<ISO>`:
 
 - **Executed / failed**: every other request. Execution moves the wallet nonce past the source's effective nonce, and on Extended wallets the pinned-nonce `execTransaction` consumes every nonce below a pinned one (`NonceTooLow`), so lower-pinned and unpinned requests can never run; higher-pinned ones are reset so owners re-confirm.
 - **Reset / cancelled**: requests with a strictly greater *effective nonce* (see below); nothing changed on-chain.

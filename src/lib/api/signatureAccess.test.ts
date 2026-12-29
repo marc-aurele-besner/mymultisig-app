@@ -135,6 +135,11 @@ describe('keepSignatureBlob', () => {
     expect(keepSignatureBlob(existing, { request: { scheduledNonce: '6' }, signatures: [] }).signatures).toBe('')
   })
 
+  it('clears the blob on a reset whose patch has no request', () => {
+    const next = keepSignatureBlob(existing, { signatures: [] })
+    expect(next).toEqual({ ...request.request, signatures: '' })
+  })
+
   it('lets a reset clear the blob', () => {
     expect(
       keepSignatureBlob(existing, { request: { ...request.request, signatures: '' }, signatures: [] }).signatures

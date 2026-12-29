@@ -4,15 +4,15 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { getDb } from '../../../../lib/db/neon'
 import { multisigRequests, multisigWallets } from '../../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../../lib/db/mappers'
-import { cascadeInvalidate } from '../../../../lib/api/cascade'
+import { cascadeInvalidate, requestWithoutBlob } from '../../../../lib/api/cascade'
 import { parseIdParam, withVerifiedAsOwner } from '../../../../lib/api/middleware'
 import { trackTransactionReset } from '../../../../lib/channlize/events'
 import { clearRequestSignatures } from '../../../../lib/db/users'
 
 // POST /api/multisig-requests/[id]/reset
-// Wipe the signature arrays on a stored request so it can be re-signed from
+// Wipe the signature arrays and the combined blob on a stored request so it can be re-signed from
 // scratch. Distinct from PATCH because the wire shape and intent are
-// different; the empty arrays are server-known so the body is unused.
+// different; the empty values are server-known so the body is unused.
 //
 // Owner-gated (withVerifiedAsOwner) so a signed-in non-owner wallet can't
 // wipe another team's progress. The reset cascades to every other active
@@ -39,7 +39,7 @@ const resetHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, _addres
   const existing = rows[0].request
   await db
     .update(multisigRequests)
-    .set({ signatures: [], ownerSigners: [] })
+    .set({ request: requestWithoutBlob(), signatures: [], ownerSigners: [] })
     .where(eq(multisigRequests.id, id))
   await clearRequestSignatures(id)
 
