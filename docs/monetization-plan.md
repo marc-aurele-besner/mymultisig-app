@@ -8,19 +8,19 @@ Status: proposal, December 2026. Prices are launch hypotheses to test, not commi
 
 1. **Keep the wallet free, sell the team layer around it.** Creating, signing, executing and recovering a multisig stays free forever. Teams pay for the work around a signature: knowing what they are signing, being told when something is wrong, closing the books, and controlling who (or which agent) may do what.
 2. **Four plans, priced per workspace, not per signer:** Community $0, Team $39/month, Business $149/month, Enterprise from $6,000/year. Per-signer pricing would push users towards fewer owners, which makes their wallet less safe.
-3. **Do not charge yet.** The contracts have not been audited and there is no official mainnet factory: `mymultisig-contract@0.5.2` lists only Sepolia and the dead Goerli chain. Nobody pays to manage test coins. Use the time to validate demand and build the paid layer's foundations.
+3. **Charge once mainnet is live, at a steep discount until the audit is done.** Today there is no official mainnet factory: `mymultisig-contract@0.5.2` lists only Sepolia and the dead Goerli chain, and nobody pays to manage test coins. After mainnet launch, paid plans can open before the external audit at about 70% off, with the unaudited status stated at checkout. Full price starts after the audit.
 4. **Lead with three paid features:** transaction preview, monitoring with signer reminders, and accounting export. Agent controls are the differentiator and come next.
 5. **Never take a cut of transfers, and never put a fee in the contracts.**
 
 ## 2. Starting point
 
-| Fact                                                                                                                                            | Consequence                                                                                               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| No official mainnet factory and no external audit ([deployment plan](contract-deployment-plan.md))                                              | Paid launch waits for both. The audit is also the first real cost revenue has to justify.                 |
-| MIT-licensed app, API, SDK, MCP server and CLI                                                                                                  | Anyone can self-host. Sell the hosted service (indexing, delivery, history, support), not access to code. |
-| Users sign in with a wallet; there are no accounts, teams or billing records                                                                    | A workspace has to exist before anything can be sold to a team.                                           |
-| Slack, Discord, Telegram and email notifications, scoped agent keys, MCP server, session keys, timelocks and daily allowances already ship free | They stay free. Paid plans contain new work only.                                                         |
-| No usage baseline is documented                                                                                                                 | Every conversion figure below is an assumption until section 9 is measured.                               |
+| Fact                                                                                                                                            | Consequence                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| No official mainnet factory and no external audit ([deployment plan](contract-deployment-plan.md))                                              | Payment waits for mainnet, not for the audit. Until the audit is done, prices are discounted and the status is disclosed. |
+| MIT-licensed app, API, SDK, MCP server and CLI                                                                                                  | Anyone can self-host. Sell the hosted service (indexing, delivery, history, support), not access to code.                 |
+| Users sign in with a wallet; there are no accounts, teams or billing records                                                                    | A workspace has to exist before anything can be sold to a team.                                                           |
+| Slack, Discord, Telegram and email notifications, scoped agent keys, MCP server, session keys, timelocks and daily allowances already ship free | They stay free. Paid plans contain new work only.                                                                         |
+| No usage baseline is documented                                                                                                                 | Every conversion figure below is an assumption until section 9 is measured.                                               |
 
 ## 3. Who pays, and for what
 
@@ -92,7 +92,20 @@ Two limits must be stated wherever these are sold:
 
 **Add-ons (Team and Business):** extra multisig with paid features, $8/month. Sponsored gas (Business) is prepaid at network cost plus 15%, with a cap per transaction and per month.
 
-**Trial and discounts:** 14-day Business trial, no card. The first 20 customers get 50% off for 12 months in exchange for a monthly feedback call. Open-source projects and registered non-profits get Team free on request.
+**Trial and discounts:** 14-day Business trial, no card. Open-source projects and registered non-profits get Team free on request.
+
+**Early price, from mainnet launch until the audit report is published:**
+
+|            | Full price       | Early price (about 70% off) |
+| ---------- | ---------------- | --------------------------- |
+| Team       | $39/month        | **$12/month**               |
+| Business   | $149/month       | **$45/month**               |
+| Enterprise | From $6,000/year | Not sold before the audit   |
+
+- Early plans are monthly only, so nobody prepays a year for an unaudited product.
+- Customers who join early keep the early price for 6 months after the audit report, then move to full price with 30 days' notice. The pricing page always shows the full price beside it.
+- Checkout says plainly that the contracts have not been audited, and asks the buyer to acknowledge it. The discount reflects an early product; it does not compensate for losses.
+- The early price replaces any other launch offer.
 
 **At a limit:** warn at 80%, then pause only the metered extra. Never block a signature or an execution, and never bill an overage the customer did not turn on.
 
@@ -119,7 +132,7 @@ Published competitor prices, checked 28 December 2026:
 | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Grants for audit, open-source tooling and agent safety                                              | **Pursue now.** The only income that suits the pre-mainnet stage.                                                                                                                                                            |
 | Paid setup or treasury migration ($500-$2,000 fixed)                                                | **Pilot after mainnet.** Funds learning, but does not scale.                                                                                                                                                                 |
-| Paid alerts and reporting on wallets that already hold real funds, such as Safe accounts, read-only | **Investigate.** It could earn before our own mainnet launch. It needs new import support and its own demand test.                                                                                                           |
+| Paid alerts and reporting on wallets that already hold real funds, such as Safe accounts, read-only | **Investigate now (approved).** It could earn before our own mainnet launch. It needs new import support and its own demand test.                                                                                            |
 | Swap widget fee                                                                                     | **Later, optional.** Safe charges [0.05%-0.70% by size and pair](https://help.safe.global/en/articles/178530-how-does-the-widget-fee-work-for-native-swaps). It needs volume, legal review and the fee shown before signing. |
 | Fee on transfers, execution or deployment                                                           | **No.** It breaks the promise in the Terms, taxes security, and is easy to avoid in MIT code.                                                                                                                                |
 | Selling or sharing user data, ads, a token                                                          | **No.** Each costs more trust than it earns.                                                                                                                                                                                 |
@@ -134,11 +147,13 @@ Assumes 80% Team and 20% Business, all paying monthly: 0.8 x $39 + 0.2 x $149 = 
 | $5,000                    | 82                | about 2,730                                       |
 | $10,000                   | 164               | about 5,470                                       |
 
+At the early price the same mix averages $18.60, so $1,000 a month takes 54 workspaces instead of 17. Treat early revenue as proof of demand, not as income.
+
 The 3% is an assumption. These figures exclude taxes, payment fees and add-ons.
 
 **What this says:** self-serve plans alone will not pay for an audit early on. One Enterprise contract at $6,000/year equals about eight average workspaces, so founder-led sales to 10-20 teams matters more than a pricing page in the first year.
 
-**Costs to hold down:** indexer and RPC calls, simulations, message delivery, sponsored gas and support. Target a variable cost under 20% of revenue: at most $8/month for a Team workspace and $30 for Business. Measure it in the pilot before fixing the quotas above. For sponsored gas, Pimlico bills [cost plus 10%, and about $0.0105 per sponsored operation](https://www.pimlico.io/pricing.md), so our 15% leaves roughly 5% before payment fees. It is a convenience feature, not a profit centre.
+**Costs to hold down:** indexer and RPC calls, simulations, message delivery, sponsored gas and support. Target a variable cost under 20% of revenue: at most $8/month for a Team workspace and $30 for Business. Those caps are set against full price, and use most of the early price ($12 and $45), so early plans have little margin. Measure real costs in the pilot before fixing the quotas above. For sponsored gas, Pimlico bills [cost plus 10%, and about $0.0105 per sponsored operation](https://www.pimlico.io/pricing.md), so our 15% leaves roughly 5% before payment fees. It is a convenience feature, not a profit centre.
 
 ## 9. Rollout, by gate
 
@@ -150,13 +165,14 @@ Each phase starts when the previous gate is met, not on a date.
 - Interview 15 people who run a shared treasury, at least 5 of them on Safe or Squads. Ask what they pay for today and what they did last month by hand.
 - Add a "Plans" page that says what stays free, with a waitlist for each paid feature. Do not take payment.
 - Apply for audit funding.
-- _Gate:_ 5 teams agree in writing to a paid pilot, at least 3 of the 15 name the same top feature, and the audit and mainnet canary in the [deployment plan](contract-deployment-plan.md) are complete.
+- Investigate read-only alerts and reports for existing Safe wallets (section 7): ask the interviewees who use Safe whether they would pay, check what Safe's API and terms allow, and estimate the import work. Build it only if at least 3 of them would pay.
+- _Gate:_ 5 teams agree in writing to a paid pilot, at least 3 of the 15 name the same top feature, and the official factory is live on at least one mainnet after a clean canary. The audit is not part of this gate.
 
-**Phase 1: Team pilot**
+**Phase 1: Team pilot (early price until the audit)**
 
 - Build workspaces, billing, reminders, monitoring, preview and CSV export, in that order. The agent activity log, webhooks and 50-row payout import join the Team plan in Phase 2; do not advertise them before they ship.
 - Invoice the 5 pilot teams by hand first; automate checkout once they renew.
-- _Gate:_ 10 paying workspaces, 70% using a paid feature weekly, and variable cost under 20% of revenue.
+- _Gate:_ 10 paying workspaces, 70% using a paid feature weekly, and variable cost under 20% of what those workspaces would pay at full price. Full price also needs the audit report published with its serious findings fixed.
 
 **Phase 2: Business**
 
@@ -186,23 +202,30 @@ Each phase starts when the previous gate is met, not on a date.
 3. **Entitlements in one place:** a `withEntitlement` wrapper beside those in `src/lib/api/middleware.ts`, enforced on the server. The UI only explains the limit. Self-hosted deployments switch every feature on with an environment variable.
 4. **Metering and rate limits** for previews, API calls, webhooks and gas. `/api/get-assets` and `/api/incoming-transfers` are public and call a paid indexer, so limit them even before launch.
 5. **Billing:** card and stablecoin payment through a hosted provider, so no card data touches the app. Compare a merchant of record, which handles sales tax and VAT, with direct processing. If the billing provider is down, paid features stay on for a grace period.
-6. **Legal and copy:** before the first charge, update Terms section 6, the refund policy and the privacy policy (billing contact, workspace data, new processors), and review "free" claims across the app. Get advice on tax, consumer rights and prepaid gas balances in the countries served.
+6. **Legal and copy:** before the first charge, add the unaudited-contracts acknowledgement to checkout, and update Terms section 6, the refund policy and the privacy policy (billing contact, workspace data, new processors), and review "free" claims across the app. Get advice on tax, consumer rights and prepaid gas balances in the countries served.
 
 ## 11. Risks
 
-| Risk                                           | Response                                                                                                    |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| An incident in unaudited contracts             | No paid launch before the audit. Keep the disclaimer, and never sell a plan as insurance or as a guarantee. |
-| Safe or Squads cut prices or copy features     | Compete on small-team price, open source and agent governance, not on feature count.                        |
-| Free users feel cheated                        | Publish the free list (section 4) before any price, and never move an existing feature behind a plan.       |
-| A fork offers the paid features free           | Accept it. Customers pay for operation, delivery and support.                                               |
-| Too many features for a small team to maintain | Ship the first three, and add others only when a paying customer asks.                                      |
-| Billing links a person to a wallet address     | Store the least possible, keep billing data apart from wallet data, and offer stablecoin payment.           |
+| Risk                                                          | Response                                                                                                                                                                                                                |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An incident in unaudited contracts while customers are paying | Disclose the status at checkout, sell monthly only, hold back Enterprise, and suggest small balances until the audit. Follow the deployment plan's incident response. Never sell a plan as insurance or as a guarantee. |
+| Safe or Squads cut prices or copy features                    | Compete on small-team price, open source and agent governance, not on feature count.                                                                                                                                    |
+| Free users feel cheated                                       | Publish the free list (section 4) before any price, and never move an existing feature behind a plan.                                                                                                                   |
+| A fork offers the paid features free                          | Accept it. Customers pay for operation, delivery and support.                                                                                                                                                           |
+| Too many features for a small team to maintain                | Ship the first three, and add others only when a paying customer asks.                                                                                                                                                  |
+| Billing links a person to a wallet address                    | Store the least possible, keep billing data apart from wallet data, and offer stablecoin payment.                                                                                                                       |
 
-## 12. Decisions needed from the owner
+## 12. Decisions
 
-1. Approve the free-forever list in section 4. It is a public promise and hard to take back.
-2. Accept that no payment is taken before the audit and mainnet canary.
-3. Confirm $39 and $149 as the prices to test in interviews.
-4. Choose whether to investigate the read-only Safe option as an earlier source of revenue.
-5. Decide who runs the 15 interviews.
+Made by the owner on 28 December 2026:
+
+1. The free-forever list in section 4 is approved.
+2. Payment may start before the audit, but only after mainnet launch.
+3. $39 and $149 are the full prices, with a large discount before the audit.
+4. The read-only option for Safe wallets will be investigated.
+
+Still open:
+
+1. **Mainnet before the audit?** The [deployment plan](contract-deployment-plan.md) currently says "No mainnet before an external audit". While that rule stands, mainnet cannot come first and the early price never applies. Either relax it there, for example to a paid competitive review plus a capped canary, or keep it and launch at full price.
+2. **Size of the discount.** The 70%, and the 6 months at the early price after the audit, are proposals.
+3. **Who runs the 15 interviews.**
