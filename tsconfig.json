@@ -22,5 +22,5 @@
     "types": []
   },
   "include": ["next-env.d.ts", "src", "**/*.ts", "**/*.tsx"],
-  "exclude": ["node_modules", "packages"]
+  "exclude": ["node_modules", "packages", "scripts/factory-artifacts"]
 }

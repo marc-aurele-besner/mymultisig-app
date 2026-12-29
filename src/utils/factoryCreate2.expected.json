@@ -1,0 +1,9 @@
+{
+  "sourceCommit": "d54de900acafa06a869e589c3e4c48af7b026030",
+  "addresses": {
+    "MyMultiSigDeployer": "0x5f69935Dc00054D217405F9E3209863DBC1B9123",
+    "MyMultiSigExtendedDeployer": "0xAA6076c20D538700e6CC57715866697163a2E7C5",
+    "MyMultiSigAdvancedDeployer": "0x867BE74ad777413ad4b041f34C0854C012C40Fd3",
+    "MyMultiSigFactory": "0xB299486B1d9C82e0799BCf6925a592093c9dc0B5"
+  }
+}
