@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { TypedEyebrow, WordReveal } from '@/components/ui/reveal'
 import ConnectWallet from './ConnectWallet'
 import ConnectedWallet from './ConnectedWallet'
+import FeatureList from '../landing/FeatureList'
+import ThresholdLab from '../landing/ThresholdLab'
 import HowItWorks from '../vault/HowItWorks'
 import VaultCanvas from '../vault/VaultCanvas'
 import VaultConsole from '../vault/VaultConsole'
@@ -93,6 +95,22 @@ export const faqItems = [
   {
     q: 'Do all owners need to approve every transaction?',
     a: 'No. When you create the multisig you choose how many approvals it needs, called the threshold (for example 2 of 3). Once that many owners have approved, the transaction can go through. Not everyone has to approve every time.'
+  },
+  {
+    q: 'What happens if an owner loses access to their wallet?',
+    a: 'If enough other owners remain to reach the threshold, nothing stops: they can keep approving payments and can replace the lost owner. If not, the funds are stuck, so avoid setups where every owner is needed unless you accept that risk.'
+  },
+  {
+    q: 'Can we change the owners or the threshold later?',
+    a: 'Yes. Adding, removing or replacing an owner, or changing the number of approvals, is a request like any other. It goes through once enough current owners approve it.'
+  },
+  {
+    q: 'What does it cost?',
+    a: 'The app is free. You pay the network fee (gas) to create the wallet and to send each approved transaction. Proposing and approving cost nothing.'
+  },
+  {
+    q: 'Does MyMultiSig hold my funds?',
+    a: 'No. The funds sit in your own contract on the network, and the app never holds your keys. If this site went offline, the wallet and its funds would still be there; approvals collected here but not sent yet would have to be collected again.'
   },
   {
     q: 'Which networks does MyMultiSig support?',
@@ -251,6 +269,8 @@ const Welcome: React.FC = () => {
       {/* The mechanism, played by scrolling */}
       <HowItWorks />
 
+      <ThresholdLab />
+
       {/* Principles */}
       <motion.section
         variants={sectionVariants}
@@ -271,6 +291,8 @@ const Welcome: React.FC = () => {
           </motion.div>
         ))}
       </motion.section>
+
+      <FeatureList />
 
       {/* FAQ + who it is for */}
       <motion.section
@@ -375,6 +397,31 @@ const Welcome: React.FC = () => {
           />
         </div>
       </motion.section>
+
+      {/* Last word: the way in that costs nothing */}
+      <section className="flex flex-col items-center pb-6 text-center md:pb-10">
+        <h2 className="max-w-2xl text-balance font-display text-3xl font-bold leading-tight tracking-tight text-foreground md:text-5xl">
+          Try it with coins that cost nothing.
+        </h2>
+        <p className="mt-4 max-w-xl leading-relaxed text-muted-foreground">
+          Sepolia is a practice network (a <Term id="testnet" />) with free coins. Create a wallet there, invite a
+          co-owner and send a first payment before you use real money.
+        </p>
+        <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+          <Button size="lg" className="gap-2 px-7" asChild>
+            <Link href="/get-started">
+              Follow the guided setup
+              <ArrowForwardIcon className="h-4 w-4" />
+            </Link>
+          </Button>
+          <Button size="lg" variant="outline" className="px-7" asChild>
+            <Link href="/networks">See all networks</Link>
+          </Button>
+        </div>
+        <p className="mt-5 text-xs text-muted-foreground">
+          Open source and early-stage. The contracts have not been professionally audited.
+        </p>
+      </section>
     </div>
   )
 }
