@@ -20,6 +20,7 @@ import {
 } from '../../../lib/api/signatureAccess'
 import { cascadeScope, resolveRequestAccess, UNVERIFIED_MESSAGE, Verdict } from '../../../lib/api/requestAccess'
 import { findOwnExecution } from '../../../lib/api/recordExecution'
+import { changesStoredCall, storedCallError } from '../../../lib/api/storedCall'
 import { findWalletRow } from '../../../lib/db/walletRows'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
@@ -97,6 +98,10 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   const signaturesError = checkSignaturesPatch(existing, patch)
   if (signaturesError != null) return res.status(409).json({ message: signaturesError })
   const nextRequest = keepSignatureBlob(existing, patch)
+  // Checked only when the call changes, so a row stored before these rules can
+  // still be signed, recorded as executed and cancelled.
+  const callError = changesStoredCall(existing.request, nextRequest) ? storedCallError(nextRequest) : null
+  if (callError != null) return res.status(400).json({ message: callError })
 
   const execFlipped = nextExecuted && !existing.isExecuted
   const signaturesReset =
