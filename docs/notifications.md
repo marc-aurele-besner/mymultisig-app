@@ -142,7 +142,8 @@ curl -X POST http://localhost:3000/api/multisig-requests \
     "multiSigAddress":"0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
     "submitter":"0xd8da6bf26964af9d7eed9e03e53415d37aa96045",
     "description":"Send 1 ETH to treasury",
-    "request":{"to":"0xvictim","value":"1000000000000000000","data":"0x","operation":0},
+    "request":{"to":"0x000000000000000000000000000000000000dEaD",
+               "value":"1000000000000000000","data":"0x","txnGas":"35000"},
     "signatures":[],"ownerSigners":[],
     "dateSubmitted":"2026-07-26T00:00:00Z","dateExecuted":""
   }'
