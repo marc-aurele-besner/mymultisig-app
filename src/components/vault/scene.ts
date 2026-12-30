@@ -13,7 +13,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshPhysicalMaterial,
   MeshStandardMaterial,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -44,21 +43,14 @@ import {
   engravingFragment,
   engravingVertex,
   haloFragment,
-  haloVertex
+  haloVertex,
+  inlayFragment
 } from './shaders'
+import { NAMES, NAME_BAND, NAME_SPACE, RINGS, buildRing } from './rings'
 import { paintWear } from './wear'
 import { allStages, setScene, type Stage, type VaultScene } from './stages'
 
 const FOV = 30
-const SEGMENTS = 160
-const DEPTH = 0.11
-const BEVEL = 0.014
-// Inner and outer radius of each owner's ring, outermost first
-const RINGS = [
-  { inner: 0.86, outer: 1 },
-  { inner: 0.68, outer: 0.82 },
-  { inner: 0.5, outer: 0.64 }
-]
 const CORE_RADIUS = 0.29
 // Where each ring rests while its owner has not approved
 const RESTING = [
@@ -69,98 +61,28 @@ const RESTING = [
 // Full frame rate while the visitor is doing something, half of it afterwards
 const IDLE_AFTER_MS = 5000
 
-type Point = [number, number]
-
-// Sweeps line segments of a (radius, z) profile around the z axis. Every
-// segment keeps its own flat normal across the profile, so bevels stay crisp.
-const revolve = (segments: [Point, Point][], uAt: (turn: number, segment: number) => number) => {
-  const positions: number[] = []
-  const normals: number[] = []
-  const uvs: number[] = []
-  const indices: number[] = []
-  segments.forEach(([a, b], segment) => {
-    const base = positions.length / 3
-    const dr = b[0] - a[0]
-    const dz = b[1] - a[1]
-    const length = Math.hypot(dr, dz)
-    const nr = dz / length
-    const nz = -dr / length
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const turn = i / SEGMENTS
-      const cos = Math.cos(turn * Math.PI * 2)
-      const sin = Math.sin(turn * Math.PI * 2)
-      positions.push(a[0] * cos, a[0] * sin, a[1], b[0] * cos, b[0] * sin, b[1])
-      normals.push(nr * cos, nr * sin, nz, nr * cos, nr * sin, nz)
-      uvs.push(uAt(turn, segment), 0, uAt(turn, segment), 1)
-      if (i < SEGMENTS) {
-        const k = base + i * 2
-        indices.push(k, k + 2, k + 1, k + 2, k + 3, k + 1)
-      }
-    }
-  })
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
-  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3))
-  geometry.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2))
-  geometry.setIndex(indices)
-  return geometry
-}
-
-// Counter-clockwise in (radius, z), so normals point out of the metal
-const ringBody = (inner: number, outer: number) => {
-  const h = DEPTH / 2
-  const corners: Point[] = [
-    [inner + BEVEL, -h],
-    [outer - BEVEL, -h],
-    [outer, -h + BEVEL],
-    [outer, h - BEVEL],
-    [outer - BEVEL, h],
-    [inner + BEVEL, h],
-    [inner, h - BEVEL],
-    [inner, -h + BEVEL]
-  ]
-  return revolve(
-    corners.map((corner, i): [Point, Point] => [corner, corners[(i + 1) % corners.length]]),
-    // Each side shows another part of the worn strip
-    (turn, segment) => turn + segment * 0.23 + outer * 3
-  )
-}
-
-const LIFT = 0.002
-
-const ringFaces = (inner: number, outer: number) => {
-  const h = DEPTH / 2
-  const pad = BEVEL * 1.3
-  return [
-    revolve([[[inner + pad, h + LIFT], [outer - pad, h + LIFT]]], (turn) => 1.25 - turn),
-    revolve([[[inner + pad, -h - LIFT], [outer - pad, -h - LIFT]]], (turn) => turn),
-    revolve([[[outer + LIFT, h - pad], [outer + LIFT, -h + pad]]], (turn) => 1.25 - turn)
-  ]
-}
-
-// A strip that wraps once round a ring: the owner repeated, over a scale.
+// One owner's name, once; the shader repeats it round the ring.
 const engravingTexture = (text: string, ringIndex: number, font: string, anisotropy: number) => {
-  const { inner, outer } = RINGS[ringIndex]
+  const { outer } = RINGS[ringIndex]
+  const share = ((outer - (NAME_BAND.from + NAME_BAND.to) / 2) * Math.PI * 2) / NAMES[ringIndex]
   const canvas = document.createElement('canvas')
   canvas.width = 4096
-  canvas.height = Math.round((4096 * (outer - inner)) / (Math.PI * (outer + inner)))
+  canvas.height = Math.round((canvas.width * (NAME_BAND.to - NAME_BAND.from)) / share)
   const context = canvas.getContext('2d')
   if (context) {
     const { width, height } = canvas
     context.fillStyle = '#000'
     context.fillRect(0, 0, width, height)
     context.fillStyle = '#fff'
-    context.font = `500 ${Math.round(height * 0.44)}px ${font}`
+    context.textAlign = 'center'
     context.textBaseline = 'middle'
-    const phrase = `${text}   `
-    const measured = context.measureText(phrase).width
-    const copies = Math.max(1, Math.round(width / measured))
-    for (let i = 0; i < copies; i++) context.fillText(phrase, (i * width) / copies, height * 0.42)
-    const ticks = 180
-    for (let i = 0; i < ticks; i++) {
-      const tall = i % 5 === 0
-      context.fillRect((i * width) / ticks, height * (tall ? 0.8 : 0.88), 3, height * (tall ? 0.2 : 0.12))
-    }
+    const size = height * 0.66
+    context.font = `600 ${size}px ${font}`
+    // Stays clear of the stones on either side
+    const room = ((NAME_SPACE - 0.13) / share) * width
+    const fit = Math.min(1, room / context.measureText(text).width)
+    context.font = `600 ${Math.floor(size * fit)}px ${font}`
+    context.fillText(text, width / 2, height * 0.52)
   }
   const texture = new CanvasTexture(canvas)
   texture.wrapS = RepeatWrapping
@@ -203,10 +125,10 @@ const NIGHT: Studio = {
 // On paper: a workshop by daylight. Bright windows against dark corners, since
 // it is the contrast in what it reflects that makes steel look like steel.
 const DAY: Studio = {
-  walls: new Color(0.66, 0.65, 0.64),
+  walls: new Color(0.5, 0.5, 0.505),
   panels: [
-    [new Vector3(-4, 5, 4), 6, 3, new Color(4.6, 4.5, 4.4)],
-    [new Vector3(6, 1.5, 2), 1.4, 7, new Color(2.4, 2.35, 2.3)],
+    [new Vector3(-4, 5, 4), 6, 3, new Color(6, 5.95, 5.9)],
+    [new Vector3(6, 1.5, 2), 1.4, 7, new Color(4, 3.95, 3.9)],
     [new Vector3(1, 3, -7), 6, 1.4, new Color(2.6, 2.55, 2.5)],
     [new Vector3(-3, 4, 8), 5, 5, new Color(3, 2.95, 2.9)],
     [new Vector3(5, -1, 8), 4, 8, new Color(1.9, 1.85, 1.8)],
@@ -278,13 +200,13 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
   const time = { value: 0 }
   const heat = { value: 0 }
 
-  const metal = new MeshStandardMaterial({ color: 0x4a413b, metalness: 1, roughness: 0.3 })
+  const metal = new MeshStandardMaterial({ color: 0x6b5f56, vertexColors: true, metalness: 1, roughness: 0.3 })
   // Used steel for the light theme, painted the first time it is needed
-  let worn: { material: MeshPhysicalMaterial; dispose: () => void } | null = null
+  let worn: { material: MeshStandardMaterial; dispose: () => void } | null = null
   const wornSteel = () => {
     if (!worn) {
       const wear = paintWear()
-      const material = new MeshPhysicalMaterial({ ...wear, metalness: 1, roughness: 1, bumpScale: 0.7, anisotropy: 0.6 })
+      const material = new MeshStandardMaterial({ ...wear, vertexColors: true, metalness: 1, roughness: 1, bumpScale: 0.35 })
       worn = {
         material,
         dispose: () => {
@@ -308,28 +230,44 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     return texture
   }
 
-  const rings = RINGS.map(({ inner, outer }) => {
+  const rings = RINGS.map((_, index) => {
+    const geometry = buildRing(index)
     const group = new Group()
-    const body = new Mesh<BufferGeometry, MeshStandardMaterial>(ringBody(inner, outer), metal)
+    const body = new Mesh<BufferGeometry, MeshStandardMaterial>(geometry.metal, metal)
+    // Black until their owner approves, then lit from within
+    const stone = new MeshStandardMaterial({ color: 0x0b0908, metalness: 0.2, roughness: 0.12, emissiveIntensity: 0 })
+    stone.emissive = ember
+    const shared = { uFill: { value: 0 }, uHover: { value: 0 }, uGlow: glow, uTime: time, uEmber: { value: ember } }
     const engraving = new ShaderMaterial({
       side: DoubleSide,
       ...premultiplied,
       vertexShader: engravingVertex,
       fragmentShader: engravingFragment,
       uniforms: {
+        ...shared,
         uMap: { value: null },
-        uFill: { value: 0 },
+        uRepeat: { value: NAMES[index] },
         uClaim: { value: 1 },
-        uHover: { value: 0 },
-        uGlow: glow,
-        uEmber: { value: ember },
         uEtch: { value: etch }
       }
     })
-    const faces = ringFaces(inner, outer).map((geometry) => new Mesh(geometry, engraving))
-    group.add(body, ...faces)
+    const inlay = new ShaderMaterial({
+      ...premultiplied,
+      vertexShader: engravingVertex,
+      fragmentShader: inlayFragment,
+      uniforms: shared
+    })
+    // Never drawn: a plain hoop the pointer can find quickly
+    const target = new Mesh(geometry.hit)
+    target.visible = false
+    group.add(body, new Mesh(geometry.stones, stone), new Mesh(geometry.names, engraving))
+    group.add(new Mesh(geometry.inlay, inlay), target)
     vault.add(group)
-    return { group, body, faces, engraving, approval: 0, hover: 0 }
+    const dispose = () => {
+      Object.values(geometry).forEach((part) => part.dispose())
+      ;[stone, engraving, inlay].forEach((material) => material.dispose())
+    }
+    return { group, body, target, stone, engraving, approval: 0, hover: 0, dispose }
   })
 
   const coreMaterial = new ShaderMaterial({
@@ -402,7 +340,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
   const applyTheme = () => {
     const light = document.documentElement.classList.contains('light')
     ember.copy(readColor('--primary'))
-    etch.copy(readColor(light ? '--foreground' : '--muted-foreground'))
+    etch.copy(readColor(light ? '--background' : '--muted-foreground'))
     glow.value = light ? 0 : 1
     rings.forEach(({ body }) => {
       body.material = light ? wornSteel() : metal
@@ -478,10 +416,10 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     pick: (x, y) => {
       caster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), camera)
       const hit = caster.intersectObjects(
-        rings.map((ring) => ring.body),
+        rings.map((ring) => ring.target),
         false
       )[0]
-      return hit ? rings.findIndex((ring) => ring.body === hit.object) : -1
+      return hit ? rings.findIndex((ring) => ring.target === hit.object) : -1
     },
     highlight: (ring) => {
       highlighted = ring
@@ -592,6 +530,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
       uniforms.uFill.value = ring.approval * seat.rename
       uniforms.uClaim.value = look.claims[i] * seat.rename
       uniforms.uHover.value = ring.hover
+      ring.stone.emissiveIntensity = uniforms.uFill.value * 1.6 + ring.hover * 0.35
     })
 
     // Two approvals are enough to melt the core right through
@@ -686,11 +625,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     window.removeEventListener('pointerdown', onPress)
     window.removeEventListener('scroll', wake)
     window.removeEventListener('resize', resize)
-    rings.forEach(({ body, faces, engraving }) => {
-      body.geometry.dispose()
-      faces.forEach((face) => face.geometry.dispose())
-      engraving.dispose()
-    })
+    rings.forEach((ring) => ring.dispose())
     textures.forEach((texture) => texture.dispose())
     ;[core.geometry, haloGeometry, emberGeometry].forEach((geometry) => geometry.dispose())
     ;[metal, coreMaterial, haloMaterial, emberMaterial].forEach((material) => material.dispose())

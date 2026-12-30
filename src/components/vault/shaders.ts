@@ -38,22 +38,42 @@ export const engravingVertex = /* glsl */ `
 
 export const engravingFragment = /* glsl */ `
   uniform sampler2D uMap;
-  uniform float uFill, uClaim, uHover, uGlow;
+  uniform float uFill, uClaim, uHover, uGlow, uRepeat;
   uniform vec3 uEmber, uEtch;
   varying vec2 vUv;
   ${OUTPUT}
   void main() {
-    float mark = texture2D(uMap, vUv).r;
+    float mark = texture2D(uMap, vec2(vUv.x * uRepeat, vUv.y)).r;
     float along = fract(vUv.x);
     float claimed = smoothstep(along - 0.02, along + 0.02, uClaim * 1.04 - 0.02);
     float written = smoothstep(along - 0.004, along + 0.004, uFill * 1.02 - 0.01);
     float tip = exp(-abs(along - uFill) * 60.0) * step(0.002, uFill) * step(uFill, 0.995);
     vec3 cold = mix(uEtch, uEmber, uHover * 0.8);
-    vec3 hot = uEmber * (1.0 + 0.5 * uGlow) + vec3(1.0, 0.75, 0.45) * tip * uGlow;
+    vec3 hot = uEmber * 1.5 + vec3(1.0, 0.75, 0.45) * tip * uGlow;
     vec3 color = mix(cold, hot, max(written, tip));
     float alpha = mark * claimed * mix(0.85 - 0.35 * uGlow + 0.4 * uHover, 1.0, written);
-    alpha = clamp(alpha + tip * 0.6 + written * 0.1, 0.0, 1.0);
+    alpha = clamp(alpha + tip * 0.6 + written * 0.06, 0.0, 1.0);
     gl_FragColor = lay(color, alpha, uGlow * written * 0.6);
+  }
+`
+
+// The floor of the carving: dark until the owner approves, then ember runs
+// round it and stays molten.
+export const inlayFragment = /* glsl */ `
+  uniform float uFill, uHover, uGlow, uTime;
+  uniform vec3 uEmber;
+  varying vec2 vUv;
+  ${NOISE}
+  ${OUTPUT}
+  void main() {
+    float along = fract(vUv.x);
+    float written = smoothstep(along - 0.006, along + 0.006, uFill * 1.02 - 0.01);
+    float tip = exp(-abs(along - uFill) * 40.0) * step(0.002, uFill) * step(uFill, 0.995);
+    float angle = along * 6.2831853;
+    float flow = noise(vec3(cos(angle) * 9.0, sin(angle) * 9.0, vUv.y * 1.5 + uTime * 0.35));
+    float heat = clamp(flow * 0.75 + tip, 0.0, 1.0);
+    vec3 color = mix(uEmber * 0.75, vec3(1.0, 0.62, 0.24), heat * heat);
+    gl_FragColor = lay(color, clamp(max(written, tip) + uHover * 0.35, 0.0, 1.0), uGlow * 0.3);
   }
 `
 

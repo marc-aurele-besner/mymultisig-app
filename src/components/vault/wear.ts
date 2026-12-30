@@ -73,7 +73,7 @@ const patches: (count: number, size: number, stretch: number, color: (random: ()
 const scratches: (color: string) => Paint = (color) => (context) => {
   const random = randomFrom(77)
   context.strokeStyle = color
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 170; i++) {
     const [x, y] = [random() * WIDTH, random() * HEIGHT]
     const [dx, dy] = [(random() - 0.5) * 190, (random() - 0.5) * 90]
     const bend = (random() - 0.5) * 16
@@ -120,12 +120,12 @@ export const paintWear = (): Wear => {
   const map = strip(
     11,
     layers(
-      fill('#d6d4d0'),
+      fill('#dddcda'),
       // Oxide and grease, then spots rubbed back to bright steel
-      patches(46, 80, 5, (random) => (random() < 0.55 ? 'rgba(96,88,82,0.36)' : 'rgba(150,108,74,0.36)')),
+      patches(30, 80, 5, (random) => (random() < 0.7 ? 'rgba(96,92,88,0.3)' : 'rgba(140,112,88,0.2)')),
       patches(40, 90, 5, () => 'rgba(250,249,246,0.6)'),
       patches(150, 4, 0.4, () => 'rgba(44,36,30,0.7)'),
-      brushed(2600, 0.13),
+      brushed(1400, 0.035),
       edges('rgba(255,254,250,0.7)'),
       scratches('rgba(255,254,250,0.8)')
     )
@@ -140,7 +140,7 @@ export const paintWear = (): Wear => {
         patches(46, 80, 5, () => grey(150, 0.55)),
         patches(40, 90, 5, () => grey(40, 0.6)),
         patches(150, 4, 0.4, () => grey(235, 0.7)),
-        brushed(2600, 0.2),
+        brushed(1400, 0.08),
         scratches(grey(210, 0.7))
       )
     ),
@@ -149,7 +149,7 @@ export const paintWear = (): Wear => {
       layers(
         fill(grey(150, 1)),
         patches(40, 50, 3, (random) => grey(random() < 0.7 ? 90 : 190, 0.55)),
-        brushed(2600, 0.1),
+        brushed(1400, 0.05),
         scratches(grey(20, 0.9))
       )
     )
