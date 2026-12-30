@@ -1,6 +1,13 @@
 let mockWhere: unknown
 jest.mock('../db/neon', () => ({
   getDb: () => ({
+    // One candidate, so the cascade goes on to its update. A UserOp has no
+    // schedule, so no chain is read (scheduledCascade.test.ts covers those).
+    select: () => ({
+      from: () => ({
+        where: async () => [{ id: 'other', request: { chainId: 11155111, mode: 'userop' }, signatures: [], ownerSigners: [] }]
+      })
+    }),
     update: () => ({
       set: () => ({
         where: (where: unknown) => {

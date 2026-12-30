@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useAccount } from 'wagmi'
+import { useAccount, useChainId } from 'wagmi'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -10,6 +10,8 @@ import CascadeBanner from './CascadeBanner'
 import { MultiSigOnChainData, MultiSigTransactionRequest } from '../../models/MultiSigs'
 import useMultiSigRequests from '../../hooks/useMultiSigRequests'
 import useRequestQueue from '../../hooks/useRequestQueue'
+import useQueueSchedules from '../../hooks/useQueueSchedules'
+import { scheduleLabel } from '../../utils/scheduleLabel'
 import useMultiSigs from '../../states/multiSigs'
 import { formatRequestDate } from '../../utils/requestDate'
 import { signatureCount } from '../../utils/requestSignatures'
@@ -30,8 +32,11 @@ const RequestRow: React.FC<{
   requests: MultiSigTransactionRequest[]
   walletNonce: number | null
   needsMe: boolean
+  scheduleText?: string
+  // A confirmed schedule already consumed its nonce: it is not next in line.
+  inTimelock: boolean
   onSelect: (id: string) => void
-}> = ({ request, index, threshold, requests, walletNonce, needsMe, onSelect }) => {
+}> = ({ request, index, threshold, requests, walletNonce, needsMe, scheduleText, inTimelock, onSelect }) => {
   const queue = useRequestQueue(requests, request.id, walletNonce)
   const signaturesShown = Math.min(signatureCount(request), threshold)
   return (
@@ -44,7 +49,7 @@ const RequestRow: React.FC<{
       <div className='flex min-w-0 flex-1 flex-col gap-1.5'>
         <div className='flex flex-wrap items-center gap-2'>
           <span className='truncate text-sm font-semibold text-foreground'>{request.description}</span>
-          {queue.isNext && (
+          {queue.isNext && !inTimelock && (
             <span className='rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary-foreground'>
               Next
             </span>
@@ -52,6 +57,11 @@ const RequestRow: React.FC<{
           {needsMe && (
             <span className='rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary'>
               Your signature
+            </span>
+          )}
+          {scheduleText != null && (
+            <span className='rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-foreground'>
+              {scheduleText}
             </span>
           )}
           {queue.position > 0 && queue.total > 0 && !request.isExecuted && !request.isCancelled && (
@@ -110,6 +120,12 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
   const { setSelectedMultiSigTransactionRequest } = useMultiSigs()
   const { address } = useAccount()
   const [filter, setFilter] = useState<QueueFilter>('all')
+  const chainId = useChainId()
+  const queues = useMemo(
+    () => [{ chainId, address: multiSigAddress, rows: (requests ?? []).filter(isLive) }],
+    [chainId, multiSigAddress, requests]
+  )
+  const { schedules, now } = useQueueSchedules(queues)
 
   if (multiSigDetails == null) return null
 
@@ -159,6 +175,8 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
   const needsMe = (request: MultiSigTransactionRequest) =>
     isOwner &&
     isLive(request) &&
+    // A confirmed schedule spent the signatures: there is nothing left to sign.
+    !schedules[request.id]?.confirmed &&
     signatureCount(request) < multiSigDetails.threshold &&
     !(request.ownerSigners ?? []).some((signer) => signer.toLowerCase() === me)
 
@@ -215,6 +233,10 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
             requests={requests}
             walletNonce={walletNonce}
             needsMe={needsMe(request)}
+            inTimelock={Boolean(schedules[request.id]?.confirmed)}
+            scheduleText={
+              isLive(request) && schedules[request.id] != null ? scheduleLabel(schedules[request.id]!, now) : undefined
+            }
             onSelect={setSelectedMultiSigTransactionRequest}
           />
         ))}

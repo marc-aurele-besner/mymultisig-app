@@ -16,6 +16,12 @@
 //   the wallet nonce past E, so requests pinned at or below E and unpinned
 //   requests (signed at a wallet nonce no higher than E) can never execute;
 //   requests pinned above E are reset so owners re-confirm the queue.
+//   An execution through the timelock (executeScheduled) moves no nonce, so it
+//   cancels nothing. The server reads that from the chain (see timelock.ts),
+//   and cancels nothing either when the chain cannot be read.
+//
+// Under every trigger a request whose timelock schedule is live on chain is
+// left alone: it can still run. So is one whose schedule cannot be read.
 //
 // Reset / manual cancel (nothing changed on-chain):
 //   - Unpinned source (effective nonce = walletNonce): every other unpinned
@@ -29,21 +35,27 @@
 // pinnedNonceNumeric (numeric cast) — a text comparison would rank '10'
 // below '9'.
 
-import { and, eq, inArray, isNull, or, sql, SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray, or, sql, SQL } from 'drizzle-orm'
 
 import { getDb } from '../db/neon'
 import { multisigRequests, requestSignatures } from '../db/schema'
+import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
+import { executionPath, liveScheduledIds } from './timelock'
 
 export type CascadeTrigger = 'executed' | 'failed' | 'reset' | 'cancelled'
 
 export type CascadeResult = {
   cancelledIds: string[]
+  // Why an execution cancelled nothing.
+  skipped?: 'timelock' | 'unverified'
 }
 
 export type CascadeSource = {
   id: string
   multiSigAddress: string
   txnNonce: string | null | undefined
+  // The stored call plus its executionTxHash, for an execution trigger.
+  request?: unknown
 }
 
 const DIGITS = /^\d+$/
@@ -102,8 +114,40 @@ export const cascadeInvalidate = async (
   walletNonce: number | bigint | null,
   scope: CascadeScope
 ): Promise<CascadeResult> => {
+  if (source.request != null && (trigger === 'executed' || trigger === 'failed')) {
+    const path = await executionPath(
+      source.multiSigAddress,
+      source.request as MultiSigExecTransactionArgs,
+      scope.chainId
+    )
+    if (path !== 'direct') return { cancelledIds: [], skipped: path }
+  }
+
   const db = getDb()
   const walletNonceStr = walletNonce != null ? String(walletNonce) : '0'
+  const targets = and(
+    sql`LOWER(${multisigRequests.multiSigAddress}) = LOWER(${source.multiSigAddress})`,
+    eq(multisigRequests.isActive, true),
+    eq(multisigRequests.isExecuted, false),
+    eq(multisigRequests.isCancelled, false),
+    sql`(${multisigRequests.id}) <> ${source.id}`,
+    // UserOps use the EntryPoint nonce — exclude from wallet-nonce cascade.
+    sql`(${multisigRequests.request}->>'mode') IS DISTINCT FROM 'userop'`,
+    chainPredicate(scope),
+    cascadePredicate(source, trigger, walletNonceStr)
+  )
+
+  const candidates = await db.select().from(multisigRequests).where(targets)
+  if (candidates.length === 0) return { cancelledIds: [] }
+  const scheduled = await liveScheduledIds(
+    source.multiSigAddress,
+    candidates.map((row) => ({
+      id: row.id,
+      request: row.request as unknown as MultiSigExecTransactionArgs,
+      signatures: row.signatures,
+      ownerSigners: row.ownerSigners as `0x${string}`[]
+    }))
+  )
 
   const cancelled = await db
     .update(multisigRequests)
@@ -116,19 +160,7 @@ export const cascadeInvalidate = async (
       cancelledBy: 'cascade',
       dateCancelled: new Date().toISOString()
     })
-    .where(
-      and(
-        sql`LOWER(${multisigRequests.multiSigAddress}) = LOWER(${source.multiSigAddress})`,
-        eq(multisigRequests.isActive, true),
-        eq(multisigRequests.isExecuted, false),
-        eq(multisigRequests.isCancelled, false),
-        sql`(${multisigRequests.id}) <> ${source.id}`,
-        // UserOps use the EntryPoint nonce — exclude from wallet-nonce cascade.
-        sql`(${multisigRequests.request}->>'mode') IS DISTINCT FROM 'userop'`,
-        chainPredicate(scope),
-        cascadePredicate(source, trigger, walletNonceStr)
-      )
-    )
+    .where(scheduled.length > 0 ? and(targets, notInArray(multisigRequests.id, scheduled)) : targets)
     .returning({ id: multisigRequests.id })
 
   // The cancelled rows lost their signatures, so their signer links go too.

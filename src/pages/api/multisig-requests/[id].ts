@@ -5,7 +5,7 @@ import { getDb } from '../../../lib/db/neon'
 import { multisigRequests } from '../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../lib/db/mappers'
 import { clearRequestSignatures, ensureUserId, recordRequestSignature } from '../../../lib/db/users'
-import { cascadeInvalidate } from '../../../lib/api/cascade'
+import { cascadeInvalidate, type CascadeResult } from '../../../lib/api/cascade'
 import { notifyThresholdReached } from '../../../lib/email/notifier'
 import { explorerUrlForChain } from '../../../lib/notifications/chains'
 import { notifyReadyToExecute } from '../../../lib/notifications/dispatcher'
@@ -134,14 +134,20 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   //   - signatures dropped to [] while existing had any: a reset
   //     carried through PATCH (the dedicated /reset endpoint also runs
   //     cascade; this catches PATCH-based resets too).
-  let cascade: { cancelledIds: string[] } = { cancelledIds: [] }
+  let cascade: CascadeResult = { cancelledIds: [] }
   if (execFlipped || signaturesReset) {
     const scope = await cascadeScope(existing, access, callerAddress)
     cascade = await cascadeInvalidate(
       {
         id: existing.id,
         multiSigAddress: existing.multiSigAddress,
-        txnNonce: existing.txnNonce ?? null
+        txnNonce: existing.txnNonce ?? null,
+        // The stored call, never one sent with this patch: only the execution
+        // hash comes from the caller, and it is checked against the chain.
+        request: {
+          ...(existing.request as Record<string, unknown>),
+          executionTxHash: (nextRequest as Record<string, unknown>).executionTxHash
+        }
       },
       execFlipped ? (nextSuccessful ? 'executed' : 'failed') : 'reset',
       (await findWalletRow(existing.multiSigAddress, scope.chainId))?.nonce ?? null,

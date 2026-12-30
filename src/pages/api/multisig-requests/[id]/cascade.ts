@@ -33,7 +33,8 @@ const cascadeHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, addre
     {
       id: source.id,
       multiSigAddress: source.multiSigAddress,
-      txnNonce: source.txnNonce ?? null
+      txnNonce: source.txnNonce ?? null,
+      request: source.request
     },
     trigger,
     (await findWalletRow(source.multiSigAddress, scope.chainId))?.nonce ?? null,

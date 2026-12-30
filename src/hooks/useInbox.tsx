@@ -5,18 +5,25 @@ import { MultiSig, MultiSigTransactionRequest } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
 import { listMultiSigRequests } from '../utils'
 import useOnSiweSession from './useOnSiweSession'
+import useQueueSchedules from './useQueueSchedules'
+import { scheduleLabel } from '../utils/scheduleLabel'
+import { SCHEDULE_EXECUTED_SENTINEL, type FoundSchedule } from '../utils/scheduleLookup'
 import { signatureCount } from '../utils/requestSignatures'
 
 // What a live request needs from the connected account.
 //   sign    - the account is an owner and has not signed yet
 //   execute - the signature threshold is reached
 //   waiting - collecting signatures from the other owners
-export type InboxStatus = 'sign' | 'execute' | 'waiting'
+//   scheduled - in the timelock, or already run through it: nothing to do yet
+export type InboxStatus = 'sign' | 'execute' | 'waiting' | 'scheduled'
 
 export interface InboxItem {
   request: MultiSigTransactionRequest
   wallet: MultiSig
   status: InboxStatus
+  schedule?: FoundSchedule
+  // scheduleLabel() of `schedule`.
+  scheduleText?: string
 }
 
 interface InboxValue {
@@ -52,9 +59,15 @@ const isLive = (request: MultiSigTransactionRequest) => request.isActive && !req
 export const classifyRequest = (
   request: MultiSigTransactionRequest,
   wallet: MultiSig,
-  account: string
+  account: string,
+  schedule?: FoundSchedule,
+  now = 0n
 ): InboxStatus => {
   const me = account.toLowerCase()
+  // A confirmed schedule spent the signatures. An unconfirmed one may be an
+  // identical request's, so this one keeps its own place.
+  if (schedule?.confirmed)
+    return schedule.readyAt !== SCHEDULE_EXECUTED_SENTINEL && schedule.readyAt <= now ? 'execute' : 'scheduled'
   if (signatureCount(request) >= wallet.threshold) return 'execute'
   // Wallets deployed before 0.5.0 may have no stored owner list; the user
   // saved the wallet in this browser, so treat them as a signer.
@@ -117,6 +130,18 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.removeEventListener('focus', onFocus)
   }, [load])
 
+  // Timelock schedules, one read per wallet on each chain it is saved on.
+  const queues = useMemo(
+    () =>
+      multiSigs.map((m) => ({
+        chainId: m.chainId,
+        address: m.address,
+        rows: address == null ? [] : (byWallet[m.address.toLowerCase()] ?? []).filter(isLive)
+      })),
+    [address, byWallet, multiSigs]
+  )
+  const { schedules, now } = useQueueSchedules(queues)
+
   const value = useMemo<InboxValue>(() => {
     if (address == null) return EMPTY
     const items: InboxItem[] = []
@@ -130,10 +155,19 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (requests.some((r) => r.isExecuted)) hasExecutedRequest = true
       const live = requests.filter(isLive)
       pendingByWallet[walletAddress] = live.length
-      for (const request of live) items.push({ request, wallet, status: classifyRequest(request, wallet, address) })
+      for (const request of live) {
+        const schedule = schedules[request.id]
+        items.push({
+          request,
+          wallet,
+          status: classifyRequest(request, wallet, address, schedule, now),
+          schedule,
+          scheduleText: schedule != null ? scheduleLabel(schedule, now) : undefined
+        })
+      }
     }
     return { items, pendingByWallet, hasAnyRequest, hasExecutedRequest, isLoading, refetch: () => void load() }
-  }, [address, byWallet, multiSigs, isLoading, load])
+  }, [address, byWallet, multiSigs, schedules, now, isLoading, load])
 
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>
 }
