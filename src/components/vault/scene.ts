@@ -13,6 +13,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -45,6 +46,7 @@ import {
   haloFragment,
   haloVertex
 } from './shaders'
+import { paintWear } from './wear'
 import { allStages, setScene, type Stage, type VaultScene } from './stages'
 
 const FOV = 30
@@ -71,12 +73,12 @@ type Point = [number, number]
 
 // Sweeps line segments of a (radius, z) profile around the z axis. Every
 // segment keeps its own flat normal across the profile, so bevels stay crisp.
-const revolve = (segments: [Point, Point][], uAt: (turn: number) => number) => {
+const revolve = (segments: [Point, Point][], uAt: (turn: number, segment: number) => number) => {
   const positions: number[] = []
   const normals: number[] = []
   const uvs: number[] = []
   const indices: number[] = []
-  segments.forEach(([a, b]) => {
+  segments.forEach(([a, b], segment) => {
     const base = positions.length / 3
     const dr = b[0] - a[0]
     const dz = b[1] - a[1]
@@ -89,7 +91,7 @@ const revolve = (segments: [Point, Point][], uAt: (turn: number) => number) => {
       const sin = Math.sin(turn * Math.PI * 2)
       positions.push(a[0] * cos, a[0] * sin, a[1], b[0] * cos, b[0] * sin, b[1])
       normals.push(nr * cos, nr * sin, nz, nr * cos, nr * sin, nz)
-      uvs.push(uAt(turn), 0, uAt(turn), 1)
+      uvs.push(uAt(turn, segment), 0, uAt(turn, segment), 1)
       if (i < SEGMENTS) {
         const k = base + i * 2
         indices.push(k, k + 2, k + 1, k + 2, k + 3, k + 1)
@@ -119,7 +121,8 @@ const ringBody = (inner: number, outer: number) => {
   ]
   return revolve(
     corners.map((corner, i): [Point, Point] => [corner, corners[(i + 1) % corners.length]]),
-    (turn) => turn
+    // Each side shows another part of the worn strip
+    (turn, segment) => turn + segment * 0.23 + outer * 3
   )
 }
 
@@ -197,15 +200,17 @@ const NIGHT: Studio = {
   ]
 }
 
-// On paper: a pale room, where a few grey flags give the silver its smoke.
+// On paper: a workshop by daylight. Bright windows against dark corners, since
+// it is the contrast in what it reflects that makes steel look like steel.
 const DAY: Studio = {
-  walls: new Color(0.62, 0.61, 0.6),
+  walls: new Color(0.66, 0.65, 0.64),
   panels: [
-    [new Vector3(-4, 5, 4), 6, 2.4, new Color(3.2, 3.15, 3.1)],
+    [new Vector3(-4, 5, 4), 6, 3, new Color(4.6, 4.5, 4.4)],
     [new Vector3(6, 1.5, 2), 1.4, 7, new Color(2.4, 2.35, 2.3)],
     [new Vector3(1, 3, -7), 6, 1.4, new Color(2.6, 2.55, 2.5)],
-    // In front, above the grey flag: faces turned to the viewer grade from pale to smoke
-    [new Vector3(-1, 3.5, 8), 12, 7, new Color(1.25, 1.23, 1.21)],
+    [new Vector3(-3, 4, 8), 5, 5, new Color(3, 2.95, 2.9)],
+    [new Vector3(5, -1, 8), 4, 8, new Color(1.9, 1.85, 1.8)],
+    [new Vector3(1.5, 0.5, 9), 2, 9, new Color(0.06, 0.055, 0.05)],
     [new Vector3(-6, -1, 1), 1.6, 6, new Color(0.13, 0.125, 0.12)],
     [new Vector3(3, -6, 2), 7, 1.8, new Color(0.16, 0.15, 0.145)],
     [new Vector3(5, 4, -3), 2, 3, new Color(0.18, 0.175, 0.17)]
@@ -273,7 +278,23 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
   const time = { value: 0 }
   const heat = { value: 0 }
 
-  const metal = new MeshStandardMaterial({ metalness: 1, roughness: 0.3 })
+  const metal = new MeshStandardMaterial({ color: 0x4a413b, metalness: 1, roughness: 0.3 })
+  // Used steel for the light theme, painted the first time it is needed
+  let worn: { material: MeshPhysicalMaterial; dispose: () => void } | null = null
+  const wornSteel = () => {
+    if (!worn) {
+      const wear = paintWear()
+      const material = new MeshPhysicalMaterial({ ...wear, metalness: 1, roughness: 1, bumpScale: 0.7, anisotropy: 0.6 })
+      worn = {
+        material,
+        dispose: () => {
+          material.dispose()
+          Object.values(wear).forEach((texture) => texture.dispose())
+        }
+      }
+    }
+    return worn.material
+  }
   const monoFont =
     getComputedStyle(document.documentElement).getPropertyValue('--mono-family').trim() || 'ui-monospace, monospace'
   const textures = new Map<string, CanvasTexture>()
@@ -289,7 +310,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
 
   const rings = RINGS.map(({ inner, outer }) => {
     const group = new Group()
-    const body = new Mesh(ringBody(inner, outer), metal)
+    const body = new Mesh<BufferGeometry, MeshStandardMaterial>(ringBody(inner, outer), metal)
     const engraving = new ShaderMaterial({
       side: DoubleSide,
       ...premultiplied,
@@ -383,7 +404,9 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     ember.copy(readColor('--primary'))
     etch.copy(readColor(light ? '--foreground' : '--muted-foreground'))
     glow.value = light ? 0 : 1
-    metal.color.set(light ? 0xd6d3d0 : 0x4a413b)
+    rings.forEach(({ body }) => {
+      body.material = light ? wornSteel() : metal
+    })
     scene.environment = studioFor(light ? DAY : NIGHT)
     if (light) crust.setRGB(0.1, 0.092, 0.088)
     else crust.setRGB(0.022, 0.014, 0.011)
@@ -581,7 +604,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     halo.quaternion.copy(vault.quaternion).invert().slerp(aligned, ramp(0, 0.04, leave) * (1 - ramp(0.5, 0.9, leave)))
     haloMaterial.uniforms.uWave.value = leave > 0 ? clamp01(leave / 0.45) % 1 : 0
     coreLight.position.set(x, y, 0)
-    coreLight.intensity = 0.6 + heat.value * 3.4
+    coreLight.intensity = (0.6 + heat.value * 3.4) * lerp(0.45, 1, glow.value)
     cursorLight.position.set(pointer.x - width / 2, height / 2 - pointer.y, seat.size * 1.4)
     cursorLight.intensity = damp(cursorLight.intensity, reach * 1.3, 3, dt)
 
@@ -671,6 +694,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     textures.forEach((texture) => texture.dispose())
     ;[core.geometry, haloGeometry, emberGeometry].forEach((geometry) => geometry.dispose())
     ;[metal, coreMaterial, haloMaterial, emberMaterial].forEach((material) => material.dispose())
+    worn?.dispose()
     studios.forEach((built) => built.dispose())
     renderer.dispose()
   }

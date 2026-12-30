@@ -51,7 +51,7 @@ export const engravingFragment = /* glsl */ `
     vec3 cold = mix(uEtch, uEmber, uHover * 0.8);
     vec3 hot = uEmber * (1.0 + 0.5 * uGlow) + vec3(1.0, 0.75, 0.45) * tip * uGlow;
     vec3 color = mix(cold, hot, max(written, tip));
-    float alpha = mark * claimed * mix(0.5 + 0.4 * uHover, 1.0, written);
+    float alpha = mark * claimed * mix(0.85 - 0.35 * uGlow + 0.4 * uHover, 1.0, written);
     alpha = clamp(alpha + tip * 0.6 + written * 0.1, 0.0, 1.0);
     gl_FragColor = lay(color, alpha, uGlow * written * 0.6);
   }
