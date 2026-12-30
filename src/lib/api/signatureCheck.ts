@@ -6,10 +6,10 @@
 //
 // "Could not read" is never "stale": it is reported as `unknown`.
 
-import { isAddressEqual, recoverAddress, type Address, type Hex } from 'viem'
+import { isAddress, isAddressEqual, isHex, recoverAddress, type Address, type Hex } from 'viem'
 
 import { SERVER_CHAINS, serverClient } from '../chain/rpc'
-import { hasCode, isValidContractSignature, readWalletFields } from '../chain/walletChain'
+import { filterOwners, hasCode, isValidContractSignature, readWalletFields } from '../chain/walletChain'
 import { requestChainId } from './requestAccess'
 import type { MultiSigExecTransactionArgs, SignatureCheck } from '../../models/MultiSigs'
 import { isModernWallet } from '../../utils/contractVersions'
@@ -32,28 +32,52 @@ const argsOf = (row: CheckedRow) => row.request as MultiSigExecTransactionArgs
 
 // Open requests that hold wallet signatures. UserOps use the EntryPoint nonce.
 export const hasSignaturesToCheck = (row: CheckedRow): boolean =>
-  !row.isExecuted && !row.isCancelled && argsOf(row).mode !== 'userop' && (row.ownerSigners ?? []).length > 0
+  !row.isExecuted && !row.isCancelled && argsOf(row).mode !== 'userop' && (row.signatures ?? []).length > 0
 
 // What one chain says about one row. 'holds' also stands for "not judged here".
 type Answer = 'holds' | SignatureCheck
 
-// As the wallet validates a vote: ECDSA recovery to the signer, else EIP-1271
-// when the signer has code.
-const holds = async (
-  chainId: number,
-  wallet: Address,
-  hash: Hex,
-  signature: Hex,
-  signer: Address,
-  isContract: (account: Address) => Promise<boolean>
-): Promise<boolean> => {
+// POST and PATCH store what they are sent, and anyone may be able to add a
+// request, so the work a row can ask for is bounded. No wallet needs this many.
+const MAX_CHECKED = 100
+const OWNERS_PER_READ = 100
+
+// A stored signature and the signer stored beside it.
+type Vote = { signature: Hex; signer: Address }
+
+// Null for what no wallet accepts, whatever the chain says.
+const voteOf = (signature: unknown, signer: unknown): Vote | null =>
+  typeof signer === 'string' && isAddress(signer, { strict: false }) && isHex(signature)
+    ? { signature, signer: signer.toLowerCase() as Address }
+    : null
+
+const recovers = async (hash: Hex, { signature, signer }: Vote): Promise<boolean> => {
   try {
-    if (signature.length === 132 && isAddressEqual(await recoverAddress({ hash, signature }), signer)) return true
+    return signature.length === 132 && isAddressEqual(await recoverAddress({ hash, signature }), signer)
   } catch {
-    // Not an ECDSA signature.
+    return false
   }
-  if (!(await isContract(signer))) return false
-  return isValidContractSignature(chainId, signer, wallet, hash, signature)
+}
+
+// What recovery alone does not settle: the wallet asks an owner that has code
+// (EIP-1271). One read says which signers are owners, so a made-up signer is
+// never asked anything.
+const contractVoteReader = (chainId: number, wallet: Address, signers: Address[]) => {
+  let owners: Promise<Set<string>> | undefined
+  const readOwners = async () => {
+    const found: string[] = []
+    for (let i = 0; i < signers.length; i += OWNERS_PER_READ)
+      found.push(...(await filterOwners(chainId, wallet, signers.slice(i, i + OWNERS_PER_READ))))
+    return new Set(found)
+  }
+  const codes = new Map<Address, Promise<boolean>>()
+  return async (hash: Hex, { signature, signer }: Vote): Promise<boolean> => {
+    owners ??= readOwners()
+    if (!(await owners).has(signer)) return false
+    if (!codes.has(signer)) codes.set(signer, hasCode(chainId, signer))
+    if (!(await codes.get(signer)!)) return false
+    return isValidContractSignature(chainId, signer, wallet, hash, signature)
+  }
 }
 
 // Empty when the wallet is not on this chain.
@@ -65,13 +89,7 @@ const checkOnChain = async (chainId: number, wallet: Address, rows: CheckedRow[]
   // allowOnlyOwnerRequest only exists on Extended wallets.
   if (!isModernWallet(String(version)) || allowOnlyOwnerRequest == null) return answers
 
-  const codes = new Map<string, Promise<boolean>>()
-  const isContract = (account: Address) => {
-    const key = account.toLowerCase()
-    if (!codes.has(key)) codes.set(key, hasCode(chainId, account))
-    return codes.get(key)!
-  }
-
+  const unpinned: { row: CheckedRow; hash: Hex; votes: (Vote | null)[]; recovered: boolean[] }[] = []
   await Promise.all(
     rows.map(async (row) => {
       const args = argsOf(row)
@@ -86,14 +104,33 @@ const checkOnChain = async (chainId: number, wallet: Address, rows: CheckedRow[]
       } catch {
         return
       }
+      const votes = row.signatures.slice(0, MAX_CHECKED).map((signature, i) => voteOf(signature, row.ownerSigners?.[i]))
+      const recovered = await Promise.all(votes.map(async (vote) => vote != null && recovers(hash, vote)))
+      unpinned.push({ row, hash, votes, recovered })
+    })
+  )
+
+  const unsettled = unpinned.flatMap(({ votes, recovered }) =>
+    votes.flatMap((vote, i) => (vote != null && !recovered[i] ? [vote.signer] : []))
+  )
+  const contractAccepts = contractVoteReader(chainId, wallet, Array.from(new Set(unsettled)))
+
+  await Promise.all(
+    unpinned.map(async ({ row, hash, votes, recovered }) => {
+      // A wallet counts one vote per signer: a repeat is not asked again.
+      const asked = new Map<Address, Promise<boolean>>()
       try {
         const valid = await Promise.all(
-          row.signatures.map((signature, i) =>
-            holds(chainId, wallet, hash, signature as Hex, row.ownerSigners[i] as Address, isContract)
-          )
+          votes.map((vote, i) => {
+            if (vote == null || recovered[i]) return recovered[i]!
+            if (!asked.has(vote.signer)) asked.set(vote.signer, contractAccepts(hash, vote))
+            return asked.get(vote.signer)!
+          })
         )
-        const staleSigners = row.ownerSigners.filter((_, i) => valid[i] === false)
-        if (staleSigners.length > 0) answers.set(row.id, { status: 'stale', staleSigners })
+        if (!valid.includes(false)) return
+        // A signature with no signer beside it has none to name here.
+        const staleSigners = (row.ownerSigners ?? []).filter((_, i) => valid[i] === false)
+        answers.set(row.id, { status: 'stale', staleSigners })
       } catch {
         answers.set(row.id, { status: 'unknown' })
       }
@@ -114,7 +151,7 @@ const checkOnChain = async (chainId: number, wallet: Address, rows: CheckedRow[]
         outdated.map((row) => ({
           id: row.id,
           request: argsOf(row),
-          signatures: row.signatures,
+          signatures: row.signatures.slice(0, MAX_CHECKED),
           ownerSigners: row.ownerSigners as Address[]
         }))
       )

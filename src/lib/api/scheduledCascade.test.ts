@@ -115,6 +115,10 @@ type Chain = {
   contractAccepts?: boolean
   // Accounts without code; every other address has some.
   eoas?: string[]
+  // Every RPC method asked for, when a test counts them.
+  asked?: string[]
+  // Contract signers cannot be asked.
+  signersDown?: boolean
 }
 let chain: Chain
 
@@ -154,6 +158,7 @@ const read = (data: Hex): Hex => {
 
 const request = async ({ method, params }: { method: string; params?: any }) => {
   if (chain.down) throw new Error('rpc down')
+  chain.asked?.push(method)
   if (method === 'eth_getCode') return chain.eoas?.includes(String(params[0]).toLowerCase()) ? '0x' : '0x6000'
   if (method === 'eth_getTransactionByHash')
     return (
@@ -203,6 +208,7 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
   if (method !== 'eth_call') throw new Error(`unexpected ${method}`)
   const data = params[0].data as Hex
   if (data.startsWith('0x1626ba7e')) {
+    if (chain.signersDown) throw new Error('rpc down')
     if (chain.contractAccepts) return `0x1626ba7e${'0'.repeat(56)}`
     throw Object.assign(new Error('execution reverted'), { code: 3 })
   }
@@ -553,6 +559,7 @@ describe('signatures a schedule made stale', () => {
   })
 
   it('asks a contract owner whether its signature still holds', async () => {
+    chain.owners = [OWNER, signer.address.toLowerCase()]
     chain.eoas = []
     expect((await list()).stale).toEqual(stale)
     chain.contractAccepts = true
@@ -593,5 +600,62 @@ describe('signatures a schedule made stale', () => {
     const { json } = await call(PATCH_ROUTE, 'PATCH', 'stale', { signatures: [], ownerSigners: [] })
     expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'stale' })
     expect(Object.values(state())).toEqual(['kept', 'kept', 'kept', 'kept', 'kept'])
+  })
+
+  // POST and PATCH store whatever they are sent.
+  const malformed: [string, (stored: Row) => void][] = [
+    ['a signature with no signer', (r) => r.signatures.push(r.signatures[0])],
+    ['only signatures', (r) => (r.ownerSigners = [])],
+    ['a signer that is not an address', (r) => (r.ownerSigners = ['nobody'])],
+    ['a signer with a wrong checksum', (r) => (r.ownerSigners = [`0x${'aB'.repeat(20)}`])],
+    ['a signature that is not hex', (r) => (r.signatures = ['not hex'])],
+    ['a signature that is not a string', (r) => (r.signatures = [null])]
+  ]
+  for (const [what, spoil] of malformed) {
+    it(`can reset a request with ${what}`, async () => {
+      spoil(rows[0]!)
+      expect((await list()).stale?.status).toBe('stale')
+      const { status, json } = await call(RESET_ROUTE, 'POST', 'stale')
+      expect(status).toBe(200)
+      expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'stale' })
+    })
+  }
+
+  it('does not let a signature with no signer pass beside one that holds', async () => {
+    rows[2]!.signatures.push(rows[2]!.signatures[0])
+    expect((await list()).fresh).toEqual({ status: 'stale', staleSigners: [] })
+  })
+
+  const madeUp = (count: number) => Array.from({ length: count }, (_, i) => `0x${(i + 1).toString(16).padStart(40, '0')}`)
+
+  it('asks no made-up signer anything', async () => {
+    const signers = madeUp(500)
+    rows = [{ ...rows[0]!, signatures: signers.map(() => '0x1234'), ownerSigners: signers }]
+    chain.eoas = []
+    chain.asked = []
+    expect((await list()).stale?.status).toBe('stale')
+    expect(chain.asked.length).toBeLessThan(15)
+  })
+
+  it('asks a contract owner once however often a request names it', async () => {
+    chain.owners = [OWNER, signer.address.toLowerCase()]
+    chain.eoas = []
+    rows = [
+      {
+        ...rows[0]!,
+        signatures: Array.from({ length: 500 }, () => '0x1234'),
+        ownerSigners: Array.from({ length: 500 }, () => signer.address)
+      }
+    ]
+    chain.asked = []
+    expect((await list()).stale?.status).toBe('stale')
+    expect(chain.asked.length).toBeLessThan(15)
+  })
+
+  it('still says it could not tell when a contract owner cannot be asked', async () => {
+    chain.owners = [OWNER, signer.address.toLowerCase()]
+    chain.eoas = []
+    chain.signersDown = true
+    expect((await list()).stale).toEqual({ status: 'unknown' })
   })
 })
