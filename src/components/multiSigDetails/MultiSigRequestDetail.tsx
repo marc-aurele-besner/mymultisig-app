@@ -11,7 +11,12 @@ import { useAddressLabels } from '../../states/addressBook'
 import SignRequest from '../buttons/SignRequest'
 import ExecuteRequest from '../buttons/ExecuteRequest'
 import SignaturesLockedNotice from './SignaturesLockedNotice'
-import { isOutdated, signatureCheckOf, validSignatureCount } from '../../utils/requestSignatures'
+import {
+  isOutdated,
+  signatureCheckOf,
+  unpairedSignatures,
+  validSignatureCount
+} from '../../utils/requestSignatures'
 import ApproveRequest from '../buttons/ApproveRequest'
 import RevokeApproval from '../buttons/RevokeApproval'
 import CancelRequestButton from './CancelRequestButton'
@@ -191,7 +196,9 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   const combined = new Set([...signerSet, ...approverSet])
   const hasSigned = signerSet.has(address.toLowerCase())
   const hasApproved = approverSet.has(address.toLowerCase())
-  const thresholdReached = combined.size >= multiSigDetails.threshold
+  // A stale request with a signature nobody signed for is reset before it runs.
+  const thresholdReached =
+    combined.size >= multiSigDetails.threshold && !(outdated && unpairedSignatures(requestDetails) > 0)
   // isValidSignature preflight: only block execution on an explicit false from
   // a wallet that supports it (older wallets can't answer).
   const preflightBlocked = supportsHybrid && thresholdReached && isValid === false

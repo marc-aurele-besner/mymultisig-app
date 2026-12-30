@@ -23,13 +23,19 @@ export const signatureCheckOf = (request: Checked): SignatureCheck | undefined =
 export const isOutdated = (check: SignatureCheck | undefined): boolean =>
   check?.status === 'stale' || check?.status === 'spent'
 
+// Signatures stored with no signer beside them, which only a malformed write
+// leaves. A redacted read has no signatures to compare.
+export const unpairedSignatures = (request: Parameters<typeof signatureCount>[0]) =>
+  request.signaturesRedacted === true ? 0 : Math.max(request.signatures.length - (request.ownerSigners ?? []).length, 0)
+
 // signatureCount() without the signatures the wallet no longer accepts.
 export const validSignatureCount = (
   request: Parameters<typeof signatureCount>[0],
   check: SignatureCheck | undefined
 ) => {
   if (check?.status === 'spent') return 0
-  return signatureCount(request) - (check?.status === 'stale' ? check.staleSigners.length : 0)
+  if (check?.status !== 'stale') return signatureCount(request)
+  return signatureCount(request) - check.staleSigners.length - unpairedSignatures(request)
 }
 
 const CHECK_LABELS: Record<SignatureCheck['status'], string> = {

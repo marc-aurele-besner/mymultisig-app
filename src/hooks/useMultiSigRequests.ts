@@ -21,8 +21,10 @@ const useMultiSigRequests = (multiSigAddress: `0x${string}`) => {
     async ({ quiet = false } = {}) => {
       if (!chain) return
       // A quiet reload keeps the list on screen.
-      if (!quiet) setIsLoading(true)
-      setIsError(false)
+      if (!quiet) {
+        setIsLoading(true)
+        setIsError(false)
+      }
       try {
         const data = (await listMultiSigRequests(multiSigAddress, chain.id)) as {
           content?: MultiSigTransactionRequest[]
@@ -31,11 +33,12 @@ const useMultiSigRequests = (multiSigAddress: `0x${string}`) => {
         if (data != null && Array.isArray(data.content)) {
           setRequests(data.content)
           setWalletNonce(data.walletNonce ?? null)
-        } else {
+          setIsError(false)
+        } else if (!quiet) {
           setIsError(true)
         }
       } catch {
-        setIsError(true)
+        if (!quiet) setIsError(true)
       } finally {
         setIsLoading(false)
       }

@@ -7,7 +7,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { sepolia } from 'viem/chains'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
-import { answer, installMockChain, mount, OWNER, until } from '../../test/mockChain'
+import { answer, installMockChain, mount, mountHook, OWNER, until } from '../../test/mockChain'
 import type { MultiSig, MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { scheduleHashAt } from '../../utils/queueSchedules'
 
@@ -216,6 +216,21 @@ describe('signatures the server found out of date', () => {
     await page.unmount()
   })
 
+  it('do not count a signature with no signer', async () => {
+    served = [{ ...stale, signatures: ['0x1234', '0x5678'], signatureCheck: { status: 'stale', staleSigners: [] } }]
+    const { default: MultiSigRequestList } = await import('./MultiSigRequestList')
+    const page = await mount(() => (
+      <MultiSigRequestList
+        multiSigAddress={WALLET}
+        multiSigDetails={{ name: 'Test', version: '0.5.3', threshold: 2, ownerCount: 2, nonce: 5, owners: [OWNER] }}
+      />
+    ))
+    const text = () => String((page.container as any).textContent)
+    await until(() => text().includes('Needs signing again'), 'the row')
+    expect(text()).toContain('1 of 2 signatures collected')
+    await page.unmount()
+  })
+
   it('do not make the next request ready on the overview', async () => {
     served = [stale]
     const { chain } = mockChain
@@ -260,5 +275,28 @@ describe('signatures the server found out of date', () => {
     expect(of(recorded.id).signatureCheck).toBeUndefined()
     await page.unmount()
     useMultiSigs.setState({ multiSigs: [] })
+  })
+})
+
+describe('a queue reloaded behind the screen', () => {
+  it('keeps the list when the reload fails', async () => {
+    const { default: useMultiSigRequests } = await import('../../hooks/useMultiSigRequests')
+    const { result, unmount } = await mountHook(() => useMultiSigRequests(WALLET))
+    await until(() => result.current.requests != null, 'the list')
+    const working = globalThis.fetch
+    const failures = [async () => Response.json({ message: 'no' }, { status: 500 }), async () => Promise.reject(new Error())]
+    for (const failure of failures) {
+      globalThis.fetch = failure as unknown as typeof fetch
+      await act(async () => void (await result.current.reload()))
+      expect(result.current.isError).toBe(false)
+      expect(result.current.requests).toHaveLength(rows.length)
+    }
+    // A reload that was asked for still says so.
+    await act(async () => void (await result.current.refetch()))
+    expect(result.current.isError).toBe(true)
+    globalThis.fetch = working
+    await act(async () => void (await result.current.reload()))
+    expect(result.current.isError).toBe(false)
+    await unmount()
   })
 })
