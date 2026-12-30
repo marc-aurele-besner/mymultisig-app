@@ -21,6 +21,7 @@ import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
+import { decodeBatchSessionKeyGrants } from '../../utils/batchSessionKeyGrant'
 import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
@@ -223,6 +224,16 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       ? 'partial'
       : 'success'
   const grant = decodeSessionKeyGrant(requestDetails.request)
+  const batchGrants = decodeBatchSessionKeyGrants(requestDetails)
+  const grantDetails = (stepGrant: (typeof batchGrants)[number]) => (
+    <SessionKeyGrantDetails
+      grant={stepGrant.grant}
+      multiSigAddress={requestDetails.multiSigAddress}
+      value={stepGrant.value}
+      data={stepGrant.data}
+      executed={requestDetails.isExecuted}
+    />
+  )
   const hasValue = requestDetails.request.value !== '' && requestDetails.request.value !== '0'
   const submittedOn = formatRequestDate(requestDetails.dateSubmitted)
 
@@ -396,6 +407,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
             <ol className='mt-3 flex flex-col gap-2'>
               {batchSteps.map((step, i) => {
                 const result = batchResults?.[i]
+                const stepGrant = batchGrants.find((g) => g.listed && g.index === i)
                 return (
                   <li
                     key={i}
@@ -416,12 +428,27 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                           : `failed${result.returnData !== '0x' ? ` (${result.returnData})` : ''}`}
                       </span>
                     )}
+                    {stepGrant != null && (
+                      <div className='mt-2 w-full border-t border-border pt-3'>{grantDetails(stepGrant)}</div>
+                    )}
                   </li>
                 )
               })}
             </ol>
           </div>
         )}
+
+        {/* Grants the step list does not show: the request stores no steps, or others than it signs. */}
+        {batchGrants
+          .filter((g) => !g.listed)
+          .map((g) => (
+            <div key={g.index} className='border-t border-border p-5 md:p-6'>
+              <p className='mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground'>
+                Batch step #{g.index + 1}, read from the signed calldata
+              </p>
+              {grantDetails(g)}
+            </div>
+          ))}
 
         {requestDetails.isExecuted ? (
           <div className='border-t border-border p-5 md:p-6'>

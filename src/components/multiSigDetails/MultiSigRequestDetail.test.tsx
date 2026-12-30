@@ -122,7 +122,13 @@ const outcomeLogs = (chain: Chain, hash: Hex) => {
   const events = chain.callFails ? ['TxFailure', 'TxFailureOp'] : ['TransactionExecuted', 'TransactionExecutedOp']
   return events.map((eventName, logIndex) => {
     const event = abi.find((item) => item.type === 'event' && item.name === eventName) as AbiEvent
-    const values: Record<string, unknown> = { data: '0x', txnGas: 35000n, txnNonce: chain.nonce, operation: 0, reason: '0x' }
+    const values: Record<string, unknown> = {
+      data: '0x',
+      txnGas: 35000n,
+      txnNonce: chain.nonce,
+      operation: 0,
+      reason: '0x'
+    }
     const inData = event.inputs.filter((input) => !input.indexed)
     return {
       address: WALLET,
@@ -211,7 +217,11 @@ const open = async (chain: Chain, request: MultiSigTransactionRequest) => {
     const body = JSON.parse(String(init?.body ?? (await (input as Request).text())))
     if (body.method === 'eth_sendTransaction') {
       if (chain.rejects)
-        return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: 4001, message: 'User rejected the request.' } })
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          error: { code: 4001, message: 'User rejected the request.' }
+        })
       chain.sent.push(body.params[0])
     }
     // Every send gets its own hash, as it would.
@@ -361,10 +371,15 @@ describe('the nonce moves before the receipt arrives', () => {
   it('still records an admin call that raises the threshold past the signatures', async () => {
     const chain = fresh()
     const data = encodeFunctionData({ abi, functionName: 'changeThreshold', args: [2] })
-    await runAcrossNonceMove(chain, makeRequest({ to: WALLET, value: '0', data }), 'Execute transaction request', () => {
-      chain.nonce += 1n
-      chain.threshold = 2
-    })
+    await runAcrossNonceMove(
+      chain,
+      makeRequest({ to: WALLET, value: '0', data }),
+      'Execute transaction request',
+      () => {
+        chain.nonce += 1n
+        chain.threshold = 2
+      }
+    )
   })
 
   it('still marks an expired scheduled request executed', async () => {
@@ -615,6 +630,37 @@ describe('a session-key grant', () => {
     expect(page.text()).toContain('Unusually wide grant')
     expect(page.text()).toContain('covers ETH only')
     expect(page.text()).toContain(data)
+    page.close()
+  })
+
+  const batch = (to: `0x${string}`) => {
+    const args = [[to], [0n], [data], [200000n]] as const
+    return {
+      to: WALLET,
+      value: '0',
+      data: encodeFunctionData({ abi, functionName: 'multiRequest', args }),
+      batchSteps: [{ to, value: '0', data, txnGas: '200000' }]
+    }
+  }
+
+  it('is shown decoded under its batch step', async () => {
+    const page = await open(fresh(), makeRequest(batch(SESSION_KEY_MODULE_ADDRESS)))
+    await until(() => page.text().includes('Session-key grant'), 'the grant', page.text)
+    expect(page.text()).not.toContain('read from the signed calldata')
+    page.close()
+  })
+
+  it('is shown from the calldata when the batch stores no steps', async () => {
+    const page = await open(fresh(), makeRequest({ ...batch(SESSION_KEY_MODULE_ADDRESS), batchSteps: undefined }))
+    await until(() => page.text().includes('Batch step #1, read from the signed calldata'), 'the grant', page.text)
+    expect(page.text()).toContain('Session-key grant')
+    page.close()
+  })
+
+  it('is not claimed for a batch step to another target', async () => {
+    const page = await open(fresh(), makeRequest(batch(owner.address)))
+    await until(() => page.text().includes('Batch steps'), 'the steps', page.text)
+    expect(page.text()).not.toContain('Session-key grant')
     page.close()
   })
 
