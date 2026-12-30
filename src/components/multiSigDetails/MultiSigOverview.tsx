@@ -22,7 +22,7 @@ import { useAddressLabels } from '../../states/addressBook'
 import { EOL_NONCE_THRESHOLD } from '../../constants/limits'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { walletHref } from '../shell/navigation'
-import { signatureCount } from '../../utils/requestSignatures'
+import { isOutdated, signatureCheckOf, validSignatureCount } from '../../utils/requestSignatures'
 
 interface MultiSigOverviewProps {
   multiSigAddress: `0x${string}`
@@ -117,14 +117,22 @@ const NextUp: React.FC<{
     )
 
   const me = account?.toLowerCase()
-  const signed = signatureCount(next)
-  const reached = signed >= threshold
+  const check = signatureCheckOf(next)
+  const outdated = isOutdated(check)
+  const signed = validSignatureCount(next, check)
+  const reached = !outdated && signed >= threshold
+  const needsReset = isOwner && check?.status === 'stale'
   const iSigned = me != null && (next.ownerSigners ?? []).some((signer) => signer.toLowerCase() === me)
-  const myTurn = isOwner && !reached && !iSigned
+  const myTurn = isOwner && !outdated && !reached && !iSigned
   const remaining = Math.max(threshold - signed, 0)
-  const message = reached
-    ? 'Every signature is in. Any owner can execute it; the executor pays gas.'
-    : myTurn
+  const message =
+    check?.status === 'stale'
+      ? 'Its signatures are out of date, so it needs signing again.'
+      : check?.status === 'spent'
+        ? 'Its pinned nonce is already used, so it cannot run.'
+        : reached
+          ? 'Every signature is in. Any owner can execute it; the executor pays gas.'
+          : myTurn
       ? 'Waiting for your signature. Signing is free.'
       : `Waiting on ${remaining} more owner signature${remaining === 1 ? '' : 's'}.`
 
@@ -141,13 +149,16 @@ const NextUp: React.FC<{
           {next.description}
         </h3>
         <p className='mt-1 text-sm text-muted-foreground'>{message}</p>
+        {check?.status === 'unknown' && (
+          <p className='mt-1 text-sm text-muted-foreground'>Could not tell if its signatures still verify.</p>
+        )}
       </div>
       <RequestLifecycle signatures={signed} threshold={threshold} />
       <div className='flex flex-wrap gap-2'>
         <Button asChild className='gap-2'>
           <Link href={`/request/${next.id}`}>
             {reached ? <PlayIcon className='h-4 w-4' /> : myTurn ? <PenLineIcon className='h-4 w-4' /> : null}
-            {reached ? 'Review & execute' : myTurn ? 'Review & sign' : 'Open request'}
+            {needsReset ? 'Review & reset' : reached ? 'Review & execute' : myTurn ? 'Review & sign' : 'Open request'}
           </Link>
         </Button>
         <Button asChild variant='outline'>

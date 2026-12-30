@@ -17,27 +17,31 @@ const useMultiSigRequests = (multiSigAddress: `0x${string}`) => {
   const [isLoading, setIsLoading] = useState(false)
   const [isError, setIsError] = useState(false)
 
-  const fetchRequests = useCallback(async () => {
-    if (!chain) return
-    setIsLoading(true)
-    setIsError(false)
-    try {
-      const data = (await listMultiSigRequests(multiSigAddress, chain.id)) as {
-        content?: MultiSigTransactionRequest[]
-        walletNonce?: number | null
-      }
-      if (data != null && Array.isArray(data.content)) {
-        setRequests(data.content)
-        setWalletNonce(data.walletNonce ?? null)
-      } else {
+  const fetchRequests = useCallback(
+    async ({ quiet = false } = {}) => {
+      if (!chain) return
+      // A quiet reload keeps the list on screen.
+      if (!quiet) setIsLoading(true)
+      setIsError(false)
+      try {
+        const data = (await listMultiSigRequests(multiSigAddress, chain.id)) as {
+          content?: MultiSigTransactionRequest[]
+          walletNonce?: number | null
+        }
+        if (data != null && Array.isArray(data.content)) {
+          setRequests(data.content)
+          setWalletNonce(data.walletNonce ?? null)
+        } else {
+          setIsError(true)
+        }
+      } catch {
         setIsError(true)
+      } finally {
+        setIsLoading(false)
       }
-    } catch {
-      setIsError(true)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [chain, multiSigAddress])
+    },
+    [chain, multiSigAddress]
+  )
 
   useEffect(() => {
     setRequests(null)
@@ -48,7 +52,10 @@ const useMultiSigRequests = (multiSigAddress: `0x${string}`) => {
   // Rows loaded before sign-in have their signatures redacted.
   useOnSiweSession(() => void fetchRequests())
 
-  return { requests, walletNonce, isLoading, isError, refetch: fetchRequests }
+  const refetch = useCallback(() => fetchRequests(), [fetchRequests])
+  const reload = useCallback(() => fetchRequests({ quiet: true }), [fetchRequests])
+
+  return { requests, walletNonce, isLoading, isError, refetch, reload }
 }
 
 export default useMultiSigRequests

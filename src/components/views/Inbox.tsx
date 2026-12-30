@@ -56,7 +56,8 @@ const Inbox: React.FC = () => {
   const toExecute = items.filter((i) => i.status === 'execute')
   const waiting = items.filter((i) => i.status === 'waiting')
   const timelocked = items.filter((i) => i.status === 'scheduled')
-  const needsYou = toSign.length + toExecute.length
+  const outdated = items.filter((i) => i.status === 'outdated')
+  const needsYou = toSign.length + toExecute.length + outdated.length
 
   if (wallets.length === 0) {
     return (
@@ -162,6 +163,7 @@ const Inbox: React.FC = () => {
             </div>
           ) : (
             <>
+              {outdated.length > 0 && <InboxSection title='Out of date' items={outdated} emptyText='' />}
               <InboxSection title='Needs your signature' items={toSign} emptyText='Nothing to sign right now.' />
               <InboxSection
                 title='Ready to execute'

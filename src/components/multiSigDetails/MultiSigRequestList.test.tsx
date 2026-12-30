@@ -43,6 +43,8 @@ const plain = Array.from({ length: 12 }, (_, i) => request(`plain-${i}`, OWNER, 
 // Nothing ties this schedule to its request.
 const unsigned = request('unsigned-schedule', '0x6666666666666666666666666666666666666666')
 const rows = [recorded, unrecorded, elapsed, unsigned, ...plain]
+// What the list API answers.
+let served = rows
 
 const wallet: MultiSig = {
   chainId: sepolia.id,
@@ -107,7 +109,7 @@ beforeEach(() => {
   calls = 0
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
-    if (url.startsWith('/api/multisig-requests?')) return Response.json({ content: rows, walletNonce: 5 })
+    if (url.startsWith('/api/multisig-requests?')) return Response.json({ content: served, walletNonce: 5 })
     if (String(init?.body).includes('eth_call')) calls++
     return chainFetch(input, init)
   }) as typeof fetch
@@ -169,4 +171,94 @@ it('keeps scheduled requests out of the Inbox actions until they are ready', asy
   expect(calls).toBeLessThanOrEqual(MOST_CALLS)
   await page.unmount()
   useMultiSigs.setState({ multiSigs: [] })
+})
+
+describe('signatures the server found out of date', () => {
+  // One signature of the one needed: each would count as ready.
+  const signed = (id: string, to: string, extra: Partial<MultiSigTransactionRequest> = {}) => ({
+    ...request(id, to),
+    signatures: ['0x1234'],
+    ownerSigners: [OWNER],
+    ...extra
+  })
+  const stale = signed('stale', '0x7777777777777777777777777777777777777777', {
+    signatureCheck: { status: 'stale', staleSigners: [OWNER] }
+  })
+  const spent = signed('spent', '0x8888888888888888888888888888888888888888', { signatureCheck: { status: 'spent' } })
+  const unknown = signed('unknown', '0x9999999999999999999999999999999999999999', {
+    signatureCheck: { status: 'unknown' }
+  })
+  const valid = signed('valid-pinned', OWNER)
+  valid.request = { ...valid.request, txnNonce: '7' }
+  // Its own schedule used its signatures, whatever the server said.
+  const scheduled = { ...recorded, signatureCheck: stale.signatureCheck }
+
+  beforeEach(() => void (served = [stale, spent, unknown, valid, scheduled]))
+  afterEach(() => void (served = rows))
+
+  it('are not counted in the queue list, which says why', async () => {
+    const { default: MultiSigRequestList } = await import('./MultiSigRequestList')
+    const page = await mount(() => (
+      <MultiSigRequestList
+        multiSigAddress={WALLET}
+        multiSigDetails={{ name: 'Test', version: '0.5.3', threshold: 1, ownerCount: 1, nonce: 5, owners: [OWNER] }}
+      />
+    ))
+    const text = () => String((page.container as any).textContent)
+    await until(() => text().includes('Scheduled — executable after'), 'the schedule')
+    expect(text().match(/Needs signing again/g)).toHaveLength(1)
+    expect(text().match(/Nonce already used — cannot run/g)).toHaveLength(1)
+    expect(text().match(/Could not tell if signatures still verify/g)).toHaveLength(1)
+    // Stale, spent, and the scheduled row, which holds no signature here.
+    expect(text().match(/0 of 1 signature collected/g)).toHaveLength(3)
+    expect(text().match(/Review & reset/g)).toHaveLength(1)
+    expect(text()).not.toContain('Review & sign')
+    await page.unmount()
+  })
+
+  it('do not make the next request ready on the overview', async () => {
+    served = [stale]
+    const { chain } = mockChain
+    answer(chain, abi, 'threshold', () => 1)
+    answer(chain, abi, 'ownerCount', () => 1)
+    answer(chain, abi, 'getOwners', () => [OWNER])
+    answer(chain, abi, 'isOwner', () => true)
+    const { default: MultiSigOverview } = await import('./MultiSigOverview')
+    const page = await mount(() => <MultiSigOverview multiSigAddress={WALLET} />)
+    const text = () => String((page.container as any).textContent)
+    await until(() => text().includes('it needs signing again'), 'the next request')
+    expect(text()).toContain('Review & reset')
+    expect(text()).not.toContain('Every signature is in')
+    expect(text()).not.toContain('Review & execute')
+    await page.unmount()
+  })
+
+  it('do not make a request ready in the Inbox', async () => {
+    const { InboxProvider, default: useInbox } = await import('../../hooks/useInbox')
+    const { default: useMultiSigs } = await import('../../states/multiSigs')
+    useMultiSigs.setState({ multiSigs: [wallet] })
+    let items: ReturnType<typeof useInbox>['items'] = []
+    const Probe = () => {
+      items = useInbox().items
+      return null
+    }
+    const page = await mount(() => (
+      <InboxProvider>
+        <Probe />
+      </InboxProvider>
+    ))
+    const of = (id: string) => items.find((item) => item.request.id === id)!
+    await until(() => items.length > 0 && of(recorded.id).schedule != null, 'the schedule')
+    expect(of('stale').status).toBe('outdated')
+    expect(of('spent').status).toBe('outdated')
+    // Could not tell: nothing changes but the note.
+    expect(of('unknown').status).toBe('execute')
+    expect(of('unknown').signatureCheck).toEqual({ status: 'unknown' })
+    expect(of('valid-pinned').status).toBe('execute')
+    expect(of('valid-pinned').signatureCheck).toBeUndefined()
+    expect(of(recorded.id).status).toBe('scheduled')
+    expect(of(recorded.id).signatureCheck).toBeUndefined()
+    await page.unmount()
+    useMultiSigs.setState({ multiSigs: [] })
+  })
 })

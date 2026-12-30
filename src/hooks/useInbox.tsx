@@ -1,21 +1,22 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { useAccount } from 'wagmi'
 
-import { MultiSig, MultiSigTransactionRequest } from '../models/MultiSigs'
+import { MultiSig, MultiSigTransactionRequest, SignatureCheck } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
 import { listMultiSigRequests } from '../utils'
 import useOnSiweSession from './useOnSiweSession'
-import useQueueSchedules from './useQueueSchedules'
+import useQueueSchedules, { useReloadOnSchedule } from './useQueueSchedules'
 import { scheduleLabel } from '../utils/scheduleLabel'
 import { SCHEDULE_EXECUTED_SENTINEL, type FoundSchedule } from '../utils/scheduleLookup'
-import { signatureCount } from '../utils/requestSignatures'
+import { isOutdated, signatureCheckOf, signatureCount } from '../utils/requestSignatures'
 
 // What a live request needs from the connected account.
 //   sign    - the account is an owner and has not signed yet
 //   execute - the signature threshold is reached
 //   waiting - collecting signatures from the other owners
 //   scheduled - in the timelock, or already run through it: nothing to do yet
-export type InboxStatus = 'sign' | 'execute' | 'waiting' | 'scheduled'
+//   outdated  - the chain no longer accepts its signatures: reset it
+export type InboxStatus = 'sign' | 'execute' | 'waiting' | 'scheduled' | 'outdated'
 
 export interface InboxItem {
   request: MultiSigTransactionRequest
@@ -24,6 +25,7 @@ export interface InboxItem {
   schedule?: FoundSchedule
   // scheduleLabel() of `schedule`.
   scheduleText?: string
+  signatureCheck?: SignatureCheck
 }
 
 interface InboxValue {
@@ -68,6 +70,7 @@ export const classifyRequest = (
   // identical request's, so this one keeps its own place.
   if (schedule?.confirmed)
     return schedule.readyAt !== SCHEDULE_EXECUTED_SENTINEL && schedule.readyAt <= now ? 'execute' : 'scheduled'
+  if (isOutdated(signatureCheckOf(request))) return 'outdated'
   if (signatureCount(request) >= wallet.threshold) return 'execute'
   // Wallets deployed before 0.5.0 may have no stored owner list; the user
   // saved the wallet in this browser, so treat them as a signer.
@@ -141,6 +144,7 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [address, byWallet, multiSigs]
   )
   const { schedules, now } = useQueueSchedules(queues)
+  useReloadOnSchedule(schedules, load)
 
   const value = useMemo<InboxValue>(() => {
     if (address == null) return EMPTY
@@ -162,7 +166,8 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           wallet,
           status: classifyRequest(request, wallet, address, schedule, now),
           schedule,
-          scheduleText: schedule != null ? scheduleLabel(schedule, now) : undefined
+          scheduleText: schedule != null ? scheduleLabel(schedule, now) : undefined,
+          signatureCheck: schedule?.confirmed ? undefined : signatureCheckOf(request)
         })
       }
     }

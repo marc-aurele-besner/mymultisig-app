@@ -32,7 +32,8 @@ const STATUS_HINT = {
   sign: 'needs your signature',
   execute: 'ready to execute',
   waiting: 'waiting on others',
-  scheduled: 'in the timelock'
+  scheduled: 'in the timelock',
+  outdated: 'out of date'
 } as const
 
 // Words for a wallet section that are not in its label.

@@ -11,7 +11,7 @@ import { useAddressLabels } from '../../states/addressBook'
 import SignRequest from '../buttons/SignRequest'
 import ExecuteRequest from '../buttons/ExecuteRequest'
 import SignaturesLockedNotice from './SignaturesLockedNotice'
-import { signatureCount } from '../../utils/requestSignatures'
+import { isOutdated, signatureCheckOf, validSignatureCount } from '../../utils/requestSignatures'
 import ApproveRequest from '../buttons/ApproveRequest'
 import RevokeApproval from '../buttons/RevokeApproval'
 import CancelRequestButton from './CancelRequestButton'
@@ -124,7 +124,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       ? onChainOwners.map((o) => o.toLowerCase()).includes((connectedAddress ?? address).toLowerCase())
       : (connectedAddress ?? address).toLowerCase() !== '0x'
 
-  useResetMultiSigRequest(multiSigRequestId, multiSigRequestId, isReset)
+  useResetMultiSigRequest(multiSigRequestId, multiSigRequestId, isReset, () => setIsReset(false))
   if (deleted) setSelectedMultiSigTransactionRequest(null)
 
   if (requestDetails == null || multiSigDetails == null) return null
@@ -169,7 +169,24 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   // Off-chain ECDSA signers and on-chain approvers both count toward the
   // threshold (the contract counts approvals first, then signatures, and
   // refuses double votes).
-  const signerSet = new Set(requestDetails.ownerSigners.map((s) => s.toLowerCase()))
+  // A confirmed schedule used these signatures itself.
+  const closed = requestDetails.isExecuted || requestDetails.isCancelled
+  const signatureCheck =
+    closed || scheduled.status === 'scheduled' || scheduled.status === 'executed'
+      ? undefined
+      : signatureCheckOf(requestDetails)
+  const outdated = isOutdated(signatureCheck)
+  const staleSigners = new Set(
+    (signatureCheck?.status === 'stale'
+      ? signatureCheck.staleSigners
+      : signatureCheck?.status === 'spent'
+        ? requestDetails.ownerSigners
+        : []
+    ).map((s) => s.toLowerCase())
+  )
+  const signerSet = new Set(
+    requestDetails.ownerSigners.map((s) => s.toLowerCase()).filter((s) => !staleSigners.has(s))
+  )
   const approverSet = new Set(approvedOwners.map((s) => s.toLowerCase()))
   const combined = new Set([...signerSet, ...approverSet])
   const hasSigned = signerSet.has(address.toLowerCase())
@@ -194,7 +211,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   // counts still come from ownerSigners, but nothing can be signed, executed
   // or scheduled from this copy.
   const signaturesRedacted = requestDetails.signaturesRedacted === true
-  const offChainCount = signatureCount(requestDetails)
+  const offChainCount = validSignatureCount(requestDetails, signatureCheck)
   const approvalCount = supportsHybrid ? combined.size : offChainCount
   const approvalsNeeded = multiSigDetails.threshold
   const approvalsFilled = Math.min(approvalCount, approvalsNeeded)
@@ -272,7 +289,11 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
             ? 'Expired'
             : staleOwners?.blocking
               ? 'Out of date'
-              : thresholdReached
+              : outdated && !thresholdReached
+                ? signatureCheck?.status === 'spent'
+                  ? 'Nonce already used'
+                  : 'Needs signing again'
+                : thresholdReached
               ? 'Ready to execute'
               : 'Collecting signatures'
   const statusClass =
@@ -475,6 +496,26 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                 </Callout>
               )}
               {!isSending && staleCallout}
+              {!isSending && signatureCheck?.status === 'stale' && (
+                <Callout>
+                  The wallet nonce has moved since this request was signed, for example because another request was
+                  scheduled. The wallet no longer accepts {staleSigners.size === 1 ? 'a signature' : 'signatures'}{' '}
+                  collected here: it needs signing again.
+                  {!scheduleUnknown && !isUnconfirmed && ' Reset the signatures, then collect them again.'}
+                </Callout>
+              )}
+              {!isSending && signatureCheck?.status === 'spent' && (
+                <Callout>
+                  This request is pinned to nonce {txnNonce}, which the wallet has already used, so it cannot run.
+                  Signing again will not help: delete it and build a new one.
+                </Callout>
+              )}
+              {!isSending && signatureCheck?.status === 'unknown' && (
+                <Callout>
+                  Could not tell whether the collected signatures still verify on chain. Nothing was changed; reload to
+                  try again.
+                </Callout>
+              )}
               {failed?.id === requestDetails.id && (
                 <Callout>{transactionFailureMessage[failed.failure]} The request is still open.</Callout>
               )}
@@ -551,13 +592,24 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                 <Fragment>
                   <ActionRow
                     title='Sign this request'
-                    hint={hasSigned || hasApproved ? undefined : 'Off-chain signature, no gas. Saved for the other owners.'}
+                    hint={
+                      hasSigned || hasApproved || outdated
+                        ? undefined
+                        : 'Off-chain signature, no gas. Saved for the other owners.'
+                    }
                   >
                     {hasSigned ? (
                       <span className='text-sm font-semibold text-primary'>You already signed this request</span>
                     ) : hasApproved ? (
                       <span className='text-sm text-muted-foreground'>
                         You approved on-chain; a signature would be a duplicate vote
+                      </span>
+                    ) : outdated ? (
+                      // A new signature would be stored beside the refused ones.
+                      <span className='text-sm text-muted-foreground'>
+                        {signatureCheck?.status === 'spent'
+                          ? 'Its nonce is already used'
+                          : 'Reset the signatures before signing again'}
                       </span>
                     ) : signaturesRedacted ? (
                       <SignaturesLockedNotice
@@ -577,7 +629,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       />
                     )}
                   </ActionRow>
-                  {supportsHybrid && txHash != null && !hasApproved && !hasSigned && (
+                  {supportsHybrid && txHash != null && !hasApproved && !hasSigned && signatureCheck?.status !== 'spent' && (
                     <ActionRow title='Or approve on-chain' hint='Sends a transaction from your wallet, so it costs gas.'>
                       <ApproveRequest
                         multiSigAddress={requestDetails.multiSigAddress}
