@@ -9,6 +9,8 @@ import type { VaultLook, VaultOwner } from './script'
 interface VaultStageProps {
   owners: VaultOwner[]
   approved: boolean[]
+  // The drawn figure's version of VaultLook.open
+  open?: boolean
   // Read on every frame, so it must not depend on a render having happened
   look: (dt: number) => VaultLook
   // Pressing a ring; the page must offer the same action as a real control
@@ -22,7 +24,7 @@ const CLICK_SLOP = 6
  * A place on the page where the vault can sit. It holds the space and the drawn
  * figure; the canvas behind the page draws the real thing at the same spot.
  */
-const VaultStage: React.FC<VaultStageProps> = ({ owners, approved, look, onPick, className }) => {
+const VaultStage: React.FC<VaultStageProps> = ({ owners, approved, open, look, onPick, className }) => {
   const ref = useRef<HTMLDivElement>(null)
   const press = useRef<{ x: number; y: number; moved: number } | null>(null)
   const ready = useSceneReady()
@@ -94,7 +96,7 @@ const VaultStage: React.FC<VaultStageProps> = ({ owners, approved, look, onPick,
           ready ? 'opacity-0' : 'opacity-100'
         )}
       >
-        <VaultFigure approved={approved} />
+        <VaultFigure approved={approved} open={open} />
       </div>
     </div>
   )

@@ -560,7 +560,7 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
       const rest = RESTING[i]
       const sway = Math.sin(time.value * (0.5 + i * 0.13) + i * 2) * 0.16
       free.setFromAxisAngle(rest.axis, rest.angle + sway)
-      const flat = Math.max(ramp(0, 1, ring.approval), ramp(0, 1, explode))
+      const flat = Math.max(ramp(0, 1, ring.approval), look.open, ramp(0, 1, explode))
       ring.group.quaternion.slerpQuaternions(free, aligned, flat)
       ring.group.rotateZ(time.value * (0.1 + i * 0.05) * (i % 2 ? -1 : 1))
       ring.group.position.z = (i - 1) * -0.72 * explode

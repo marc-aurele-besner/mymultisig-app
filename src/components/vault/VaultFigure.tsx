@@ -4,6 +4,8 @@ import { cn } from '@/lib/utils'
 
 interface VaultFigureProps {
   approved: boolean[]
+  // Every ring in line, whether or not its owner approved
+  open?: boolean
   className?: string
 }
 
@@ -17,7 +19,7 @@ const RINGS = [
  * The vault as a line drawing: what the page shows before the 3D scene is
  * ready, and instead of it under reduced motion or without WebGL.
  */
-const VaultFigure: React.FC<VaultFigureProps> = ({ approved, className }) => (
+const VaultFigure: React.FC<VaultFigureProps> = ({ approved, open, className }) => (
   <svg viewBox='-100 -100 200 200' aria-hidden className={cn('h-full w-full overflow-visible', className)}>
     <circle r='40' className='fill-primary/10' />
     <circle r='27' className='fill-primary/25 stroke-primary/60' strokeWidth='1' />
@@ -33,7 +35,7 @@ const VaultFigure: React.FC<VaultFigureProps> = ({ approved, className }) => (
           'transition-[transform,stroke] duration-700 ease-[var(--ease-out-quint)]',
           approved[i] ? 'stroke-primary' : 'stroke-muted-foreground/40'
         )}
-        style={{ transform: approved[i] ? 'none' : rest }}
+        style={{ transform: approved[i] || open ? 'none' : rest }}
       />
     ))}
   </svg>

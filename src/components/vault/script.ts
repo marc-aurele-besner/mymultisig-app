@@ -8,6 +8,8 @@ export type Triple = [number, number, number]
 export interface VaultLook {
   // How far each owner's ring has swung into agreement, 0..1
   approvals: Triple
+  // 1 = the vault is open: every ring lies in one plane, approved or not
+  open: number
   // How much of each owner's name is engraved in their ring, 0..1
   claims: Triple
   // 1 = rings pulled apart along the axis, 0 = nested around the core
@@ -45,25 +47,28 @@ const mapTriple = (fn: (index: number) => number): Triple => [fn(0), fn(1), fn(2
 
 export const mixLooks = (a: VaultLook, b: VaultLook, t: number): VaultLook => ({
   approvals: mapTriple((i) => lerp(a.approvals[i], b.approvals[i], t)),
+  open: lerp(a.open, b.open, t),
   claims: mapTriple((i) => lerp(a.claims[i], b.claims[i], t)),
   explode: lerp(a.explode, b.explode, t),
   cycle: lerp(a.cycle, b.cycle, t)
 })
 
-export const IDLE_LOOK: VaultLook = { approvals: [0, 0, 0], claims: [1, 1, 1], explode: 0, cycle: 0 }
+export const IDLE_LOOK: VaultLook = { approvals: [0, 0, 0], open: 0, claims: [1, 1, 1], explode: 0, cycle: 0 }
 
 // Scroll positions (0..1 through the pinned section) where each step begins.
-export const STEP_STARTS = [0, 0.3, 0.58] as const
+export const STEP_STARTS = [0, 0.26, 0.5, 0.74] as const
 
-export const stepAt = (progress: number) => (progress < STEP_STARTS[1] ? 0 : progress < STEP_STARTS[2] ? 1 : 2)
+export const stepAt = (progress: number) => STEP_STARTS.filter((start) => progress >= start).length - 1
 
 // The "How it works" section: parts come together, owners are engraved, two of
-// them approve, the payment leaves. The third ring never moves: it was not needed.
+// them approve, and that opens the vault: the third ring falls into line without
+// its owner's approval, and the payment leaves through all three.
 export const howItWorksLook = (progress: number): VaultLook => ({
-  explode: 1 - ramp(0, 0.24, progress),
-  claims: [ramp(0.28, 0.38, progress), ramp(0.36, 0.46, progress), ramp(0.44, 0.54, progress)],
-  approvals: [ramp(0.6, 0.69, progress), ramp(0.7, 0.79, progress), 0],
-  cycle: ramp(0.8, 1, progress)
+  explode: 1 - ramp(0, 0.2, progress),
+  claims: [ramp(0.25, 0.33, progress), ramp(0.32, 0.4, progress), ramp(0.39, 0.47, progress)],
+  approvals: [ramp(0.52, 0.6, progress), ramp(0.63, 0.71, progress), 0],
+  open: ramp(0.74, 0.84, progress),
+  cycle: ramp(0.85, 1, progress)
 })
 
 // Approvals that count as given, for the text beside the vault.

@@ -32,20 +32,30 @@ const STEPS: { title: string; description: React.ReactNode }[] = [
     title: 'Propose a payment, collect approvals',
     description: (
       <>
-        Any owner can suggest a transaction. Approving is a free <Term id='signature' />. Once enough owners approve,
-        any of them can send it to the network.
+        Any owner can suggest a transaction. The others see where it goes and how much it moves, then approve with a
+        free <Term id='signature' />.
+      </>
+    )
+  },
+  {
+    title: 'The vault opens, the payment leaves',
+    description: (
+      <>
+        Two of three is enough here, so nobody waits for the third. Any owner can now send it and pays the{' '}
+        <Term id='gas'>network fee</Term>. The wallet checks every approval first.
       </>
     )
   }
 ]
 
-// Where the section rests when it is not driven by scroll: approved, not yet sent
-const STILL = 0.8
+// Where the section rests when it is not driven by scroll: approved, open, not yet sent
+const STILL = 0.84
 
 const statusAt = (progress: number) => {
   const look = howItWorksLook(progress)
   const count = approvedFlags(look).filter(Boolean).length
-  if (look.cycle > 0.12) return 'Sent. The third owner was not needed.'
+  if (look.cycle > 0.12) return 'Sent, with 2 of 3 approvals'
+  if (look.open > 0.3) return 'Approved: the vault opens'
   if (stepAt(progress) === 0) return 'A new shared wallet'
   if (look.claims[2] < 0.5) return 'Adding owners'
   return `${count} of ${THRESHOLD} approvals`
@@ -86,16 +96,18 @@ const HowItWorks: React.FC = () => {
 
   const progress = pinned ? scrolled : STILL
   const active = stepAt(progress)
-  const approved = approvedFlags(howItWorksLook(progress))
+  const current = howItWorksLook(progress)
+  const approved = approvedFlags(current)
 
   return (
-    <section ref={ref} className='pin:h-[380svh]'>
+    <section ref={ref} className='pin:h-[460svh]'>
       {/* Pinned below `lg` this is a column in which only the vault gives way, so the text always fits */}
       <div className='grid items-center gap-8 pin:sticky pin:top-14 pin:flex pin:h-[calc(100svh-8.5rem)] pin:flex-col pin:items-stretch pin:justify-center pin:gap-4 pin:lg:grid pin:lg:content-center pin:lg:items-center lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-12 pin:lg:h-[calc(100svh-3.5rem)] pin:lg:gap-12'>
         <div className='flex min-h-0 flex-col items-center gap-3'>
           <VaultStage
             owners={OWNERS}
             approved={approved}
+            open={current.open > 0.5}
             look={look}
             className='h-80 w-full pin:h-[42svh] pin:min-h-0 pin:shrink pin:lg:h-[66svh]'
           />
@@ -142,7 +154,15 @@ const HowItWorks: React.FC = () => {
                       >
                         {step.title}
                       </h3>
-                      <p className='mt-1 text-sm leading-relaxed text-muted-foreground'>{step.description}</p>
+                      {/* Wide but short windows: every title stays, only the current step is spelled out */}
+                      <p
+                        className={cn(
+                          'mt-1 text-sm leading-relaxed text-muted-foreground',
+                          i !== active && 'pin:lg:[@media(max-height:820px)]:hidden'
+                        )}
+                      >
+                        {step.description}
+                      </p>
                     </div>
                   </li>
                 )

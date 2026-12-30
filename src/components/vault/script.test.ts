@@ -23,6 +23,14 @@ describe('howItWorksLook', () => {
     }
   })
 
+  it('opens the vault only once the threshold is met, and fully before the payment leaves', () => {
+    for (let p = 0; p <= 1; p += 0.005) {
+      const look = howItWorksLook(p)
+      if (look.open > 0) expect(approvedFlags(look).filter(Boolean).length).toBeGreaterThanOrEqual(THRESHOLD)
+      if (look.cycle > 0) expect(look.open).toBe(1)
+    }
+  })
+
   it('engraves every owner before anyone approves', () => {
     for (let p = 0; p <= 1; p += 0.005) {
       const look = howItWorksLook(p)
@@ -30,16 +38,16 @@ describe('howItWorksLook', () => {
     }
   })
 
-  it('starts in parts and ends sent, with the third owner untouched', () => {
-    expect(howItWorksLook(0)).toEqual({ explode: 1, claims: [0, 0, 0], approvals: [0, 0, 0], cycle: 0 })
-    expect(howItWorksLook(1)).toEqual({ explode: 0, claims: [1, 1, 1], approvals: [1, 1, 0], cycle: 1 })
+  it("starts in parts and ends sent, open without the third owner's approval", () => {
+    expect(howItWorksLook(0)).toEqual({ explode: 1, claims: [0, 0, 0], approvals: [0, 0, 0], open: 0, cycle: 0 })
+    expect(howItWorksLook(1)).toEqual({ explode: 0, claims: [1, 1, 1], approvals: [1, 1, 0], open: 1, cycle: 1 })
   })
 })
 
 describe('stepAt', () => {
   it('changes step exactly at each start', () => {
-    expect(STEP_STARTS.map(stepAt)).toEqual([0, 1, 2])
-    expect(stepAt(1)).toBe(2)
+    expect(STEP_STARTS.map(stepAt)).toEqual([0, 1, 2, 3])
+    expect(stepAt(1)).toBe(3)
   })
 })
 
