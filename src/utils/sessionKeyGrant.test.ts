@@ -101,6 +101,14 @@ describe('decodeBatchSessionKeyGrants', () => {
     }
   })
 
+  it('tolerates a stored step or request with a missing field', () => {
+    for (const missing of ['to', 'value', 'data']) {
+      const partial = { ...steps[1], [missing]: undefined }
+      expect(decode({ batchSteps: [steps[0], partial] }).map((g) => g.listed)).toEqual([false])
+    }
+    expect(decode({ to: undefined, batchSteps: steps })).toEqual([])
+  })
+
   it('claims nothing unless the wallet CALLs a well-formed batch on itself', () => {
     expect(decode({ to: OTHER, batchSteps: steps })).toEqual([])
     expect(decode({ operation: '1' })).toEqual([])
