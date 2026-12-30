@@ -6,12 +6,36 @@ import { Button } from '@/components/ui/button'
 import { TypedEyebrow, WordReveal } from '@/components/ui/reveal'
 import ConnectWallet from './ConnectWallet'
 import ConnectedWallet from './ConnectedWallet'
-import HeroQuorum from './HeroQuorum'
+import FeatureList from '../landing/FeatureList'
+import Finale from '../landing/Finale'
+import NetworkDrift from '../landing/NetworkDrift'
+import SafetyChecks from '../landing/SafetyChecks'
+import ScrollStatement from '../landing/ScrollStatement'
+import Stories from '../landing/Stories'
+import ThresholdLab from '../landing/ThresholdLab'
+import HowItWorks from '../vault/HowItWorks'
+import VaultCanvas from '../vault/VaultCanvas'
+import VaultConsole from '../vault/VaultConsole'
+import VaultStage from '../vault/VaultStage'
+import { IDLE_LOOK, OWNERS } from '../vault/script'
 import Term from '../common/Term'
 import useConnectModal from '../../states/connectModal'
 import { AddIcon, ArrowForwardIcon, CheckIcon, WalletIcon, ExternalLinkIcon } from '../icons/ChakraIcons'
 
 const GITHUB_APP_URL = 'https://github.com/marc-aurele-besner/mymultisig-app'
+const GITHUB_CONTRACT_URL = 'https://github.com/marc-aurele-besner/mymultisig-contract'
+
+// Beside the FAQ the vault is taken apart, with a fresh payload in the core
+const openedLook = () => ({ ...IDLE_LOOK, explode: 1, cycle: 2 })
+const NO_APPROVALS = [false, false, false]
+
+// The agent's wallet at the end of the page: it has already approved
+const AGENT_OWNERS = [
+  { name: 'your agent', address: '0x51aD…E09b' },
+  { name: 'you', address: '0x7A3f…9C4e' },
+  { name: 'co-owner', address: '0xB81c…44D0' }
+]
+const AGENT_APPROVED = [true, false, false] as const
 
 const sectionVariants = {
   hidden: { opacity: 0, y: 20 },
@@ -57,39 +81,6 @@ const principles: { keyword: string; title: string; description: React.ReactNode
   }
 ]
 
-const howItWorksSteps: { step: string; title: string; description: React.ReactNode }[] = [
-  {
-    step: '01',
-    title: 'Create a multisig',
-    description: (
-      <>
-        Set up a shared wallet on the <Term id='network'>network</Term> you choose. It gets its own address, like any
-        other wallet.
-      </>
-    )
-  },
-  {
-    step: '02',
-    title: 'Choose the owners and how many must approve',
-    description: (
-      <>
-        Add the wallets that can approve, then pick how many approvals a payment needs, for example 2 of 3. This is
-        the wallet&apos;s <Term id='threshold' />.
-      </>
-    )
-  },
-  {
-    step: '03',
-    title: 'Propose a payment, collect approvals',
-    description: (
-      <>
-        Any owner can suggest a transaction. Approving is a free <Term id='signature' />. Once enough owners approve,
-        any of them can send it to the network.
-      </>
-    )
-  }
-]
-
 const whoItsFor = [
   'Small teams that hold crypto together',
   'Treasury or shared fund management',
@@ -111,8 +102,24 @@ export const faqItems = [
     a: 'No. When you create the multisig you choose how many approvals it needs, called the threshold (for example 2 of 3). Once that many owners have approved, the transaction can go through. Not everyone has to approve every time.'
   },
   {
+    q: 'What happens if an owner loses access to their wallet?',
+    a: 'If enough other owners remain to reach the threshold, nothing stops: they can keep approving payments and can replace the lost owner. If not, the funds are stuck, so avoid setups where every owner is needed unless you accept that risk.'
+  },
+  {
+    q: 'Can we change the owners or the threshold later?',
+    a: 'Yes. Adding, removing or replacing an owner, or changing the number of approvals, is a request like any other. It goes through once enough current owners approve it.'
+  },
+  {
+    q: 'What does it cost?',
+    a: 'The app is free. You pay the network fee (gas) to create the wallet and to send each approved transaction. Proposing and approving cost nothing.'
+  },
+  {
+    q: 'Does MyMultiSig hold my funds?',
+    a: 'No. The funds sit in your own contract on the network, and the app never holds your keys. If this site went offline, the wallet and its funds would still be there; approvals collected here but not sent yet would have to be collected again.'
+  },
+  {
     q: 'Which networks does MyMultiSig support?',
-    a: 'Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis, plus their testnets (practice networks with free coins) such as Sepolia. The same open-source contract is deployed on every network.'
+    a: 'Today it is live on Sepolia, a practice network with free coins. Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis are planned. On a network that is listed but not live yet, you can deploy the open-source contracts yourself from the app.'
   },
   {
     q: 'Does approving a transaction cost gas (a network fee)?',
@@ -142,7 +149,8 @@ const Welcome: React.FC = () => {
   }, [])
 
   return (
-    <div className="flex flex-col gap-16 md:gap-20">
+    <div className="flex flex-col gap-20 md:gap-28">
+      <VaultCanvas />
       {/* Hero: the pitch on the left, the first action (connect) on the right */}
       <section className="grid items-center gap-10 pt-2 md:pt-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:gap-12">
         <div>
@@ -184,7 +192,7 @@ const Welcome: React.FC = () => {
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.85, ease: 'easeOut' }}
-            className="mt-8 flex flex-col gap-3 sm:flex-row"
+            className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap"
           >
             <Button size="lg" className="gap-2 px-7" asChild>
               <Link href="/create-multisig">
@@ -225,72 +233,52 @@ const Welcome: React.FC = () => {
           </motion.div>
         </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.4, ease: 'easeOut' }}
-          className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-[0_0_80px_-24px] shadow-primary/25"
-        >
-          {hasMounted && isConnected ? (
-            <ConnectedWallet />
-          ) : (
-            <>
-              <div>
-                <h2 className="font-display text-lg font-bold tracking-tight text-foreground">Connect your wallet</h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">Free, and it creates nothing yet.</p>
-              </div>
-              {/* Two most common options here; the dialog has them all */}
-              <div className="min-h-[104px]">{hasMounted && <ConnectWallet compact list limit={2} />}</div>
-              <button
-                type="button"
-                onClick={() => openConnectModal(true)}
-                className="self-start text-xs font-medium text-primary underline-offset-4 hover:underline"
-              >
-                More wallets →
-              </button>
-            </>
-          )}
-        </motion.div>
+        <div className="flex flex-col gap-6">
+          <VaultConsole
+            stageClassName="h-72 md:h-80"
+            messages={{
+              waiting: 'approvals. Press two owners to send the payment.',
+              ready: 'approvals. That is enough.',
+              sent: 'approvals. Payment sent.'
+            }}
+          />
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.4, ease: 'easeOut' }}
+            className="flex flex-col gap-3 rounded-xl border border-border bg-card/80 p-5 backdrop-blur-md"
+          >
+            {hasMounted && isConnected ? (
+              <ConnectedWallet />
+            ) : (
+              <>
+                <div>
+                  <h2 className="font-display text-lg font-bold tracking-tight text-foreground">Connect your wallet</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Free, and it creates nothing yet.</p>
+                </div>
+                {/* Two most common options here; the dialog has them all */}
+                <div className="min-h-[104px]">{hasMounted && <ConnectWallet compact list limit={2} />}</div>
+                <button
+                  type="button"
+                  onClick={() => openConnectModal(true)}
+                  className="self-start text-xs font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  More wallets →
+                </button>
+              </>
+            )}
+          </motion.div>
+        </div>
       </section>
 
-      {/* The mechanism, shown and then explained */}
-      <motion.section
-        variants={sectionVariants}
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, margin: '-80px' }}
-        className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-12"
-      >
-        <HeroQuorum />
-        <div>
-          <h2 className="font-display text-2xl font-bold tracking-tight text-foreground md:text-3xl">
-            How it works
-          </h2>
-          <ol className="mt-6 flex flex-col">
-            {howItWorksSteps.map((item) => (
-              <motion.li
-                key={item.step}
-                variants={childVariants}
-                className="flex gap-4 border-t border-border py-5 first:border-t-0 first:pt-0"
-              >
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/15 font-mono text-sm text-primary">
-                  {item.step}
-                </span>
-                <div>
-                  <h3 className="text-lg font-semibold text-foreground">{item.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{item.description}</p>
-                </div>
-              </motion.li>
-            ))}
-          </ol>
-          <Link
-            href="/get-started"
-            className="mt-2 inline-block text-sm text-primary underline-offset-4 hover:underline"
-          >
-            Follow the guided setup →
-          </Link>
-        </div>
-      </motion.section>
+      <ScrollStatement />
+
+      {/* The mechanism, played by scrolling */}
+      <HowItWorks />
+
+      <ThresholdLab />
+
+      <SafetyChecks />
 
       {/* Principles */}
       <motion.section
@@ -304,7 +292,7 @@ const Welcome: React.FC = () => {
           <motion.div
             key={item.title}
             variants={childVariants}
-            className="rounded-xl border border-border bg-card p-6 transition-colors duration-200 hover:border-primary/40"
+            className="rounded-xl border border-border bg-card/75 p-6 backdrop-blur-md transition-colors duration-200 hover:border-primary/40"
           >
             <span className="font-mono text-xs text-primary">{item.keyword}</span>
             <h3 className="mt-2 text-lg font-semibold text-foreground">{item.title}</h3>
@@ -312,6 +300,12 @@ const Welcome: React.FC = () => {
           </motion.div>
         ))}
       </motion.section>
+
+      <FeatureList />
+
+      <Stories />
+
+      <NetworkDrift />
 
       {/* FAQ + who it is for */}
       <motion.section
@@ -347,17 +341,36 @@ const Welcome: React.FC = () => {
             .
           </p>
         </div>
-        <motion.div variants={childVariants} className="rounded-xl border border-border bg-card p-6">
-          <h2 className="font-display text-xl font-bold tracking-tight text-foreground">Built for</h2>
-          <ul className="mt-4 flex flex-col gap-3">
-            {whoItsFor.map((item) => (
-              <li key={item} className="flex items-start gap-2.5 text-sm text-muted-foreground">
-                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                {item}
-              </li>
-            ))}
-          </ul>
-        </motion.div>
+        <div className="lg:sticky lg:top-20">
+          <motion.div variants={childVariants} className="rounded-xl border border-border bg-card/80 p-6 backdrop-blur-md">
+            <h2 className="font-display text-xl font-bold tracking-tight text-foreground">Built for</h2>
+            <ul className="mt-4 flex flex-col gap-3">
+              {whoItsFor.map((item) => (
+                <li key={item} className="flex items-start gap-2.5 text-sm text-muted-foreground">
+                  <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+          <VaultStage
+            owners={OWNERS}
+            approved={NO_APPROVALS}
+            look={openedLook}
+            className="mt-6 hidden h-80 w-full lg:flex"
+          />
+          <p className="hidden text-center text-sm text-muted-foreground lg:block">
+            Nothing sealed off.{' '}
+            <a
+              href={GITHUB_CONTRACT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline-offset-4 hover:underline"
+            >
+              Read the contract
+            </a>
+          </p>
+        </div>
       </motion.section>
 
       {/* People and their agents */}
@@ -367,26 +380,38 @@ const Welcome: React.FC = () => {
         whileInView="visible"
         viewport={{ once: true, margin: '-80px' }}
       >
-        <Link
-          href="/agents"
-          className="flex flex-wrap items-center justify-between gap-6 rounded-xl border border-primary/40 bg-primary/5 p-6 transition-colors hover:border-primary/70 md:p-8"
-        >
-          <div className="min-w-0 flex-1 basis-72">
+        <div className="grid items-center gap-8 rounded-xl border border-primary/40 bg-primary/5 p-6 md:p-8 lg:grid-cols-2">
+          <div>
             <p className="font-mono text-xs tracking-[0.2em] text-primary">AGENTS &amp; API</p>
-            <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-foreground md:text-3xl">
+            <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-foreground md:text-4xl">
               Built for people and for their agents.
             </h2>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
+            <p className="mt-3 max-w-xl leading-relaxed text-muted-foreground">
               Claude, Cursor or your own scripts can read the queue, propose and co-sign. Set the number of approvals so an
               agent can never reach it alone, and a human stays in every decision.
             </p>
+            <Button size="lg" className="mt-6 gap-2 px-7" asChild>
+              <Link href="/agents">
+                Explore agents
+                <ArrowForwardIcon className="h-4 w-4" />
+              </Link>
+            </Button>
           </div>
-          <span className="inline-flex h-11 items-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground">
-            Explore agents
-            <ArrowForwardIcon className="h-4 w-4" />
-          </span>
-        </Link>
+          <VaultConsole
+            owners={AGENT_OWNERS}
+            initial={AGENT_APPROVED}
+            cycleBase={2}
+            stageClassName="h-72 md:h-96"
+            messages={{
+              waiting: 'approvals. Your agent said yes; it still needs a person.',
+              ready: 'approvals. That is enough.',
+              sent: 'approvals. Payment sent, with a person in the loop.'
+            }}
+          />
+        </div>
       </motion.section>
+
+      <Finale />
     </div>
   )
 }

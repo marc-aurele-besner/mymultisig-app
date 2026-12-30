@@ -38,6 +38,7 @@ yarn storybook        # Storybook on port 6006
 yarn packages:build   # build sdk -> mcp -> cli
 yarn packages:test    # vitest in sdk, mcp, cli
 yarn test:factory     # vitest for the in-app factory deployment
+yarn test:vault       # vitest for the landing page: vault choreography, threshold demo
 yarn artifacts:factory <tag|commit>  # rebuild the factory bytecode from mymultisig-contract (Node 22+)
 ```
 
@@ -45,12 +46,12 @@ Serve a finished build with `npx next start`, not `yarn start` (`yarn start` run
 
 ## Verifying a change
 
-Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) runs `yarn test:factory` and the first three steps below on every pull request.
+Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) runs `yarn test:factory`, `yarn test:vault` and the first three steps below on every pull request.
 
 1. `yarn packages:build` and `yarn packages:test` — required whenever `packages/` or protocol code changes.
 2. `diff -r plugins/mymultisig/skills plugins/mymultisig-skills/skills` — must print nothing.
 3. `yarn build` — the main gate; it type-checks the app.
-4. `yarn test:factory` — required when the in-app factory deployment changes.
+4. `yarn test:factory` — required when the in-app factory deployment changes; `yarn test:vault` when `src/components/vault/` or `src/components/landing/` does.
 5. `npx tsc --noEmit` — type check of the app alone.
 6. `npx eslint <changed files>` — lint-staged runs `eslint --fix` on staged `src/**` files at commit time.
 7. `yarn workspace mymultisig-sdk typecheck` (or `mymultisig-mcp`, `mymultisig-cli`) — type check of one package.
@@ -90,6 +91,8 @@ Known gaps: `yarn prettier` already reports unformatted files on `main`, and `np
 - `useActiveWallet` picks the wallet the navigation points at (URL, then last opened, then first on the current chain). Wallet and request pages read the chain the app is on, so links to a wallet on another network go through `useNavigateOnChain`, which switches chain first.
 - `InboxProvider` / `useInbox` (`src/hooks/useInbox.tsx`) loads the request queue of every saved multisig once and feeds the sidebar badges, the tab bar, the palette and the connected home (`views/Inbox.tsx`). It classifies from stored wallet data and off-chain signatures only; on-chain approvals are resolved on the request page.
 - `/` renders `Welcome` in the static HTML and swaps to `Inbox` once a wallet is connected. Wallet and request pages render `ConnectPrompt` instead of nothing when disconnected.
+- The landing page's 3D vault (`src/components/vault/`) is one three.js scene on a fixed canvas behind the page. `VaultStage` marks the places it can sit; `scene.ts` moves it between them with the scroll. What it shows at each moment comes from `script.ts` (pure, tested), which the text beside it reads too, so change the choreography there. The rings' carving is real geometry built in `rings.ts` (a different design per ring); `wear.ts` paints the fine wear on the light theme's steel. `VaultCanvas` loads the scene as its own chunk; under reduced motion, data saving or without WebGL the SVG `VaultFigure` stays, so every action must also exist as a real control. Sections may only hold the screen through the `pin:` variant (`globals.css`).
+- The landing page's other sections are in `src/components/landing/`. Motion tied to the scroll uses framer's `useScroll`; `MotionConfig` does not cover those values, so each one sets its resting value itself under reduced motion (`REDUCED_MOTION_QUERY`). `NetworkDrift` reads live and planned networks from `networkStatus.ts`; do not hard-code them in copy.
 - `useOnboarding` derives the getting-started checklist (`/get-started`, sidebar chip, inbox card) from real state; `src/states/onboarding.ts` only stores "hidden" and "visited notifications".
 - Connecting goes through one dialog, `modals/ConnectModal.tsx`, opened via the `states/connectModal.ts` store. The risk disclaimer is asked for inside `views/ConnectWallet.tsx` the first time a wallet is picked, not on page load.
 - Top-level pages open with `components/layout/PageHero.tsx` (typed eyebrow, word-reveal title, optional animated visual). Third-party marks (Slack, Discord, Telegram, email) come from `icons/BrandIcon.tsx`.

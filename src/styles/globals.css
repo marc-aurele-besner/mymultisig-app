@@ -1,6 +1,12 @@
 @import "tailwindcss";
 @config "../../tailwind.config.js";
 
+/*
+ * `pin:` applies where a section may hold the screen while it is scrolled:
+ * enough height for its content, and no request for reduced motion.
+ */
+@custom-variant pin (@media (min-height: 640px) and (prefers-reduced-motion: no-preference));
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

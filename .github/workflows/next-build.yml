@@ -28,5 +28,8 @@ jobs:
       # contract repo's for the commit in factoryDeployArtifacts.json.
       - name: Test factory deployment
         run: yarn test:factory
+      # What the landing page vault shows must match the text beside it.
+      - name: Test landing page vault
+        run: yarn test:vault
       - name: Next Build
         run: yarn build
