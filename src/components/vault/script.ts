@@ -71,6 +71,16 @@ export const howItWorksLook = (progress: number): VaultLook => ({
   cycle: ramp(0.85, 1, progress)
 })
 
+// The end of the page: in parts as it enters, then whole, with every owner on
+// board. `cycle` matches the stage above.
+export const finaleLook = (progress: number): VaultLook => ({
+  explode: 1 - ramp(0.25, 0.65, progress),
+  claims: [1, 1, 1],
+  approvals: [ramp(0.6, 0.76, progress), ramp(0.7, 0.86, progress), ramp(0.8, 0.96, progress)],
+  open: 0,
+  cycle: 2
+})
+
 // Approvals that count as given, for the text beside the vault.
 export const approvedFlags = (look: VaultLook) => look.approvals.map((value) => value > 0.6)
 

@@ -8,6 +8,7 @@ import {
   THRESHOLD,
   approvedFlags,
   cycleAt,
+  finaleLook,
   howItWorksLook,
   legAt,
   phaseAt,
@@ -41,6 +42,12 @@ describe('howItWorksLook', () => {
   it("starts in parts and ends sent, open without the third owner's approval", () => {
     expect(howItWorksLook(0)).toEqual({ explode: 1, claims: [0, 0, 0], approvals: [0, 0, 0], open: 0, cycle: 0 })
     expect(howItWorksLook(1)).toEqual({ explode: 0, claims: [1, 1, 1], approvals: [1, 1, 0], open: 1, cycle: 1 })
+  })
+})
+
+describe('finaleLook', () => {
+  it('ends whole, with every owner on board', () => {
+    expect(finaleLook(1)).toEqual({ explode: 0, claims: [1, 1, 1], approvals: [1, 1, 1], open: 0, cycle: 2 })
   })
 })
 

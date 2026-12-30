@@ -2,6 +2,7 @@ import React from 'react'
 import Link from 'next/link'
 import { BellRing, Coins, Layers, Link2, Timer, UsersRound, type LucideIcon } from 'lucide-react'
 
+import ScrollReveal from './ScrollReveal'
 import VaultStage from '../vault/VaultStage'
 import { IDLE_LOOK, OWNERS } from '../vault/script'
 
@@ -54,17 +55,19 @@ const FeatureList: React.FC = () => (
       <ul className='mt-6 grid gap-x-10 gap-y-7 sm:grid-cols-2'>
         {FEATURES.map(({ icon: Icon, title, text, link }) => (
           <li key={title}>
-            <Icon aria-hidden className='h-5 w-5 text-primary' />
-            <h3 className='mt-2.5 font-semibold text-foreground'>{title}</h3>
-            <p className='mt-1 text-sm leading-relaxed text-muted-foreground'>{text}</p>
-            {link && (
-              <Link
-                href={link.href}
-                className='mt-1.5 inline-block text-sm text-primary underline-offset-4 hover:underline'
-              >
-                {link.label} →
-              </Link>
-            )}
+            <ScrollReveal>
+              <Icon aria-hidden className='h-5 w-5 text-primary' />
+              <h3 className='mt-2.5 font-semibold text-foreground'>{title}</h3>
+              <p className='mt-1 text-sm leading-relaxed text-muted-foreground'>{text}</p>
+              {link && (
+                <Link
+                  href={link.href}
+                  className='mt-1.5 inline-block text-sm text-primary underline-offset-4 hover:underline'
+                >
+                  {link.label} →
+                </Link>
+              )}
+            </ScrollReveal>
           </li>
         ))}
       </ul>

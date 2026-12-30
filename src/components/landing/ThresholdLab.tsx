@@ -3,11 +3,16 @@ import { KeyRound, ShieldAlert, ShieldCheck, ShieldX, UserRoundX } from 'lucide-
 
 import { cn } from '@/lib/utils'
 import Term from '../common/Term'
+import ScrollReveal from './ScrollReveal'
 import { SETUPS, explain, nextKeyState, outcomeFor, type KeyState } from './threshold'
 
 const KEY_LOOK: Record<KeyState, { label: string; icon: typeof KeyRound; className: string }> = {
   safe: { label: 'has their key', icon: KeyRound, className: 'border-border bg-background text-foreground' },
-  lost: { label: 'lost it', icon: UserRoundX, className: 'border-dashed border-muted-foreground/50 text-muted-foreground' },
+  lost: {
+    label: 'lost it',
+    icon: UserRoundX,
+    className: 'border-dashed border-muted-foreground/50 text-muted-foreground'
+  },
   stolen: { label: 'stolen', icon: ShieldAlert, className: 'border-destructive/60 bg-destructive/10 text-destructive' }
 }
 
@@ -61,36 +66,44 @@ const ThresholdLab: React.FC = () => {
         <p className='mt-3 text-sm text-muted-foreground'>{setup.suits}</p>
       </div>
 
-      <div className='rounded-xl border border-border bg-card/85 p-5 backdrop-blur-md md:p-6'>
-        <ul className={cn('grid gap-2', keys.length === 2 ? 'grid-cols-2' : 'grid-cols-3', keys.length === 5 && 'sm:grid-cols-5')}>
-          {keys.map((state, i) => {
-            const { label, icon: KeyIcon, className } = KEY_LOOK[state]
-            return (
-              <li key={i}>
-                <button
-                  type='button'
-                  onClick={() => setKeys(keys.map((key, k) => (k === i ? nextKeyState(key) : key)))}
-                  className={cn(
-                    'flex min-h-24 w-full flex-col items-center justify-center gap-1.5 rounded-lg border p-2 text-center transition-colors hover:border-primary/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
-                    className
-                  )}
-                >
-                  <KeyIcon aria-hidden className='h-5 w-5' />
-                  <span className='text-sm font-semibold'>Owner {i + 1}</span>
-                  <span className='text-xs'>{label}</span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-        <div aria-live='polite' className='mt-5 flex min-h-20 items-start gap-3 border-t border-border pt-5'>
-          <OutcomeIcon aria-hidden className={cn('mt-0.5 h-6 w-6 shrink-0', outcomeClass)} />
-          <div>
-            <p className='font-semibold text-foreground'>{title}</p>
-            <p className='mt-1 text-sm leading-relaxed text-muted-foreground'>{text}</p>
+      <ScrollReveal tilt={3}>
+        <div className='rounded-xl border border-border bg-card/95 p-5 md:p-6'>
+          <ul
+            className={cn(
+              'grid gap-2',
+              keys.length === 2 ? 'grid-cols-2' : 'grid-cols-3',
+              keys.length === 5 && 'sm:grid-cols-5'
+            )}
+          >
+            {keys.map((state, i) => {
+              const { label, icon: KeyIcon, className } = KEY_LOOK[state]
+              return (
+                <li key={i}>
+                  <button
+                    type='button'
+                    onClick={() => setKeys(keys.map((key, k) => (k === i ? nextKeyState(key) : key)))}
+                    className={cn(
+                      'flex min-h-24 w-full flex-col items-center justify-center gap-1.5 rounded-lg border p-2 text-center transition-colors hover:border-primary/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+                      className
+                    )}
+                  >
+                    <KeyIcon aria-hidden className='h-5 w-5' />
+                    <span className='text-sm font-semibold'>Owner {i + 1}</span>
+                    <span className='text-xs'>{label}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <div aria-live='polite' className='mt-5 flex min-h-20 items-start gap-3 border-t border-border pt-5'>
+            <OutcomeIcon aria-hidden className={cn('mt-0.5 h-6 w-6 shrink-0', outcomeClass)} />
+            <div>
+              <p className='font-semibold text-foreground'>{title}</p>
+              <p className='mt-1 text-sm leading-relaxed text-muted-foreground'>{text}</p>
+            </div>
           </div>
         </div>
-      </div>
+      </ScrollReveal>
     </section>
   )
 }

@@ -7,6 +7,11 @@ import { TypedEyebrow, WordReveal } from '@/components/ui/reveal'
 import ConnectWallet from './ConnectWallet'
 import ConnectedWallet from './ConnectedWallet'
 import FeatureList from '../landing/FeatureList'
+import Finale from '../landing/Finale'
+import NetworkDrift from '../landing/NetworkDrift'
+import SafetyChecks from '../landing/SafetyChecks'
+import ScrollStatement from '../landing/ScrollStatement'
+import Stories from '../landing/Stories'
 import ThresholdLab from '../landing/ThresholdLab'
 import HowItWorks from '../vault/HowItWorks'
 import VaultCanvas from '../vault/VaultCanvas'
@@ -114,7 +119,7 @@ export const faqItems = [
   },
   {
     q: 'Which networks does MyMultiSig support?',
-    a: 'Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis, plus their testnets (practice networks with free coins) such as Sepolia. The same open-source contract is deployed on every network.'
+    a: 'Today it is live on Sepolia, a practice network with free coins. Ethereum, Polygon, Optimism, Arbitrum, Avalanche, BNB Chain and Gnosis are planned. On a network that is listed but not live yet, you can deploy the open-source contracts yourself from the app.'
   },
   {
     q: 'Does approving a transaction cost gas (a network fee)?',
@@ -144,7 +149,7 @@ const Welcome: React.FC = () => {
   }, [])
 
   return (
-    <div className="flex flex-col gap-16 md:gap-20">
+    <div className="flex flex-col gap-20 md:gap-28">
       <VaultCanvas />
       {/* Hero: the pitch on the left, the first action (connect) on the right */}
       <section className="grid items-center gap-10 pt-2 md:pt-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:gap-12">
@@ -266,10 +271,14 @@ const Welcome: React.FC = () => {
         </div>
       </section>
 
+      <ScrollStatement />
+
       {/* The mechanism, played by scrolling */}
       <HowItWorks />
 
       <ThresholdLab />
+
+      <SafetyChecks />
 
       {/* Principles */}
       <motion.section
@@ -293,6 +302,10 @@ const Welcome: React.FC = () => {
       </motion.section>
 
       <FeatureList />
+
+      <Stories />
+
+      <NetworkDrift />
 
       {/* FAQ + who it is for */}
       <motion.section
@@ -398,30 +411,7 @@ const Welcome: React.FC = () => {
         </div>
       </motion.section>
 
-      {/* Last word: the way in that costs nothing */}
-      <section className="flex flex-col items-center pb-6 text-center md:pb-10">
-        <h2 className="max-w-2xl text-balance font-display text-3xl font-bold leading-tight tracking-tight text-foreground md:text-5xl">
-          Try it with coins that cost nothing.
-        </h2>
-        <p className="mt-4 max-w-xl leading-relaxed text-muted-foreground">
-          Sepolia is a practice network (a <Term id="testnet" />) with free coins. Create a wallet there, invite a
-          co-owner and send a first payment before you use real money.
-        </p>
-        <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-          <Button size="lg" className="gap-2 px-7" asChild>
-            <Link href="/get-started">
-              Follow the guided setup
-              <ArrowForwardIcon className="h-4 w-4" />
-            </Link>
-          </Button>
-          <Button size="lg" variant="outline" className="px-7" asChild>
-            <Link href="/networks">See all networks</Link>
-          </Button>
-        </div>
-        <p className="mt-5 text-xs text-muted-foreground">
-          Open source and early-stage. The contracts have not been professionally audited.
-        </p>
-      </section>
+      <Finale />
     </div>
   )
 }

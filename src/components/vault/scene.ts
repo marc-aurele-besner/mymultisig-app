@@ -461,6 +461,8 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
       y: lerp(from.y, to.y, leg.t),
       size: lerp(from.size, to.size, leg.t),
       crossing: 4 * leg.t * (1 - leg.t),
+      // Screens between the two stages: more text to stay out of the way of
+      apart: (to.y - from.y) / window.innerHeight,
       owners,
       rename,
       look
@@ -567,7 +569,8 @@ export const startVault = (canvas: HTMLCanvasElement, onFail: () => void): (() =
     pointer.flowY = damp(pointer.flowY, 0, 9, dt)
 
     // Quieter while it passes behind text
-    canvas.style.opacity = String(1 - seat.crossing * (width < 1024 ? 0.72 : 0.4))
+    const quiet = lerp(width < 1024 ? 0.72 : 0.4, 0.88, ramp(1.2, 2.4, seat.apart))
+    canvas.style.opacity = String(1 - seat.crossing * quiet)
     renderer.render(scene, camera)
     started = true
   }
