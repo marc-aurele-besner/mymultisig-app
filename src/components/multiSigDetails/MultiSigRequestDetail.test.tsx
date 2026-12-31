@@ -828,6 +828,92 @@ describe('a stored call with fields missing', () => {
     })
   }
 
+  const signable = async (request: MultiSigTransactionRequest) => {
+    const page = await open(fresh(), request)
+    await until(() => page.has('Sign transaction request'), 'the sign button', page.text)
+    const text = page.text()
+    page.close()
+    return text
+  }
+
+  // Older rows may store the amount as a number, which signs and runs as is.
+  it('shows and offers to sign a numeric value, on the request and on a step', async () => {
+    const single = await signable(unsigned({ value: 1 } as object))
+    expect(single).toContain('0.000000000000000001 ETH')
+    expect(single).not.toContain('Missing')
+    const stepped = await signable(unsigned(batch([{ ...step, value: 1 }])))
+    expect(stepped).toContain('value 0.000000000000000001 ETH')
+    expect(stepped).not.toContain('missing')
+  })
+
+  for (const stored of [{}, '', 'not a list']) {
+    it(`renders batch steps stored as ${JSON.stringify(stored)}, cancellable but not signable`, async () => {
+      const page = await open(fresh(), unsigned(batch(stored as unknown as object[])))
+      await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+      await settle()
+      expect(page.text()).toContain('Incomplete')
+      expect(page.text()).not.toContain('Batch steps')
+      expectNotSignable(page)
+      page.close()
+    })
+  }
+
+  it('renders a numeric target and calldata as missing', async () => {
+    const page = await open(fresh({ timelock: true }), unsigned({ to: 5, data: 5 } as object))
+    await until(() => page.text().includes('Timelock'), 'the timelock panel', page.text)
+    expect(page.text()).toContain('Missing')
+    expectNotSignable(page)
+    page.close()
+  })
+
+  const WARNING = 'stored call is missing, so what it does cannot be shown in full'
+  const NOT_RUNNABLE = 'It cannot be signed, approved, executed or scheduled from here'
+  const REBUILD = 'Cancel or delete it and build a new one'
+  // The call itself is whole, so the schedule lookup works; one step is not.
+  const broken = () => batch([noTarget])
+
+  it('advises a rebuild only when nothing is scheduled', async () => {
+    const page = await open(fresh({ timelock: true }), makeRequest(broken()))
+    await until(() => page.text().includes(REBUILD), 'the advice', page.text)
+    expect(page.text()).toContain(NOT_RUNNABLE)
+    page.close()
+  })
+
+  const schedules = [
+    ['scheduled', { scheduled: { nonce: 3n, readyAt: 100n } }, { scheduledNonce: '3' }, 'Execute scheduled request'],
+    [
+      'executed through the timelock',
+      { scheduled: { nonce: 3n, readyAt: 2n ** 256n - 1n } },
+      { scheduledNonce: '3' },
+      'was executed through the timelock'
+    ],
+    ['possibly scheduled', { scheduled: { nonce: 3n, readyAt: 100n } }, {}, 'May be scheduled'],
+    ['not known to be scheduled or not', { lookupDown: true }, {}, 'Could not check']
+  ] as const
+
+  for (const [what, state, args, shown] of schedules) {
+    it(`keeps the warning without that advice when the call is ${what}`, async () => {
+      const chain = fresh({ nonce: 4n, ...state })
+      const request = { ...broken(), ...args }
+      const page = await open(chain, what === 'possibly scheduled' ? unsigned(request) : makeRequest(request))
+      await until(() => page.text().includes(shown) || page.has(shown), `"${shown}"`, page.text)
+      expect(page.text()).toContain(WARNING)
+      expect(page.text()).not.toContain(NOT_RUNNABLE)
+      expect(page.text()).not.toContain(REBUILD)
+      page.close()
+    })
+  }
+
+  it('records a scheduled run of a row whose batch steps are not a list', async () => {
+    const chain = fresh({ nonce: 4n, scheduled: { nonce: 3n, readyAt: 100n } })
+    const request = makeRequest({ ...batch('not a list' as unknown as object[]), scheduledNonce: '3' })
+    const page = await sendExecution(chain, request, 'Execute scheduled request')
+    chain.scheduled = { nonce: 3n, readyAt: 2n ** 256n - 1n }
+    chain.mined = true
+    await until(() => recorded(page.patches).length > 0, 'the request to be marked executed', page.text)
+    page.close()
+  })
+
   it('names no target for an executed request that stored none', async () => {
     const page = await open(fresh(), {
       ...makeRequest({ to: undefined }),

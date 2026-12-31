@@ -20,7 +20,7 @@ import useBundlerConfig from '../../states/bundlerConfig'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { formatRequestDate } from '../../utils/requestDate'
 import { useAddressLabels } from '../../states/addressBook'
-import { isCallComplete, isMissing } from '../../utils/incompleteCall'
+import { isCallComplete, isMissing, isMissingValue } from '../../utils/incompleteCall'
 
 interface UserOpRequestCardProps {
   request: MultiSigTransactionRequest
@@ -127,7 +127,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
             />
           </div>
         )}
-        {row('Value', isMissing(request.request.value) ? 'Missing' : request.request.value)}
+        {row('Value', isMissingValue(request.request.value) ? 'Missing' : request.request.value)}
         {row('Tx. Gas', request.request.txnGas)}
         {row('Mode', 'UserOp via bundler (ERC-4337)')}
         {supportsAdvanced && entryPoint != null && row('EntryPoint', entryPoint)}

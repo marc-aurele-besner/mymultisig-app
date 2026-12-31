@@ -22,7 +22,7 @@ import ShareRequestLink from './ShareRequestLink'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
 import { decodeBatchSessionKeyGrants, signedBatchMode } from '../../utils/batchSessionKeyGrant'
-import { isCallComplete, isMissing } from '../../utils/incompleteCall'
+import { isCallComplete, isMissing, isMissingValue } from '../../utils/incompleteCall'
 import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
@@ -139,13 +139,22 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   // request is shown, but not offered for signing or running: what it does
   // cannot be shown in full.
   const callComplete = isCallComplete(requestDetails.request)
+  // Older rows may hold something else than a list here.
+  const storedSteps: unknown = requestDetails.request.batchSteps
+  const batchSteps = Array.isArray(storedSteps) ? requestDetails.request.batchSteps : undefined
   const incomplete =
-    !callComplete || (requestDetails.request.batchSteps?.some((step) => !isCallComplete(step)) ?? false)
+    !callComplete ||
+    (storedSteps != null && (!Array.isArray(storedSteps) || storedSteps.some((step) => !isCallComplete(step))))
+  // Unless the chain says nothing is scheduled, the call may be waiting in the
+  // timelock or have run through it: building it again could run it twice, and
+  // this row may be what the schedule is run from.
+  const unscheduled = scheduled.status === 'off' || (scheduled.status === 'none' && !scheduled.isStale)
   const incompleteCallout =
     !incomplete || requestDetails.isExecuted ? null : (
       <Callout>
-        Part of this request&apos;s stored call is missing, so what it does cannot be shown in full. It cannot be
-        signed, approved, executed or scheduled from here. Cancel or delete it and build a new one.
+        Part of this request&apos;s stored call is missing, so what it does cannot be shown in full.
+        {unscheduled &&
+          ' It cannot be signed, approved, executed or scheduled from here. Cancel or delete it and build a new one.'}
       </Callout>
     )
 
@@ -217,7 +226,6 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   // isValidSignature preflight: only block execution on an explicit false from
   // a wallet that supports it (older wallets can't answer).
   const preflightBlocked = supportsHybrid && thresholdReached && isValid === false
-  const batchSteps = requestDetails.request.batchSteps
   const batchResults = requestDetails.request.batchResults
   const modern = isModernWallet(walletVersion)
   // 0.5.0 request metadata: signatures die past validUntil (SignatureExpired),
@@ -278,7 +286,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       executed={requestDetails.isExecuted}
     />
   )
-  const hasValue = !isMissing(requestDetails.request.value) && requestDetails.request.value !== '0'
+  const hasValue = !isMissingValue(requestDetails.request.value) && String(requestDetails.request.value) !== '0'
   const submittedOn = formatRequestDate(requestDetails.dateSubmitted)
 
   // The chain has the schedule: nothing left to sign or to execute directly,
@@ -389,7 +397,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           </Detail>
           <Detail label='Value' mono={showRawAmount}>
             <span className='block'>
-              {isMissing(requestDetails.request.value) ? (
+              {isMissingValue(requestDetails.request.value) ? (
                 <Missing />
               ) : showRawAmount ? (
                 `${requestDetails.request.value} wei`
@@ -481,7 +489,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                     ) : (
                       <span className='break-all font-mono text-foreground'>{step.to}</span>
                     )}
-                    {isMissing(step.value) ? (
+                    {isMissingValue(step.value) ? (
                       <Missing>value missing</Missing>
                     ) : (
                       <span className='text-muted-foreground'>

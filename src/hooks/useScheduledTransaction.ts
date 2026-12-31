@@ -48,10 +48,11 @@ const useScheduledTransaction = (
   // Sensitivity preview: self-calls check their selector registration; any
   // call checks the wei threshold. Best effort — the wallet remains the
   // authority (it reverts NotSensitive / SensitiveCallRequiresDelay).
-  // Rows stored before the API checked the call can lack `to` or `data`.
-  const isSelfCall = request.request.to?.toLowerCase() === multiSigAddress.toLowerCase()
-  const selector =
-    (request.request.data?.length ?? 0) >= 10 ? (request.request.data.slice(0, 10) as `0x${string}`) : null
+  // Rows stored before the API checked the call can lack `to` or `data`, or
+  // hold something else than a string there.
+  const { to, data } = request.request
+  const isSelfCall = typeof to === 'string' && to.toLowerCase() === multiSigAddress.toLowerCase()
+  const selector = typeof data === 'string' && data.length >= 10 ? (data.slice(0, 10) as `0x${string}`) : null
   const { data: sensitiveSelector } = useReadContract({
     ...base,
     functionName: 'isSensitiveSelector',
