@@ -810,6 +810,25 @@ describe('the batch steps', () => {
     expect(text).not.toContain('Batch steps')
   })
 
+  for (const [what, batchSteps] of [
+    ['is empty', []],
+    ['is absent', undefined]
+  ] as const) {
+    it(`are said to be none when the signed batch is empty and the stored list ${what}`, async () => {
+      const empty = encodeFunctionData({ abi, functionName: 'multiRequestStrict', args: [[], [], [], []] })
+      const text = await textOf({ data: empty, batchSteps: batchSteps && [] })
+      expect(text).toContain('The signed batch contains no steps.')
+      expect(text).not.toContain(DIFFERS)
+      expect(text).not.toContain('Batch steps')
+    })
+  }
+
+  it('are listed without a warning when the stored ones have no gas limit', async () => {
+    const text = await textOf({ batchSteps: signed.map(({ txnGas, ...rest }) => rest) as never })
+    expectSignedSteps(text)
+    expect(text).not.toContain(DIFFERS)
+  })
+
   const [first, second] = signed as [(typeof signed)[number], (typeof signed)[number]]
   const differing = [
     ['a step is missing', [first]],

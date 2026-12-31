@@ -84,10 +84,24 @@ export const batchStepsDiffer = (row: BatchRequest): boolean => {
         same(to, call.to) &&
         sameAmount(value, call.value) &&
         same(data, call.data) &&
-        sameAmount(txnGas, call.txnGas)
+        // A step stored without a gas limit says nothing about it.
+        (txnGas == null || sameAmount(txnGas, call.txnGas))
       )
     })
   )
+}
+
+// What to say about a batch beside its steps: that the stored list says
+// something else, or that the signed batch is empty. null when neither.
+export const batchStepsNotice = (row: BatchRequest): string | null => {
+  const calls = signedBatchCalls(row)
+  const empty = calls != null && calls.length === 0 ? 'The signed batch contains no steps.' : null
+  if (!batchStepsDiffer(row)) return empty
+  const detail =
+    calls == null
+      ? 'That calldata cannot be read as a batch, so no steps are listed. Check the raw calldata.'
+      : (empty ?? 'The steps shown here are read from the signed calldata.')
+  return `The step list stored with this request does not match its signed calldata. ${detail}`
 }
 
 // The grants among the steps of a batch request.

@@ -108,7 +108,10 @@ describe('decodeBatchSessionKeyGrants', () => {
     for (const txnGas of ['0x1', '1.0', ' 1', '', '02']) {
       expect(differ({ batchSteps: [steps[0], { ...steps[1], txnGas }] })).toBe(true)
     }
-    for (const field of ['to', 'value', 'data', 'txnGas']) {
+    // A stored step may leave the gas limit out.
+    expect(differ({ batchSteps: steps.map(({ txnGas, ...rest }) => rest) })).toBe(false)
+    expect(differ({ batchSteps: [steps[0], { ...steps[1], txnGas: null }] })).toBe(false)
+    for (const field of ['to', 'value', 'data']) {
       expect(differ({ batchSteps: [steps[0], { ...steps[1], [field]: undefined }] })).toBe(true)
     }
     for (const batchSteps of [[steps[1]], [steps[0], null], {}, 'not a list']) {

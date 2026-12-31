@@ -22,7 +22,7 @@ import ShareRequestLink from './ShareRequestLink'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
 import {
-  batchStepsDiffer,
+  batchStepsNotice,
   decodeBatchSessionKeyGrants,
   signedBatchCalls,
   signedBatchMode
@@ -298,7 +298,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   const batchGrants = decodeBatchSessionKeyGrants(requestDetails)
   const batchMode = signedBatchMode(requestDetails)
   const batchCalls = signedBatchCalls(requestDetails)
-  const stepsDiffer = batchStepsDiffer(requestDetails)
+  const stepsNotice = batchStepsNotice(requestDetails)
   const hasValue = !isMissingValue(requestDetails.request.value) && String(requestDetails.request.value) !== '0'
   const submittedOn = formatRequestDate(requestDetails.dateSubmitted)
 
@@ -473,16 +473,9 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           </div>
         )}
 
-        {stepsDiffer && (
+        {stepsNotice != null && (
           <div className='border-t border-border p-5 md:p-6'>
-            <Callout>
-              The step list stored with this request does not match its signed calldata.{' '}
-              {batchCalls == null
-                ? 'That calldata cannot be read as a batch, so no steps are listed. Check the raw calldata.'
-                : batchCalls.length === 0
-                  ? 'The signed batch contains no steps.'
-                  : 'The steps shown here are read from the signed calldata.'}
-            </Callout>
+            <Callout>{stepsNotice}</Callout>
           </div>
         )}
 
