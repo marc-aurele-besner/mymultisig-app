@@ -278,6 +278,69 @@ describe('signatures the server found out of date', () => {
   })
 })
 
+describe('timelock schedules on the overview', () => {
+  // One signature of the one needed: each would count as ready without its schedule.
+  const signed = (row: MultiSigTransactionRequest) => ({ ...row, signatures: ['0x1234'], ownerSigners: [OWNER] })
+
+  afterEach(() => void (served = rows))
+
+  const overview = async (queue: MultiSigTransactionRequest[], shows: string) => {
+    served = queue
+    const { chain } = mockChain
+    answer(chain, abi, 'threshold', () => 1)
+    answer(chain, abi, 'ownerCount', () => 1)
+    answer(chain, abi, 'getOwners', () => [OWNER])
+    answer(chain, abi, 'isOwner', () => true)
+    let listReads = 0
+    const apiFetch = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).startsWith('/api/multisig-requests?')) listReads++
+      return apiFetch(input, init)
+    }) as typeof fetch
+    const { default: MultiSigOverview } = await import('./MultiSigOverview')
+    const page = await mount(() => <MultiSigOverview multiSigAddress={WALLET} />)
+    const text = () => String((page.container as any).textContent)
+    await until(() => text().includes(shows), shows)
+    return { page, text, listReads: () => listReads }
+  }
+
+  it('does not offer to execute a request still waiting in the timelock', async () => {
+    const { page, text, listReads } = await overview([signed(recorded)], 'Scheduled — executable after')
+    expect(text()).toContain('Open request')
+    expect(text()).not.toContain('Review & execute')
+    expect(text()).not.toContain('Every signature is in')
+    // The schedule used a nonce: the server is asked again about the others.
+    await until(() => listReads() > 1, 'the reload')
+    await page.unmount()
+  })
+
+  it('offers to execute a schedule that has elapsed', async () => {
+    const { page, text } = await overview([elapsed], 'Scheduled — ready to execute')
+    expect(text()).toContain('Review & execute')
+    expect(text()).not.toContain('Review & sign')
+    await page.unmount()
+  })
+
+  it('puts the next request that can move ahead of a waiting one', async () => {
+    const { page, text } = await overview(
+      [signed(recorded), unrecorded, plain[0]!],
+      'Waiting for your signature'
+    )
+    expect(text()).toContain('Review & sign')
+    // The waiting ones are still on the card.
+    expect(text()).toContain('recorded-schedule')
+    expect(text()).toContain('Scheduled — executable after')
+    expect(text()).toContain('and 1 more in the timelock')
+    await page.unmount()
+  })
+
+  it('says a schedule may be the request’s without holding it back', async () => {
+    const { page, text } = await overview([unsigned], 'May be scheduled — executable after')
+    expect(text()).toContain('Review & sign')
+    await page.unmount()
+  })
+})
+
 describe('a queue reloaded behind the screen', () => {
   it('keeps the list when the reload fails', async () => {
     const { default: useMultiSigRequests } = await import('../../hooks/useMultiSigRequests')

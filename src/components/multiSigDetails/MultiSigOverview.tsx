@@ -17,18 +17,23 @@ import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useMultiSigRequests from '../../hooks/useMultiSigRequests'
 import useMultiSigActivity from '../../hooks/useMultiSigActivity'
 import useAdminEventSync from '../../hooks/useAdminEventSync'
+import useQueueSchedules, { useReloadOnSchedule } from '../../hooks/useQueueSchedules'
 import useMultiSigs from '../../states/multiSigs'
 import { useAddressLabels } from '../../states/addressBook'
 import { EOL_NONCE_THRESHOLD } from '../../constants/limits'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { walletHref } from '../shell/navigation'
 import { isOutdated, signatureCheckOf, validSignatureCount } from '../../utils/requestSignatures'
+import { isScheduleReady, scheduleLabel } from '../../utils/scheduleLabel'
+import type { FoundSchedule } from '../../utils/scheduleLookup'
 
 interface MultiSigOverviewProps {
   multiSigAddress: `0x${string}`
 }
 
 const RECENT_ACTIVITY_COUNT = 5
+
+const isLive = (request: MultiSigTransactionRequest) => request.isActive && !request.isExecuted && !request.isCancelled
 
 // A tile can carry the action that belongs to its stat (e.g. Fund on Balance)
 // or link to the tab that details it, so the overview needs no separate
@@ -67,7 +72,8 @@ const StatTile: React.FC<{
 }
 
 // The request at the front of the queue and the one thing to do about it.
-// The list arrives server-sorted, so the first live row is the next one.
+// The list arrives server-sorted, so the first live row is the next one, unless
+// the timelock has it and there is nothing to do yet.
 const NextUp: React.FC<{
   multiSigAddress: `0x${string}`
   requests: MultiSigTransactionRequest[] | null
@@ -75,7 +81,9 @@ const NextUp: React.FC<{
   threshold: number
   isOwner: boolean
   account: string | undefined
-}> = ({ multiSigAddress, requests, isError, threshold, isOwner, account }) => {
+  schedules: Record<string, FoundSchedule>
+  now: bigint
+}> = ({ multiSigAddress, requests, isError, threshold, isOwner, account, schedules, now }) => {
   if (isError)
     return (
       <div className='rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground'>
@@ -92,8 +100,13 @@ const NextUp: React.FC<{
       </div>
     )
 
-  const live = requests.filter((r) => r.isActive && !r.isExecuted && !r.isCancelled)
-  const next = live[0]
+  const live = requests.filter(isLive)
+  // Still in its delay, or already run through the timelock.
+  const isWaiting = ({ id }: MultiSigTransactionRequest) => {
+    const schedule = schedules[id]
+    return schedule?.confirmed === true && !isScheduleReady(schedule, now)
+  }
+  const next = live.find((r) => !isWaiting(r)) ?? live[0]
 
   if (next == null)
     return (
@@ -117,15 +130,20 @@ const NextUp: React.FC<{
     )
 
   const me = account?.toLowerCase()
-  const check = signatureCheckOf(next)
+  const schedule = schedules[next.id]
+  // A confirmed schedule spent the signatures: nothing is left to sign or reset.
+  const inTimelock = schedule?.confirmed === true
+  const waiting = isWaiting(next)
+  const [alsoWaiting, ...moreWaiting] = live.filter((r) => r !== next && isWaiting(r))
+  const check = inTimelock ? undefined : signatureCheckOf(next)
   const outdated = isOutdated(check)
   const signed = validSignatureCount(next, check)
-  const reached = !outdated && signed >= threshold
+  const reached = inTimelock ? !waiting : !outdated && signed >= threshold
   const needsReset = isOwner && check?.status === 'stale'
   const iSigned = me != null && (next.ownerSigners ?? []).some((signer) => signer.toLowerCase() === me)
-  const myTurn = isOwner && !outdated && !reached && !iSigned
+  const myTurn = isOwner && !inTimelock && !outdated && !reached && !iSigned
   const remaining = Math.max(threshold - signed, 0)
-  const message =
+  const signatureMessage =
     check?.status === 'stale'
       ? 'Its signatures are out of date, so it needs signing again.'
       : check?.status === 'spent'
@@ -133,8 +151,13 @@ const NextUp: React.FC<{
         : reached
           ? 'Every signature is in. Any owner can execute it; the executor pays gas.'
           : myTurn
-      ? 'Waiting for your signature. Signing is free.'
-      : `Waiting on ${remaining} more owner signature${remaining === 1 ? '' : 's'}.`
+            ? 'Waiting for your signature. Signing is free.'
+            : `Waiting on ${remaining} more owner signature${remaining === 1 ? '' : 's'}.`
+  const message = !inTimelock
+    ? signatureMessage
+    : reached
+      ? 'Its timelock delay has passed. Any owner can execute it; the executor pays gas.'
+      : 'Nothing to do on it right now.'
 
   return (
     <div className='flex flex-col gap-4 rounded-xl border border-primary/40 bg-gradient-to-b from-primary/10 to-transparent p-5 md:p-6'>
@@ -148,12 +171,25 @@ const NextUp: React.FC<{
         <h3 className='font-display text-xl font-bold tracking-tight text-foreground md:text-2xl'>
           {next.description}
         </h3>
+        {schedule != null && (
+          <p className='mt-1 text-sm font-semibold text-foreground'>{scheduleLabel(schedule, now)}</p>
+        )}
         <p className='mt-1 text-sm text-muted-foreground'>{message}</p>
         {check?.status === 'unknown' && (
           <p className='mt-1 text-sm text-muted-foreground'>Could not tell if its signatures still verify.</p>
         )}
       </div>
-      <RequestLifecycle signatures={signed} threshold={threshold} />
+      {/* It has no stage for the delay, and scheduling took a full set of signatures. */}
+      {!waiting && <RequestLifecycle signatures={inTimelock ? threshold : signed} threshold={threshold} />}
+      {alsoWaiting != null && (
+        <p className='text-xs text-muted-foreground'>
+          <Link href={`/request/${alsoWaiting.id}`} className='text-primary underline-offset-4 hover:underline'>
+            {alsoWaiting.description}
+          </Link>
+          {` — ${scheduleLabel(schedules[alsoWaiting.id]!, now)}`}
+          {moreWaiting.length > 0 && `, and ${moreWaiting.length} more in the timelock`}
+        </p>
+      )}
       <div className='flex flex-wrap gap-2'>
         <Button asChild className='gap-2'>
           <Link href={`/request/${next.id}`}>
@@ -178,7 +214,7 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
   const { address } = useAccount()
   const { multiSigDetails, data, onChainOwners, refetchOwners } = useMultiSigDetails(multiSigAddress, address ?? '0x')
   const { data: balance } = useBalance({ address: multiSigAddress, chainId: chain?.id })
-  const { requests, isError: requestsError } = useMultiSigRequests(multiSigAddress)
+  const { requests, isError: requestsError, reload } = useMultiSigRequests(multiSigAddress)
   // A light scan (fewer RPC windows) is enough for a preview; the Activity tab
   // digs deeper.
   const { entries, isLoading: activityLoading } = useMultiSigActivity(multiSigAddress, {
@@ -189,6 +225,12 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
   const { labelFor } = useAddressLabels(chain?.id)
   const [fundModalOpen, setFundModalOpen] = React.useState(false)
   useAdminEventSync(multiSigAddress, refetchOwners)
+  const queues = React.useMemo(
+    () => [{ chainId, address: multiSigAddress, rows: (requests ?? []).filter(isLive) }],
+    [chainId, multiSigAddress, requests]
+  )
+  const { schedules, now } = useQueueSchedules(queues)
+  useReloadOnSchedule(schedules, reload)
 
   const stored = multiSigs.find((m) => m.address.toLowerCase() === multiSigAddress.toLowerCase())
   // 0.5.0 wallets report the authoritative list via getOwners(); older
@@ -207,8 +249,7 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
   const nearEndOfLife = nonceRaw >= EOL_NONCE_THRESHOLD
   const isOwner = data != null ? Boolean(data[5]) : false
   const recentEntries = entries.slice(0, RECENT_ACTIVITY_COUNT)
-  const pendingRequests =
-    requests != null ? requests.filter((r) => r.isActive && !r.isExecuted && !r.isCancelled).length : null
+  const pendingRequests = requests != null ? requests.filter(isLive).length : null
 
   return (
     <div className='flex w-full flex-col gap-6'>
@@ -269,6 +310,8 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
             threshold={multiSigDetails.threshold}
             isOwner={isOwner}
             account={address}
+            schedules={schedules}
+            now={now}
           />
 
           <SectionCard
