@@ -793,6 +793,23 @@ describe('the batch steps', () => {
     expect(text).not.toContain(DIFFERS)
   })
 
+  it('are listed without a warning when amounts are stored with leading zeros', async () => {
+    const text = await textOf({
+      batchSteps: signed.map((s) => ({ ...s, value: `0${s.value}`, txnGas: `0${s.txnGas}` }))
+    })
+    expectSignedSteps(text)
+    expect(text).not.toContain(DIFFERS)
+  })
+
+  it('are said to be none when the signed batch is empty', async () => {
+    const empty = encodeFunctionData({ abi, functionName: 'multiRequest', args: [[], [], [], []] })
+    const text = await textOf({ data: empty, batchSteps: signed })
+    expect(text).toContain(DIFFERS)
+    expect(text).toContain('The signed batch contains no steps.')
+    expect(text).not.toContain('steps shown here')
+    expect(text).not.toContain('Batch steps')
+  })
+
   const [first, second] = signed as [(typeof signed)[number], (typeof signed)[number]]
   const differing = [
     ['a step is missing', [first]],

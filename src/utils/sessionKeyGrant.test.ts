@@ -103,6 +103,11 @@ describe('decodeBatchSessionKeyGrants', () => {
     expect(differ({ batchSteps: undefined })).toBe(false)
     // Older rows may hold an amount as a number.
     expect(differ({ batchSteps: steps.map((s) => ({ ...s, value: 0, txnGas: 1 })) })).toBe(false)
+    // Amounts are stored as typed.
+    expect(differ({ batchSteps: steps.map((s) => ({ ...s, value: '00', txnGas: '01' })) })).toBe(false)
+    for (const txnGas of ['0x1', '1.0', ' 1', '', '02']) {
+      expect(differ({ batchSteps: [steps[0], { ...steps[1], txnGas }] })).toBe(true)
+    }
     for (const field of ['to', 'value', 'data', 'txnGas']) {
       expect(differ({ batchSteps: [steps[0], { ...steps[1], [field]: undefined }] })).toBe(true)
     }

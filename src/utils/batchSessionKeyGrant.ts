@@ -63,8 +63,10 @@ type BatchRequest = Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'reques
 export const signedBatchCalls = ({ multiSigAddress, request }: BatchRequest) =>
   signedBatch(multiSigAddress, request)?.calls ?? null
 
-// Older rows may hold an amount as a number.
-const sameAmount = (a: unknown, b: string) => (typeof a === 'string' || typeof a === 'number') && String(a) === b
+// Compared by value: an amount is stored as typed ('01' signs as 1), and older
+// rows may hold a number.
+const sameAmount = (a: unknown, b: string) =>
+  (typeof a === 'string' || typeof a === 'number') && /^\d+$/.test(String(a)) && BigInt(a) === BigInt(b)
 
 // Whether a stored step list says something else than the signed calldata. A
 // request that stores none says nothing.
