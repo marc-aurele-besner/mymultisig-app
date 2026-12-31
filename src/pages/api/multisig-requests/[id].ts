@@ -33,6 +33,7 @@ import {
   keepSignedFields,
   signedFieldMessage
 } from '../../../lib/api/signedFields'
+import { mergeIntoRequest, requestChanges, signaturesUnchanged, txnNonceColumn } from '../../../lib/api/requestWrite'
 import { changesStoredCall, storedCallError } from '../../../lib/api/storedCall'
 import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
 import { findWalletRow } from '../../../lib/db/walletRows'
@@ -163,23 +164,42 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
     signedChange == null
       ? undefined
       : sql`${multisigRequests.signatures} = '[]'::jsonb and coalesce(${multisigRequests.request}->>'signatures', '') in ('', '0x')`
-  const written = await db
-    .update(multisigRequests)
-    .set({
-      request: nextRequest,
-      signatures: (patch.signatures as string[]) ?? existing.signatures ?? [],
-      ownerSigners: (patch.ownerSigners as string[]) ?? existing.ownerSigners ?? [],
-      dateExecuted: (patch.dateExecuted as string) ?? existing.dateExecuted ?? '',
-      isExecuted: nextExecuted,
-      isSuccessful: nextSuccessful,
-      isActive: (patch.isActive as boolean) ?? existing.isActive ?? true,
-      isCancelled: nextCancelled,
-      ...(execFlipped && callerUserId != null ? { executedByUserId: callerUserId } : {})
-    })
-    .where(and(eq(multisigRequests.id, id), stillUnsigned))
-    .returning({ id: multisigRequests.id })
-  if (written.length === 0) {
-    return res.status(409).json({ message: 'The request changed while it was being saved. Reload it and try again.' })
+  // Only what the patch changes is written: anything else keeps what it holds by
+  // then, a signature stored or a cancel made since the read included. Clients
+  // send back whole records, so a value that matches the read is not a change.
+  const writesSignatures = patch.signatures != null
+  const changed = requestChanges(existing.request, nextRequest, writesSignatures)
+  const flag = <K extends 'dateExecuted' | 'isExecuted' | 'isSuccessful' | 'isActive' | 'isCancelled'>(
+    column: K,
+    value: unknown
+  ) => (value == null || value === existing[column] ? {} : { [column]: value })
+  const named = <K extends string, V>(column: K, value: V | null | undefined) =>
+    (value == null ? {} : { [column]: value }) as { [key in K]?: V }
+  const columns = {
+    ...(Object.keys(changed).length > 0 ? { request: mergeIntoRequest(changed) } : {}),
+    ...('txnNonce' in changed ? { txnNonce: txnNonceColumn(nextRequest) } : {}),
+    ...named('signatures', patch.signatures as string[] | undefined),
+    ...named('ownerSigners', patch.ownerSigners as string[] | undefined),
+    ...flag('dateExecuted', patch.dateExecuted),
+    ...flag('isExecuted', patch.isExecuted),
+    ...flag('isSuccessful', patch.isSuccessful ?? patch.isSuccess),
+    ...flag('isActive', patch.isActive),
+    ...flag('isCancelled', patch.isCancelled),
+    ...named('executedByUserId', execFlipped ? callerUserId : null)
+  }
+  // Signatures and edits of what they cover are refused when either changed
+  // since the read: the later of two such writes has to reload.
+  const unchanged =
+    writesSignatures || patch.ownerSigners != null || signedChange != null ? signaturesUnchanged(existing) : undefined
+  if (Object.keys(columns).length > 0) {
+    const written = await db
+      .update(multisigRequests)
+      .set(columns)
+      .where(and(eq(multisigRequests.id, id), stillUnsigned, unchanged))
+      .returning({ id: multisigRequests.id })
+    if (written.length === 0) {
+      return res.status(409).json({ message: 'The request changed while it was being saved. Reload it and try again.' })
+    }
   }
 
   if (signaturesReset) await clearRequestSignatures(id)
