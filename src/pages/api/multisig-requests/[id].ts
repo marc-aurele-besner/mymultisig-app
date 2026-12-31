@@ -27,6 +27,7 @@ import {
 } from '../../../lib/api/requestAccess'
 import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../lib/api/signatureCheck'
 import { findOwnExecution } from '../../../lib/api/recordExecution'
+import { changesStoredCall, storedCallError } from '../../../lib/api/storedCall'
 import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
 import { findWalletRow } from '../../../lib/db/walletRows'
 
@@ -122,6 +123,10 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   const signaturesError = checkSignaturesPatch(existing, patch)
   if (signaturesError != null) return res.status(409).json({ message: signaturesError })
   const nextRequest = keepSignatureBlob(existing, patch)
+  // Checked only when the call changes, so a row stored before these rules can
+  // still be signed, recorded as executed and cancelled.
+  const callError = changesStoredCall(existing.request, nextRequest) ? storedCallError(nextRequest) : null
+  if (callError != null) return res.status(400).json({ message: callError })
 
   const execFlipped = nextExecuted && !existing.isExecuted
   const signaturesReset =

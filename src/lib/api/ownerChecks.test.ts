@@ -781,3 +781,170 @@ describe('recording an execution after losing ownership', () => {
     expect((await patch(mallory.address, record)).statusCode).toBe(200)
   })
 })
+
+// --- The stored call ---------------------------------------------------------
+
+// Mixed case with a valid checksum, as the SDK sends it.
+const CHECKSUMMED = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'
+const UINT256_MAX = (2n ** 256n - 1n).toString()
+
+const step = { to: TARGET, value: '0', data: '0xabcdef', txnGas: '35000' }
+const userOpGas = {
+  verificationGasLimit: '180000',
+  callGasLimit: '200000',
+  preVerificationGas: '50000',
+  maxFeePerGas: '2000000000',
+  maxPriorityFeePerGas: '1000000000'
+}
+const appCall = { ...call, signatures: '', chainId: sepolia.id }
+
+const propose = (request: unknown, extra: Record<string, unknown> = {}) =>
+  invoke('multisig-requests', {
+    method: 'POST',
+    as: alice.address,
+    body: {
+      multiSigAddress: WALLET,
+      description: 'call',
+      submitter: alice.address,
+      request,
+      signatures: [],
+      ownerSigners: [],
+      dateSubmitted: '1',
+      ...extra
+    }
+  })
+
+// What is wrong, and the field the answer has to name.
+const malformed: [string, Record<string, unknown>, string][] = [
+  ['no target', { to: undefined }, 'request.to'],
+  ['a target that is not an address', { to: '0x1234' }, 'request.to'],
+  ['a target with a wrong checksum', { to: CHECKSUMMED.replace('dA', 'Da') }, 'request.to'],
+  ['no value', { value: undefined }, 'request.value'],
+  ['a value in ether', { value: '0.1' }, 'request.value'],
+  ['a hex value', { value: '0x10' }, 'request.value'],
+  ['a numeric value', { value: 1 }, 'request.value'],
+  ['a value past uint256', { value: (2n ** 256n).toString() }, 'request.value'],
+  ['no data', { data: undefined }, 'request.data'],
+  ['data with half a byte', { data: '0x1' }, 'request.data'],
+  ['data that is not hex', { data: '0xzz' }, 'request.data'],
+  ['data without a prefix', { data: 'abcd' }, 'request.data'],
+  ['no gas', { txnGas: undefined }, 'request.txnGas'],
+  ['a negative gas', { txnGas: '-1' }, 'request.txnGas'],
+  ['a gas in exponent form', { txnGas: '1e+21' }, 'request.txnGas'],
+  ['a negative nonce', { txnNonce: '-1' }, 'request.txnNonce'],
+  ['a nonce past uint96', { txnNonce: (2n ** 96n).toString() }, 'request.txnNonce'],
+  ['an expiry that is not a number', { validUntil: 'tomorrow' }, 'request.validUntil'],
+  ['a UserOp gas that is not a number', { userOpGas: { ...userOpGas, callGasLimit: 'a' } }, 'request.userOpGas.callGasLimit'],
+  ['batch steps that are not a list', { batchSteps: {} }, 'request.batchSteps'],
+  ['an empty batch step', { batchSteps: [step, null] }, 'request.batchSteps[1]'],
+  ['a batch step with a bad target', { batchSteps: [{ ...step, to: '0x' }] }, 'request.batchSteps[0].to'],
+  ['a batch step with a bad value', { batchSteps: [{ ...step, value: '' }] }, 'request.batchSteps[0].value'],
+  ['a batch step without data', { batchSteps: [step, { ...step, data: undefined }] }, 'request.batchSteps[1].data'],
+  ['a batch step with a bad gas', { batchSteps: [{ ...step, txnGas: 'x' }] }, 'request.batchSteps[0].txnGas']
+]
+
+// The shapes the app, the SDK, the CLI and the MCP server send.
+const accepted: [string, Record<string, unknown>, Record<string, unknown>?][] = [
+  ['the request form', appCall],
+  ['a lowercase target and empty calldata', { ...appCall, to: CHECKSUMMED.toLowerCase(), value: '0' }],
+  ['a pinned, expiring delegatecall', { ...appCall, txnNonce: '7', validUntil: '1900000000', operation: '1' }, { txnNonce: null }],
+  ['a batch', { ...appCall, batchSteps: [step, { ...step, data: '0x' }], strictBatch: true }],
+  ['a UserOp', { ...appCall, mode: 'userop', userOpGas, userOpNonce: '0x0' }, { txnNonce: null }],
+  ['an SDK proposal', { to: CHECKSUMMED, value: '0', data: '0xABcd', txnGas: '35000', signatures: '0x', chainId: sepolia.id, txnNonce: '3' }, { txnNonce: '3' }],
+  ['an older client without a chain', { ...call, signatures: '' }],
+  ['the largest numbers', { ...appCall, value: UINT256_MAX, txnNonce: (2n ** 96n - 1n).toString(), validUntil: '0' }],
+  ['blank optional fields', { ...appCall, txnNonce: '', validUntil: '' }, { txnNonce: '' }]
+]
+
+describe('the stored call of a new request', () => {
+  beforeEach(() => {
+    tables.multisig_requests = []
+  })
+
+  it.each(accepted)('accepts %s', async (_, request, extra) => {
+    const res = await propose({ ...request }, extra)
+    expect(res.statusCode).toBe(200)
+    expect(tables.multisig_requests).toHaveLength(1)
+  })
+
+  it.each(malformed)('refuses %s', async (_, change, field) => {
+    const res = await propose(JSON.parse(JSON.stringify({ ...appCall, ...change })))
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message.startsWith(`${field} `)).toBe(true)
+    expect(tables.multisig_requests).toHaveLength(0)
+  })
+
+  it('refuses a missing request', async () => {
+    const res = await propose(undefined)
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message.startsWith('request ')).toBe(true)
+  })
+
+  it('refuses a nonce sent beside the request that is out of range', async () => {
+    const res = await propose(appCall, { txnNonce: (2n ** 96n).toString() })
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message.startsWith('txnNonce ')).toBe(true)
+  })
+})
+
+describe('the stored call of an existing request', () => {
+  it.each(malformed)('cannot be changed to %s', async (_, change, field) => {
+    // JSON cannot send undefined: a field is blanked with null.
+    const request = Object.fromEntries(Object.entries(change).map(([k, v]) => [k, v === undefined ? null : v]))
+    if (field === 'request.txnNonce' && request.txnNonce === null) return
+    const before = structuredClone(stored())
+    const res = await patch(alice.address, { request })
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message.startsWith(`${field} `)).toBe(true)
+    expect(stored()).toEqual(before)
+  })
+
+  it.each([
+    ['only the scheduled nonce', { request: { scheduledNonce: '0' } }],
+    ['a well-formed call', { request: { to: CHECKSUMMED, value: '2', data: '0x00', txnGas: '1' } }],
+    ['UserOp fields', { request: { mode: 'userop', userOpGas, userOpNonce: '0x0' } }]
+  ])('accepts an update of %s', async (_, body) => {
+    expect((await patch(alice.address, body)).statusCode).toBe(200)
+  })
+
+  describe('already stored malformed', () => {
+    beforeEach(() => {
+      Object.assign(stored().request, { value: '0.1', data: undefined, batchSteps: [{ to: TARGET }] })
+    })
+
+    const resent = () => JSON.parse(JSON.stringify(stored().request))
+
+    it('can still be signed', async () => {
+      const res = await patch(alice.address, {
+        request: { ...resent(), signatures: '0xb10bb10b' },
+        signatures: ['0x1234', '0x5678'],
+        ownerSigners: [alice.address, bob.address]
+      })
+      expect(res.statusCode).toBe(200)
+      expect(stored().signatures).toHaveLength(2)
+    })
+
+    it('can still be marked executed', async () => {
+      const res = await patch(alice.address, {
+        request: { ...resent(), executionTxHash: `0x${'e'.repeat(64)}` },
+        isExecuted: true,
+        isSuccessful: false
+      })
+      expect(res.statusCode).toBe(200)
+    })
+
+    it('can still be cancelled', async () => {
+      expect((await patch(alice.address, { isCancelled: true })).statusCode).toBe(200)
+      stored().isCancelled = false
+      const res = await invoke('multisig-requests/[id]/cancel', { method: 'POST', as: alice.address, query: { id: ID } })
+      expect(res.statusCode).toBe(200)
+      expect(stored().isCancelled).toBe(true)
+    })
+
+    it('refuses a change that leaves the call malformed', async () => {
+      const res = await patch(alice.address, { request: { txnGas: '1' } })
+      expect(res.statusCode).toBe(400)
+      expect(res.body.message.startsWith('request.value ')).toBe(true)
+    })
+  })
+})

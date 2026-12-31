@@ -23,6 +23,7 @@ import { notifyNewRequest, notifyReadyToExecute } from '../../../lib/notificatio
 import { notifyNeedsSignature, notifyThresholdReached } from '../../../lib/email/notifier'
 import { trackTransactionCreated } from '../../../lib/channlize/events'
 import { pinnedNonceNumeric } from '../../../lib/api/cascade'
+import { isPinnedNonce, storedCallError } from '../../../lib/api/storedCall'
 
 // Dedicated endpoints for multisig transaction requests:
 //   POST /api/multisig-requests         addMultiSigRequest
@@ -60,14 +61,15 @@ const createHandler = withVerifiedAs(
       return res.status(400).json({ message: 'id must be a UUID' })
     }
 
-    // A pinned nonce is a plain non-negative integer; anything else would
-    // break the numeric queue ordering and the cascade.
-    const pinnedNonce = (doc.request as Record<string, unknown> | undefined)?.txnNonce ?? doc.txnNonce
-    if (pinnedNonce != null && pinnedNonce !== '' && (typeof pinnedNonce !== 'string' || !/^\d+$/.test(pinnedNonce))) {
-      return res.status(400).json({ message: 'txnNonce must be a non-negative integer string' })
+    // The queue column can be filled from beside the request: anything but a
+    // plain integer would break the numeric ordering and the cascade.
+    if (!isPinnedNonce(doc.txnNonce)) {
+      return res.status(400).json({ message: 'txnNonce must be a uint96 as a decimal string' })
     }
+    const callError = storedCallError(doc.request)
+    if (callError != null) return res.status(400).json({ message: callError })
 
-    const args = (doc.request ?? {}) as Record<string, unknown>
+    const args = doc.request as Record<string, unknown>
     if ('chainId' in args && !isServerChainId(args.chainId)) {
       return res.status(400).json({ message: 'request.chainId must be a supported chain id' })
     }

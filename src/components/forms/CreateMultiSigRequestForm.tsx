@@ -127,7 +127,8 @@ const BATCH_OVERHEAD_GAS = 50000
 
 const isAddress = (value: string) => /^0x[a-fA-F0-9]{40}$/.test(value)
 const isUint = (value: string) => /^\d+$/.test(value)
-const isHex = (value: string) => /^0x[a-fA-F0-9]*$/.test(value)
+// Whole bytes: the API refuses calldata with half a byte.
+const isHex = (value: string) => /^0x([a-fA-F0-9]{2})*$/.test(value)
 
 const writeableFunctions = (abi: JsonFragment[] | null) =>
   abi?.filter(

@@ -15,7 +15,8 @@ export type BatchSessionKeyGrant = {
   listed: boolean
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+// Rows stored before the API checked the call can lack any of these fields.
+const same = (a: unknown, b: string) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase()
 
 // The batch a request signs, or null unless its calldata is exactly one
 // canonically encoded multiRequest / multiRequestStrict the wallet CALLs on
