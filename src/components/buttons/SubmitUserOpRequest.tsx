@@ -16,8 +16,8 @@ interface SubmitUserOpRequestProps {
 
 // Mirrors ExecuteRequest for the UserOp path. The hook assembles the
 // PackedUserOperation from the request's persisted userOpJson + signature
-// blob, optionally calls pm_getPaymasterData, refines gas via the bundler,
-// then sends and polls the receipt.
+// blob, checks it is still the op that was signed, then sends it unchanged and
+// polls the receipt.
 const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
   wallet,
   entryPoint,
@@ -27,7 +27,7 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
   requestDetails,
   existingRequestId
 }) => {
-  const { state, send } = useSendUserOp({
+  const { state, send, notice } = useSendUserOp({
     request: requestDetails,
     entryPoint,
     bundlerUrl,
@@ -35,8 +35,7 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
     walletVersion
   })
 
-  const sending = state.status === 'estimating' || state.status === 'sending'
-  const settled = state.status === 'mined' || state.status === 'failed'
+  const idle = state.status === 'idle'
 
   return (
     <div className='flex flex-col gap-2'>
@@ -46,17 +45,24 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
         onClick={() => {
           void send()
         }}
-        disabled={sending || settled}
+        disabled={!idle}
       >
-        {state.status === 'estimating' && 'Estimating gas...'}
+        {state.status === 'estimating' && 'Checking...'}
         {state.status === 'sending' && 'Sending to bundler...'}
         {state.status === 'submitted' && 'Submitted — awaiting receipt'}
         {state.status === 'polling' && 'Submitted — awaiting receipt'}
         {state.status === 'mined' && 'Bundled and mined'}
+        {state.status === 'unconfirmed' && 'Sent — receipt not read'}
         {state.status === 'failed' && 'Send failed — try again'}
         {state.status === 'idle' && 'Send to bundler'}
       </Button>
+      {notice != null && <p className='text-sm text-muted-foreground'>{notice}</p>}
       {state.status === 'failed' && <p className='text-sm text-destructive'>{state.reason}</p>}
+      {state.status === 'unconfirmed' && (
+        <p className='text-sm text-muted-foreground'>
+          {state.reason} <span className='break-all font-mono'>{state.userOpHash}</span>
+        </p>
+      )}
       {state.status === 'mined' && <p className='text-sm text-primary'>Bundled in tx {state.receipt.txHash}</p>}
     </div>
   )

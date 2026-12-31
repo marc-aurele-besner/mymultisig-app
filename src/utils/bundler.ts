@@ -41,7 +41,8 @@ export class BundlerRpcError extends Error {
   }
 }
 
-const rpcCall = async <T>(url: string, method: string, params: unknown[]): Promise<T> => {
+// `nullable` for the lookups that answer null while there is nothing to report.
+const rpcCall = async <T>(url: string, method: string, params: unknown[], { nullable = false } = {}): Promise<T> => {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -56,7 +57,8 @@ const rpcCall = async <T>(url: string, method: string, params: unknown[]): Promi
       body.error.data
     )
   }
-  if (body.result == null) throw new Error(`Bundler ${method} returned no result`)
+  if (body.result === undefined || (body.result === null && !nullable))
+    throw new Error(`Bundler ${method} returned no result`)
   return body.result
 }
 
@@ -75,7 +77,8 @@ export const estimateUserOperationGas = async (
   entryPoint: `0x${string}`
 ): Promise<UserOpGasEstimation> =>
   rpcCall<UserOpGasEstimation>(bundlerUrl, 'eth_estimateUserOperationGas', [
-    { ...userOpToJson(op), signature: '0x' },
+    // With the signature: verification and pre-verification gas depend on it.
+    userOpToJson(op),
     entryPoint
   ])
 
@@ -83,13 +86,13 @@ export const getUserOperationByHash = async (
   bundlerUrl: string,
   hash: `0x${string}`
 ): Promise<UserOpReceiptJson | null> =>
-  rpcCall<UserOpReceiptJson | null>(bundlerUrl, 'eth_getUserOperationByHash', [hash])
+  rpcCall<UserOpReceiptJson | null>(bundlerUrl, 'eth_getUserOperationByHash', [hash], { nullable: true })
 
 export const getUserOperationReceipt = async (
   bundlerUrl: string,
   hash: `0x${string}`
 ): Promise<UserOpReceiptJson | null> =>
-  rpcCall<UserOpReceiptJson | null>(bundlerUrl, 'eth_getUserOperationReceipt', [hash])
+  rpcCall<UserOpReceiptJson | null>(bundlerUrl, 'eth_getUserOperationReceipt', [hash], { nullable: true })
 
 export const waitForUserOperationReceipt = async (
   bundlerUrl: string,
@@ -97,7 +100,7 @@ export const waitForUserOperationReceipt = async (
   { timeout = 120_000, interval = 2_000 }: { timeout?: number; interval?: number } = {}
 ): Promise<UserOpReceiptJson> => {
   const deadline = Date.now() + timeout
-   
+
   while (true) {
     const receipt = await getUserOperationReceipt(bundlerUrl, hash)
     if (receipt != null) return receipt

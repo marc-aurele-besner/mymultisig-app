@@ -1,4 +1,4 @@
-import { encodeAbiParameters, encodeFunctionData, getAddress, toHex, trim, type Hex } from 'viem'
+import { encodeAbiParameters, encodeFunctionData, getAddress, padHex, toHex, type Hex } from 'viem'
 
 import { PackedUserOpJson, UserOpGas } from '../models/MultiSigs'
 import { combineSignatures } from './signatureBlob'
@@ -73,9 +73,8 @@ export const packAccountGasLimits = ({
 }: Pick<UserOpGas, 'verificationGasLimit' | 'callGasLimit'>): `0x${string}` => {
   const verify = BigInt(verificationGasLimit)
   const call = BigInt(callGasLimit)
-  const hi = (verify >> 128n) & 0xffffffffffffffffffffffffffffffffn
-  const lo = verify & 0xffffffffffffffffffffffffffffffffn
-  return ((hi << 128n) | call).toString(16).padStart(64, '0').replace(/^/, '0x') as `0x${string}`
+  const mask = (1n << 128n) - 1n
+  return `0x${(((verify & mask) << 128n) | (call & mask)).toString(16).padStart(64, '0')}`
 }
 
 export const packGasFees = ({
@@ -135,26 +134,30 @@ export const buildPackedUserOp = ({
 const bigintToHex = (value: bigint): `0x${string}` => toHex(value)
 const hexToBigint = (value: string): bigint => BigInt(value || '0x0')
 
+// Byte fields are kept whole: the hash covers every byte, leading zeros included.
 export const userOpToJson = (op: PackedUserOp): PackedUserOpJson => ({
   sender: getAddress(op.sender),
   nonce: bigintToHex(op.nonce),
-  initCode: trim(op.initCode as Hex) ?? '0x',
-  callData: trim(op.callData as Hex) ?? '0x',
-  accountGasLimits: trim(op.accountGasLimits as Hex) ?? ZERO_BYTES32,
+  initCode: op.initCode,
+  callData: op.callData,
+  accountGasLimits: op.accountGasLimits,
   preVerificationGas: bigintToHex(op.preVerificationGas),
-  gasFees: trim(op.gasFees as Hex) ?? ZERO_BYTES32,
-  paymasterAndData: trim(op.paymasterAndData as Hex) ?? '0x',
-  signature: trim(op.signature as Hex) ?? '0x'
+  gasFees: op.gasFees,
+  paymasterAndData: op.paymasterAndData,
+  signature: op.signature
 })
+
+// Ops stored before that lack the leading zeros of their two bytes32 gas words.
+const word = (value: string | undefined): `0x${string}` => padHex((value || ZERO_BYTES32) as Hex, { size: 32 })
 
 export const userOpFromJson = (op: PackedUserOpJson): PackedUserOp => ({
   sender: getAddress(op.sender),
   nonce: hexToBigint(op.nonce),
   initCode: (op.initCode || '0x') as `0x${string}`,
   callData: (op.callData || '0x') as `0x${string}`,
-  accountGasLimits: (op.accountGasLimits || ZERO_BYTES32) as `0x${string}`,
+  accountGasLimits: word(op.accountGasLimits),
   preVerificationGas: hexToBigint(op.preVerificationGas),
-  gasFees: (op.gasFees || ZERO_BYTES32) as `0x${string}`,
+  gasFees: word(op.gasFees),
   paymasterAndData: (op.paymasterAndData || '0x') as `0x${string}`,
   signature: (op.signature || '0x') as `0x${string}`
 })
