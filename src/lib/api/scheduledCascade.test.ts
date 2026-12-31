@@ -406,6 +406,8 @@ describe('recording an execution', () => {
 
   it('hashes the stored call, not one sent with the patch', async () => {
     chain.receipt = { txnNonce: 3n, scheduled: hashAt(rows[1]!.request, 3n) }
+    // A signed request refuses a changed call outright.
+    Object.assign(rows[0]!, { signatures: [], request: { ...rows[0]!.request, signatures: '' } })
     const { json } = await executed('run', { to: OWNER })
     expect(json.cascade.cancelledIds).toEqual(['other'])
   })

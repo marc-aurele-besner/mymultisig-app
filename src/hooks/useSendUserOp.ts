@@ -18,8 +18,7 @@ import {
   packAccountGasLimits,
   packUserOpSignatures,
   unpackAccountGasLimits,
-  userOpFromJson,
-  userOpToJson
+  userOpFromJson
 } from '../utils/userOp'
 import { toast } from 'sonner'
 
@@ -30,6 +29,8 @@ import { toast } from 'sonner'
 //
 // All terminal states (success, failure, error) are persisted to Neon +
 // Zustand so the request detail view can show the latest state on reload.
+// The stored userOpJson is left as the owners signed it: the server refuses to
+// change it on a signed request.
 
 type SendResult =
   | { status: 'idle' }
@@ -123,12 +124,6 @@ const useSendUserOp = ({
       } catch (estimateError) {
         console.warn('Bundler gas estimation failed; sending with the configured defaults', estimateError)
       }
-
-      // Persist the final UserOp payload (sans signature) so a refresh shows
-      // the exact op the bundler saw.
-      persisted({
-        request: { ...request.request, userOpJson: userOpToJson({ ...estimatedOp, signature: '0x' }) }
-      })
 
       setState({ status: 'sending' })
       toast.info('Sending UserOp to the bundler...')

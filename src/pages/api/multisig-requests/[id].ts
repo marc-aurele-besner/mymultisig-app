@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../../../lib/db/neon'
@@ -27,6 +27,12 @@ import {
 } from '../../../lib/api/requestAccess'
 import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../lib/api/signatureCheck'
 import { findOwnExecution } from '../../../lib/api/recordExecution'
+import {
+  changedSignedField,
+  hasStoredSignatures,
+  keepSignedFields,
+  signedFieldMessage
+} from '../../../lib/api/signedFields'
 import { changesStoredCall, storedCallError } from '../../../lib/api/storedCall'
 import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
 import { findWalletRow } from '../../../lib/db/walletRows'
@@ -122,7 +128,14 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   // it appends its own vote.
   const signaturesError = checkSignaturesPatch(existing, patch)
   if (signaturesError != null) return res.status(409).json({ message: signaturesError })
-  const nextRequest = keepSignatureBlob(existing, patch)
+  let nextRequest = keepSignatureBlob(existing, patch)
+  // What the stored signatures cover is fixed until a reset, which is a request
+  // of its own: not even a patch that clears or adds signatures may change it.
+  const signedChange = changedSignedField(existing.request, nextRequest)
+  if (hasStoredSignatures(existing)) {
+    if (signedChange != null) return res.status(409).json({ message: signedFieldMessage(signedChange) })
+    nextRequest = keepSignedFields(existing.request, nextRequest)
+  }
   // Checked only when the call changes, so a row stored before these rules can
   // still be signed, recorded as executed and cancelled.
   const callError = changesStoredCall(existing.request, nextRequest) ? storedCallError(nextRequest) : null
@@ -144,7 +157,13 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   // The caller is the user behind an added signature or the execution.
   const callerUserId = execFlipped || signatureAdded ? await ensureUserId(callerAddress) : null
 
-  await db
+  // An edit of those fields is only written if the row is still unsigned: a
+  // signature may have been stored since it was read.
+  const stillUnsigned =
+    signedChange == null
+      ? undefined
+      : sql`${multisigRequests.signatures} = '[]'::jsonb and coalesce(${multisigRequests.request}->>'signatures', '') in ('', '0x')`
+  const written = await db
     .update(multisigRequests)
     .set({
       request: nextRequest,
@@ -157,7 +176,11 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
       isCancelled: nextCancelled,
       ...(execFlipped && callerUserId != null ? { executedByUserId: callerUserId } : {})
     })
-    .where(eq(multisigRequests.id, id))
+    .where(and(eq(multisigRequests.id, id), stillUnsigned))
+    .returning({ id: multisigRequests.id })
+  if (written.length === 0) {
+    return res.status(409).json({ message: 'The request changed while it was being saved. Reload it and try again.' })
+  }
 
   if (signaturesReset) await clearRequestSignatures(id)
   else if (signatureAdded && callerUserId != null) await recordRequestSignature(id, callerUserId)
