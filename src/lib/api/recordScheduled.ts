@@ -25,7 +25,7 @@ import { multisigRequests } from '../db/schema'
 import { CLOCK_TOLERANCE_MS, recordedElsewhere } from './recordExecution'
 import { requestChainId } from './requestAccess'
 import type { BatchResult, MultiSigExecTransactionArgs } from '../../models/MultiSigs'
-import { signedBatchMode } from '../../utils/batchSessionKeyGrant'
+import { signedBatchCalls, signedBatchMode } from '../../utils/batchSessionKeyGrant'
 import { readSchedules } from '../../utils/queueSchedules'
 import { SCHEDULE_EXECUTED_SENTINEL, signaturesApprove, type FoundSchedule } from '../../utils/scheduleLookup'
 
@@ -179,10 +179,12 @@ const record = async (row: Row, execution: Execution): Promise<Row | null> => {
   // As the request page records it: an atomic batch logs no steps, and ran
   // them all or nothing.
   const request = argsOf(row)
-  const atomic = signedBatchMode({ multiSigAddress: row.multiSigAddress as Address, request }) === 'atomic'
+  const signed = { multiSigAddress: row.multiSigAddress as Address, request }
   const batchResults =
     execution.batchResults ??
-    (atomic ? request.batchSteps?.map(() => ({ success: true, returnData: '0x' as const })) : undefined)
+    (signedBatchMode(signed) === 'atomic'
+      ? signedBatchCalls(signed)?.map(() => ({ success: true, returnData: '0x' as const }))
+      : undefined)
   const result = { executionTxHash: execution.txHash, ...(batchResults != null ? { batchResults } : {}) }
   const dateExecuted = new Date(Number(execution.time) * 1000).toISOString()
   // Only a row still open is written, so recording twice does nothing.

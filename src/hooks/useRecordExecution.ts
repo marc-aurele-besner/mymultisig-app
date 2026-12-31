@@ -10,7 +10,7 @@ import { useNotificationWarning } from './notifications'
 import useMultiSigs from '../states/multiSigs'
 import { patchMultiSigRequest } from '../utils'
 import { applyAdminActionToMultiSig } from '../utils/adminActions'
-import { signedBatchMode } from '../utils/batchSessionKeyGrant'
+import { signedBatchCalls, signedBatchMode } from '../utils/batchSessionKeyGrant'
 import persistMultiSigWalletPatch from '../utils/persistWallet'
 
 // Every outcome event any wallet generation can emit: the Extended ABI is a
@@ -85,20 +85,17 @@ const useRecordExecution = (
   }
 
   // Success handler for TransactionExecuted.
-  // Best-effort batches also emit MultiRequestExecuted, whose handler owns the
+  // A best-effort batch also logs MultiRequestExecuted, whose handler owns the
   // status write (it carries the per-step results); writing here too could
-  // race it and drop batchResults. Strict batches revert as a whole instead
-  // of emitting MultiRequestExecuted, so reaching this event at all means
-  // every step succeeded.
-  const handleExecutedEvent = () => {
-    const steps = existingRequest.request.batchSteps
-    // An older row may hold something else than a list here.
-    if (Array.isArray(steps) && steps.length > 0) {
-      if (signedBatchMode(existingRequest) === 'atomic')
-        markExecuted(true, { batchResults: steps.map(() => ({ success: true, returnData: '0x' })) })
-      return
-    }
-    markExecuted(true)
+  // race it and drop batchResults. Strict batches revert as a whole instead,
+  // so reaching this event at all means every signed step succeeded.
+  const handleExecutedEvent = (hasBatchEvent: boolean) => {
+    if (hasBatchEvent) return
+    const calls = signedBatchMode(existingRequest) === 'atomic' ? signedBatchCalls(existingRequest) : null
+    markExecuted(
+      true,
+      calls != null ? { batchResults: calls.map(() => ({ success: true, returnData: '0x' })) } : undefined
+    )
   }
 
   // Outcome events come from this transaction's own receipt. Polling seven
@@ -120,7 +117,7 @@ const useRecordExecution = (
       switch (eventName) {
         case 'TransactionExecuted':
           console.log(eventName, eventArgs.sender, eventArgs.to, eventArgs.value, eventArgs.txnNonce)
-          handleExecutedEvent()
+          handleExecutedEvent(events.some((event) => event.eventName === 'MultiRequestExecuted'))
           break
         // MyMultiSig >= 0.1.x emits TxFailure (with the raw revert payload);
         // older deployments emit TransactionFailed.
@@ -132,7 +129,6 @@ const useRecordExecution = (
         // Batch requests: capture the per-call outcome arrays so the request
         // detail view can show which legs failed.
         case 'MultiRequestExecuted': {
-          if (!Array.isArray(existingRequest.request.batchSteps)) break
           const successes: boolean[] = eventArgs.successes ?? []
           const returnData: string[] = eventArgs.returnData ?? []
           console.log('MultiRequestExecuted', eventArgs.txNonce, successes)

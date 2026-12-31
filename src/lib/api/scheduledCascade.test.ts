@@ -836,6 +836,14 @@ describe('a schedule executed outside the request page', () => {
     expect(rows[0]!.request.batchResults).toEqual(results(true, true))
   })
 
+  it('records one result per signed step, whatever the stored list holds', async () => {
+    await signedBatch('multiRequestStrict')
+    rows[0]!.request.batchSteps = [steps[0]!]
+    run()
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
   it('does not take the stored flag for the steps of a best-effort batch', async () => {
     await signedBatch('multiRequest', true)
     run()
