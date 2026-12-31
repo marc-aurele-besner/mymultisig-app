@@ -100,7 +100,17 @@ class MiniElement extends MiniNode {
 
 export const installMiniDom = () => {
   const document: any = new MiniNode(9, '#document', null)
-  document.createElement = (tag: string) => new MiniElement(tag, document)
+  document.createElement = (tag: string) => {
+    const element = new MiniElement(tag, document)
+    // As in a browser: a textarea's default is its content, and React sets its
+    // value from that once, on mount.
+    if (tag === 'textarea')
+      Object.defineProperty(element, 'defaultValue', {
+        get: () => element.textContent,
+        set: (value: string) => void (element.textContent = value)
+      })
+    return element
+  }
   document.createElementNS = (ns: string, tag: string) => new MiniElement(tag, document, ns)
   document.createTextNode = (text: string) => new MiniText(text, document)
   document.createComment = (text: string) => new MiniText(text, document, 8)

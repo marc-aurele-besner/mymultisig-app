@@ -1,5 +1,6 @@
 // Run with `bun test src/components/`. The card approves the operation the page
 // shows: it is mounted for real over a mocked chain (see test/mockChain).
+import { act, useState } from 'react'
 import { decodeFunctionData, encodeFunctionData, encodeFunctionResult, keccak256, toFunctionSelector } from 'viem'
 import type { Abi, AbiFunction, Hex } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
@@ -41,6 +42,7 @@ const makeRequest = ({
   stored = shown,
   sender,
   userOpJson,
+  userOpHash = USER_OP_HASH,
   signingHash = SIGNING_HASH,
   signers = []
 }: {
@@ -49,6 +51,7 @@ const makeRequest = ({
   sender?: `0x${string}`
   // null: the row holds no op.
   userOpJson?: null
+  userOpHash?: `0x${string}`
   signingHash?: `0x${string}`
   signers?: `0x${string}`[]
 } = {}): MultiSigTransactionRequest => ({
@@ -59,7 +62,7 @@ const makeRequest = ({
     txnGas: '50000',
     signatures: '',
     mode: 'userop',
-    userOpHash: USER_OP_HASH,
+    userOpHash,
     userOpSigningHash: signingHash,
     bundlerUrl: 'http://bundler.invalid',
     ...(userOpJson === null ? {} : { userOpJson: userOpToJson(packedOp(stored, sender)) })
@@ -161,6 +164,12 @@ const textareas = (node: any): string[] => {
   return [...own, ...node.childNodes.flatMap(textareas)]
 }
 
+// What the DOM holds, which is what the page shows.
+const shownValues = (node: any): string[] => [
+  ...(node.nodeName === 'TEXTAREA' ? [String(node.value)] : []),
+  ...node.childNodes.flatMap(shownValues)
+]
+
 const APPROVE = 'Approve UserOp on-chain'
 const REVOKE = 'Revoke my UserOp approval'
 const SEND = 'Send to bundler'
@@ -207,6 +216,17 @@ describe('a UserOp request whose op is not the call shown', () => {
     expect(page.text()).not.toContain('2 / 2')
   })
 
+  it('offers no approval and no send for a stored UserOp hash of something else', async () => {
+    approvals[SIGNING_HASH] = [ELSEWHERE]
+    const page = await open(makeRequest({ userOpHash: STORED_OTHER, signers: [OWNER] }))
+    expectNothingToApproveOrSend(page)
+    expect(page.has('Sign UserOp')).toBe(false)
+    expect(page.text()).toContain('stored UserOp hash differs')
+    expect(page.text()).toContain(STORED_OTHER)
+    expect(page.text()).not.toContain('Stored signing hash')
+    expect(page.text()).not.toContain('2 / 2')
+  })
+
   it.each([
     ['there is no userOpJson', { userOpJson: null }],
     ['the sender is another account', { sender: ELSEWHERE }],
@@ -229,11 +249,32 @@ describe('a UserOp request whose op is not the call shown', () => {
   it.each([
     ['the sender is another account', { sender: ELSEWHERE }],
     ['the stored hash differs', { signingHash: STORED_OTHER }],
+    ['the stored UserOp hash differs', { userOpHash: STORED_OTHER }],
     ['there is no userOpJson', { userOpJson: null }]
   ])('claims no grant when %s, and shows raw calldata', async (_, change) => {
     const page = await open(makeRequest({ shown: grantCall, ...change }))
     expect(page.text()).not.toContain('Session-key grant')
     expect(page.areas()).toContain(grantData)
+  })
+})
+
+describe('when the request changes while the card is mounted', () => {
+  it('shows the data of the new one', async () => {
+    let change: (request: MultiSigTransactionRequest) => void = () => {}
+    const Card = () => {
+      const [request, setRequest] = useState(() => makeRequest({ shown: { ...SHOWN, data: '0x1234' } }))
+      change = setRequest
+      return <UserOpRequestCard request={request} threshold={2} onDelete={() => {}} onReset={() => {}} />
+    }
+    const page = await mount(() => <Card />)
+    unmount = page.unmount
+    await settle(300)
+    expect(shownValues(page.container)).toContain('0x1234')
+
+    await act(async () => change(makeRequest({ shown: { ...SHOWN, data: '0x5678' } })))
+    await settle(300)
+    expect(shownValues(page.container)).toContain('0x5678')
+    expect(shownValues(page.container)).not.toContain('0x1234')
   })
 })
 
@@ -252,6 +293,7 @@ describe('an approval already given', () => {
   it.each([
     ['for the derived hash', SIGNING_HASH, {}],
     ['for a stored hash that differs', STORED_OTHER, { signingHash: STORED_OTHER }],
+    ['while the stored UserOp hash differs', SIGNING_HASH, { userOpHash: STORED_OTHER }],
     ['while the hash cannot be derived', SIGNING_HASH, { userOpJson: null }]
   ])('can be withdrawn %s', async (_, hash, change) => {
     approvals[hash] = [OWNER]

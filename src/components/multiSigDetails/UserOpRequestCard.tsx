@@ -42,7 +42,8 @@ interface UserOpRequestCardProps {
 // personal_sign votes, on-chain approveHash(userOpSigningHash), and the
 // bundler-submit flow. The page approves the operation it shows: only a hash
 // derived on chain from a stored op that is that call can be approved, counted
-// or sent. The stored hash is compared with it, and otherwise only withdrawn.
+// or sent. The stored hashes are compared with the derived ones; a stored hash
+// that differs can only be withdrawn.
 const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
   request,
   threshold,
@@ -64,8 +65,11 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
   const stored = readStoredUserOp(request)
   const digest = useUserOpDigest(request.multiSigAddress, entryPoint, stored.status === 'ok' ? stored.op : undefined)
   const storedHash = request.request.userOpSigningHash
-  const hashDiffers =
-    storedHash != null && digest.signingHash != null && storedHash.toLowerCase() !== digest.signingHash.toLowerCase()
+  const differs = (kept: string | undefined, derived: string | undefined) =>
+    kept != null && derived != null && kept.toLowerCase() !== derived.toLowerCase()
+  const opHashDiffers = differs(request.request.userOpHash, digest.userOpHash)
+  const signingHashDiffers = differs(storedHash, digest.signingHash)
+  const hashDiffers = opHashDiffers || signingHashDiffers
   const verifiedHash = hashDiffers ? undefined : digest.signingHash
   const mismatch = hashDiffers || (stored.status !== 'ok' && stored.status !== 'missing')
   const derivedApprovals = useUserOpApprovalState(request.multiSigAddress, digest.signingHash)
@@ -141,7 +145,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
         call: 'The stored UserOp does not make the call shown here (target, value and data).',
         unreadable: 'The stored UserOp cannot be read.',
         missing: '',
-        ok: 'The stored signing hash differs from the hash of this UserOp.'
+        ok: `The stored ${opHashDiffers ? 'UserOp' : 'signing'} hash differs from the hash of this UserOp.`
       }[stored.status] + ' It cannot be signed, approved or sent. Cancel or delete it and build a new one.'
     : stored.status === 'missing'
       ? 'This request stores no UserOp, so there is nothing to approve on-chain or send.' +
@@ -179,7 +183,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
             <span className='px-2 pt-2 text-xl font-bold text-foreground'>Data</span>
             <Textarea
               readOnly
-              defaultValue={isMissing(request.request.data) ? 'Missing' : request.request.data}
+              value={isMissing(request.request.data) ? 'Missing' : request.request.data}
               className='min-h-[80px] flex-1'
             />
           </div>
@@ -208,8 +212,9 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
         {digest.userOpHash != null
           ? hashRow('UserOp hash', digest.userOpHash)
           : hashRow('Stored UserOp hash', request.request.userOpHash)}
+        {opHashDiffers && hashRow('Stored UserOp hash', request.request.userOpHash)}
         {hashRow('UserOp signing hash', digest.signingHash)}
-        {(digest.signingHash == null || hashDiffers) && hashRow('Stored signing hash', storedHash)}
+        {(digest.signingHash == null || signingHashDiffers) && hashRow('Stored signing hash', storedHash)}
         {row(
           'Approvals / Threshold',
           verifiedHash != null
