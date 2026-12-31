@@ -311,9 +311,9 @@ const walletRow = (chainId: number, owners: string[]): Row => ({
   createdAt: null
 })
 
-type Call = { method: string; as?: string; body?: unknown; query?: Record<string, string> }
+type Call = { method: string; as?: string; key?: string; body?: unknown; query?: Record<string, string> }
 
-const invoke = async (route: string, { method, as, body, query = {} }: Call) => {
+const invoke = async (route: string, { method, as, key, body, query = {} }: Call) => {
   const { default: handler } = await import(`../../pages/api/${route}`)
   const res = {
     statusCode: 0,
@@ -330,7 +330,8 @@ const invoke = async (route: string, { method, as, body, query = {} }: Call) => 
       return this
     }
   }
-  const req = { method, body, query, headers: {}, signedInAs: as && lower(as) }
+  const headers = key ? { authorization: `Bearer ${key}` } : {}
+  const req = { method, body, query, headers, signedInAs: as && lower(as) }
   await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
   return res
 }
@@ -1374,5 +1375,91 @@ describe('an owners-only policy saved for some chain of the address', () => {
   it('refuses nothing when no saved row has it on', async () => {
     tables.multisig_wallets = [saved(mainnet.id, false)]
     expect((await propose(mallory.address, polygon.id)).statusCode).toBe(200)
+  })
+})
+
+describe('raw signatures in the answers of the request routes', () => {
+  const ARRAY = `0x${'11'.repeat(65)}`
+  const BLOB = `0x${'22'.repeat(65)}`
+  const USER_OP = `0x${'33'.repeat(65)}`
+  const userOpJson = {
+    sender: WALLET,
+    nonce: '0x0',
+    initCode: '0x',
+    callData: '0x',
+    accountGasLimits: `0x${'0'.repeat(64)}`,
+    preVerificationGas: '0x0',
+    gasFees: `0x${'0'.repeat(64)}`,
+    paymasterAndData: '0x',
+    signature: USER_OP
+  }
+  const apiKey = (...scopes: string[]) => {
+    const token = `mms_${'k'.repeat(32)}`
+    tables.agent_api_keys = [
+      { id: 'key', ownerAddress: lower(alice.address), scopes, walletAddresses: [], revokedAt: null, expiresAt: null }
+    ]
+    return token
+  }
+  beforeEach(() => {
+    const row = storedRequest({ chainId: sepolia.id, signatures: [ARRAY] })
+    Object.assign(row.request, { signatures: BLOB, userOpJson })
+    tables.multisig_requests = [row]
+  })
+  afterEach(() => {
+    delete tables.agent_api_keys
+  })
+
+  const act = (action: string, caller: { as?: string; key?: string }) =>
+    invoke(`multisig-requests/[id]/${action}`, { method: 'POST', query: { id: ID }, ...caller })
+  const update = (caller: { as?: string; key?: string }) =>
+    invoke('multisig-requests/[id]', { method: 'PATCH', body: { isConfirmed: true }, query: { id: ID }, ...caller })
+  const writes: [string, string, (caller: { as?: string; key?: string }) => ReturnType<typeof update>][] = [
+    ['PATCH', 'sign', update],
+    ['cancel', 'manage', (caller) => act('cancel', caller)],
+    ['a repeated cancel', 'manage', (caller) => ((stored().isCancelled = true), act('cancel', caller))],
+    ['reset', 'manage', (caller) => act('reset', caller)]
+  ]
+  const exposes = (res: { body: unknown }) => [ARRAY, BLOB, USER_OP].some((s) => JSON.stringify(res.body).includes(s))
+
+  it.each(writes)('are left out of %s for a key without read', async (_, scope, write) => {
+    const res = await write({ key: apiKey(scope) })
+    expect(res.statusCode).toBe(200)
+    expect(exposes(res)).toBe(false)
+    expect(res.body.content.signatures).toEqual([])
+    expect(res.body.content.request.userOpJson).toEqual({ ...userOpJson, signature: '0x' })
+    expect(res.body.content.signaturesRedacted).toBe(true)
+  })
+
+  it.each(writes)('come with %s for a key that has read', async (_, scope, write) => {
+    const res = await write({ key: apiKey(scope, 'read') })
+    expect(res.body.content.signaturesRedacted).toBeUndefined()
+    expect(res.body.content.request.userOpJson).toEqual(userOpJson)
+  })
+
+  it.each(writes)('come with %s for a session', async (_, __, write) => {
+    const res = await write({ as: alice.address })
+    expect(res.body.content.signaturesRedacted).toBeUndefined()
+    expect(res.body.content.request.userOpJson).toEqual(userOpJson)
+  })
+
+  it('leave the stored ones in place', async () => {
+    await update({ key: apiKey('sign') })
+    expect(stored().signatures).toEqual([ARRAY])
+    expect(stored().request.userOpJson).toEqual(userOpJson)
+  })
+
+  it('are not in the answers that carry no request', async () => {
+    const key = apiKey('manage')
+    stored().isCancelled = true
+    expect(exposes(await act('cascade', { key }))).toBe(false)
+    expect(exposes(await invoke('multisig-requests/[id]', { method: 'DELETE', key, query: { id: ID } }))).toBe(false)
+  })
+
+  it('include the UserOp signature on reads by anyone else', async () => {
+    for (const res of [await read(), await read(mallory.address), await list(mallory.address)]) {
+      expect(exposes(res)).toBe(false)
+      expect(res.body.content[0].request.userOpJson.signature).toBe('0x')
+    }
+    expect((await read(alice.address)).body.content[0].request.userOpJson.signature).toBe(USER_OP)
   })
 })

@@ -8,6 +8,7 @@ import { cascadeInvalidate, requestWithoutBlob, type CascadeResult } from '../..
 import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../../lib/api/signatureCheck'
 import { parseIdParam, withVerifiedAsOwner } from '../../../../lib/api/middleware'
 import { cascadeScope } from '../../../../lib/api/requestAccess'
+import { withWriterAccess } from '../../../../lib/api/signatureAccess'
 import { findWalletRow } from '../../../../lib/db/walletRows'
 import { trackTransactionReset } from '../../../../lib/channlize/events'
 import { clearRequestSignatures } from '../../../../lib/db/users'
@@ -66,7 +67,7 @@ const resetHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, address
   const updated = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   return res.status(200).json({
     message: 'Data updated',
-    content: rowToMultiSigRequest(updated[0]),
+    content: withWriterAccess(rowToMultiSigRequest(updated[0]), access),
     cascade
   })
 }, { apiKeyScope: 'manage' })

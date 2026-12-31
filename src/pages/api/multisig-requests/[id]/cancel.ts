@@ -7,6 +7,7 @@ import { rowToMultiSigRequest } from '../../../../lib/db/mappers'
 import { cascadeInvalidate } from '../../../../lib/api/cascade'
 import { parseBody, parseIdParam, withVerifiedAsOwner } from '../../../../lib/api/middleware'
 import { cascadeScope } from '../../../../lib/api/requestAccess'
+import { withWriterAccess } from '../../../../lib/api/signatureAccess'
 import { findWalletRow } from '../../../../lib/db/walletRows'
 import { trackTransactionCancelled } from '../../../../lib/channlize/events'
 
@@ -33,7 +34,7 @@ const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, address
   if (existing.isCancelled) {
     return res.status(200).json({
       message: 'Request already cancelled',
-      content: rowToMultiSigRequest(existing),
+      content: withWriterAccess(rowToMultiSigRequest(existing), access),
       cascade: { cancelledIds: [] }
     })
   }
@@ -78,7 +79,7 @@ const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, address
   const updated = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   return res.status(200).json({
     message: 'Request cancelled',
-    content: rowToMultiSigRequest(updated[0]),
+    content: withWriterAccess(rowToMultiSigRequest(updated[0]), access),
     cascade
   })
 }, { apiKeyScope: 'manage' })
