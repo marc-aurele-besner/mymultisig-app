@@ -705,3 +705,44 @@ describe('signatures the server found out of date', () => {
     page.close()
   })
 })
+
+describe('the batch mode', () => {
+  const KEEPS_GOING = 'a failed step does not revert the others'
+  const ALL_OR_NOTHING = 'a failed step reverts every step'
+  const batch = (functionName: 'multiRequest' | 'multiRequestStrict', strictBatch?: boolean) => ({
+    to: WALLET,
+    value: '0',
+    data: encodeFunctionData({ abi, functionName, args: [[owner.address], [0n], ['0x'], [200000n]] }),
+    batchSteps: [{ to: owner.address, value: '0', data: '0x' as const, txnGas: '200000' }],
+    strictBatch
+  })
+  const stepsOf = async (args: Parameters<typeof makeRequest>[0]) => {
+    const page = await open(fresh(), makeRequest(args))
+    await until(() => page.text().includes('Batch steps'), 'the steps', page.text)
+    const text = page.text()
+    page.close()
+    return text
+  }
+
+  // The stored flag is not signed: each case stores the opposite of the calldata.
+  it('is atomic for a signed multiRequestStrict', async () => {
+    const text = await stepsOf(batch('multiRequestStrict'))
+    expect(text).toContain(ALL_OR_NOTHING)
+    expect(text).toContain('Batch modeAtomic')
+    expect(text).not.toContain(KEEPS_GOING)
+  })
+
+  it('keeps going for a signed multiRequest', async () => {
+    const text = await stepsOf(batch('multiRequest', true))
+    expect(text).toContain(KEEPS_GOING)
+    expect(text).not.toContain('Batch mode')
+    expect(text).not.toContain(ALL_OR_NOTHING)
+  })
+
+  it('is not claimed when the calldata is not a batch', async () => {
+    const text = await stepsOf({ ...batch('multiRequest', true), data: '0x' })
+    expect(text).not.toContain('Batch mode')
+    expect(text).not.toContain(KEEPS_GOING)
+    expect(text).not.toContain(ALL_OR_NOTHING)
+  })
+})

@@ -17,10 +17,10 @@ export type BatchSessionKeyGrant = {
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-// The calls a batch request signs, or null unless its calldata is exactly one
+// The batch a request signs, or null unless its calldata is exactly one
 // canonically encoded multiRequest / multiRequestStrict the wallet CALLs on
 // itself.
-const signedCalls = (wallet: string, call: { to: string; data: string; operation?: string }) => {
+const signedBatch = (wallet: string, call: { to: string; data: string; operation?: string }) => {
   if (!same(call.to, wallet)) return null
   if (call.operation != null && call.operation !== '' && call.operation !== '0') return null
   try {
@@ -31,10 +31,24 @@ const signedCalls = (wallet: string, call: { to: string; data: string; operation
     if (encodeFunctionData({ abi, functionName, args }).toLowerCase() !== data) return null
     const [to, values, datas, gas] = args as [`0x${string}`[], bigint[], `0x${string}`[], bigint[]]
     if ([values, datas, gas].some((list) => list.length !== to.length)) return null
-    return to.map((target, i) => ({ to: target, value: values[i]!.toString(), data: datas[i]! }))
+    return {
+      atomic: functionName === 'multiRequestStrict',
+      calls: to.map((target, i) => ({ to: target, value: values[i]!.toString(), data: datas[i]! }))
+    }
   } catch {
     return null
   }
+}
+
+// Whether the signed batch is all-or-nothing (multiRequestStrict) or carries on
+// past a failed step (multiRequest); null when the calldata is neither. The
+// stored strictBatch flag is not signed, so it is not read here.
+export const signedBatchMode = ({
+  multiSigAddress,
+  request
+}: Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'request'>): 'atomic' | 'best-effort' | null => {
+  const batch = signedBatch(multiSigAddress, request)
+  return batch == null ? null : batch.atomic ? 'atomic' : 'best-effort'
 }
 
 // The grants among the steps of a batch request. They are read from the signed
@@ -43,7 +57,7 @@ export const decodeBatchSessionKeyGrants = ({
   multiSigAddress,
   request
 }: Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'request'>): BatchSessionKeyGrant[] =>
-  (signedCalls(multiSigAddress, request) ?? []).flatMap((call, index) => {
+  (signedBatch(multiSigAddress, request)?.calls ?? []).flatMap((call, index) => {
     const grant = decodeSessionKeyGrant(call)
     if (grant == null) return []
     const step = request.batchSteps?.[index]
