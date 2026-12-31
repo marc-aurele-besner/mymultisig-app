@@ -874,6 +874,36 @@ describe('the stored call of a new request', () => {
     expect(tables.multisig_requests).toHaveLength(0)
   })
 
+  it('is stored open, whatever execution state the body claims', async () => {
+    const res = await propose(
+      { ...appCall, executionTxHash: `0x${'e'.repeat(64)}`, batchResults: [], scheduledNonce: '0', userOpReceipt: {} },
+      {
+        dateExecuted: '2026-01-01T00:00:00.000Z',
+        isActive: false,
+        isExecuted: true,
+        isCancelled: true,
+        isConfirmed: true,
+        isSuccessful: true,
+        dateCancelled: '2026-01-01T00:00:00.000Z',
+        cancelledBy: 'cascade',
+        executedByUserId: ID
+      }
+    )
+    expect(res.statusCode).toBe(200)
+    expect(stored()).toMatchObject({
+      dateExecuted: '',
+      isActive: true,
+      isExecuted: false,
+      isCancelled: false,
+      isConfirmed: false,
+      isSuccessful: false,
+      dateCancelled: '',
+      cancelledBy: ''
+    })
+    expect(stored().executedByUserId).toBeUndefined()
+    expect(stored().request).toEqual(appCall)
+  })
+
   it('refuses a missing request', async () => {
     const res = await propose(undefined)
     expect(res.statusCode).toBe(400)

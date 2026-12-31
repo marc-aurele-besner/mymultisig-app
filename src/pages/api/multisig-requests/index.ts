@@ -77,6 +77,7 @@ const createHandler = withVerifiedAs(
     // Only recording an execution adds these.
     delete args.executionTxHash
     delete args.batchResults
+    delete args.userOpReceipt
     // Nor is it scheduled yet. An owner records that with PATCH.
     delete args.scheduledNonce
 
@@ -102,6 +103,18 @@ const createHandler = withVerifiedAs(
     }
 
     const submitterUserId = await ensureUserId(callerAddress)
+    // A new request is open: whatever the body says, only the endpoints that
+    // execute or cancel a request change these.
+    const initialState = {
+      dateExecuted: '',
+      isActive: true,
+      isExecuted: false,
+      isCancelled: false,
+      isConfirmed: false,
+      isSuccessful: false,
+      dateCancelled: '',
+      cancelledBy: ''
+    }
     const inserted = await db
       .insert(multisigRequests)
       .values({
@@ -119,12 +132,7 @@ const createHandler = withVerifiedAs(
         signatures: (doc.signatures as string[]) ?? [],
         ownerSigners: (doc.ownerSigners as string[]) ?? [],
         dateSubmitted: String(doc.dateSubmitted),
-        dateExecuted: (doc.dateExecuted as string) ?? '',
-        isActive: (doc.isActive as boolean) ?? true,
-        isExecuted: (doc.isExecuted as boolean) ?? false,
-        isCancelled: (doc.isCancelled as boolean) ?? false,
-        isConfirmed: (doc.isConfirmed as boolean) ?? false,
-        isSuccessful: (doc.isSuccessful as boolean) ?? false,
+        ...initialState,
         // Pin the queue column when the request was built against an explicit
         // txnNonce (Extended wallets). Empty/undefined becomes NULL — unpinned
         // requests whose effective nonce resolves to the wallet's current
@@ -135,8 +143,6 @@ const createHandler = withVerifiedAs(
           if (typeof doc.txnNonce === 'string' && doc.txnNonce !== '') return doc.txnNonce
           return null
         })(),
-        dateCancelled: '',
-        cancelledBy: '',
         submitterUserId
       })
       .returning({ id: multisigRequests.id })
@@ -172,15 +178,8 @@ const createHandler = withVerifiedAs(
         signatures: (doc.signatures as string[]) ?? [],
         ownerSigners: (doc.ownerSigners as string[]) ?? [],
         dateSubmitted: String(doc.dateSubmitted),
-        dateExecuted: (doc.dateExecuted as string) ?? '',
-        isActive: (doc.isActive as boolean) ?? true,
-        isExecuted: (doc.isExecuted as boolean) ?? false,
-        isCancelled: (doc.isCancelled as boolean) ?? false,
-        isConfirmed: (doc.isConfirmed as boolean) ?? false,
-        isSuccessful: (doc.isSuccessful as boolean) ?? false,
+        ...initialState,
         txnNonce: ((doc.request as Record<string, unknown> | undefined)?.txnNonce as string | null) ?? null,
-        dateCancelled: '',
-        cancelledBy: '',
         createdAt: null
       } as any)
       const chatInput = {
