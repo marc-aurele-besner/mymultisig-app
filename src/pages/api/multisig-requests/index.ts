@@ -17,7 +17,7 @@ import {
 import { isServerChainId } from '../../../lib/chain/rpc'
 import { checkSignatures, type CheckedRow } from '../../../lib/api/signatureCheck'
 import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
-import { findWalletRow } from '../../../lib/db/walletRows'
+import { findWalletRow, findWalletRows } from '../../../lib/db/walletRows'
 import { explorerUrlForChain } from '../../../lib/notifications/chains'
 import { notifyNewRequest, notifyReadyToExecute } from '../../../lib/notifications/dispatcher'
 import { notifyNeedsSignature, notifyThresholdReached } from '../../../lib/email/notifier'
@@ -88,11 +88,11 @@ const createHandler = withVerifiedAs(
     delete args.scheduledNonce
 
     const walletRow = await findWalletRow(String(doc.multiSigAddress), chainId)
-    // Naming a chain where the wallet was never saved does not lift an
-    // owners-only policy saved for the address.
-    const policyRow =
-      walletRow ?? (chainId == null ? undefined : await findWalletRow(String(doc.multiSigAddress), null))
-    if (policyRow?.allowOnlyOwnerRequest) {
+    // A row saved for the request's chain decides the owners-only policy. Without
+    // one, or when no chain is named, any row saved for the address turns it on.
+    const policyRows =
+      chainId != null && walletRow != null ? [walletRow] : await findWalletRows(String(doc.multiSigAddress))
+    if (policyRows.some((row) => row.allowOnlyOwnerRequest)) {
       const { verdict } = await resolveRequestAccess(
         {
           multiSigAddress: String(doc.multiSigAddress),
