@@ -6,8 +6,8 @@ import useMultiSigs from '../states/multiSigs'
 import { listMultiSigRequests } from '../utils'
 import useOnSiweSession from './useOnSiweSession'
 import useQueueSchedules, { useReloadOnSchedule } from './useQueueSchedules'
-import { scheduleLabel } from '../utils/scheduleLabel'
-import { SCHEDULE_EXECUTED_SENTINEL, type FoundSchedule } from '../utils/scheduleLookup'
+import { isScheduleReady, scheduleLabel } from '../utils/scheduleLabel'
+import type { FoundSchedule } from '../utils/scheduleLookup'
 import { isOutdated, signatureCheckOf, signatureCount } from '../utils/requestSignatures'
 
 // What a live request needs from the connected account.
@@ -68,8 +68,7 @@ export const classifyRequest = (
   const me = account.toLowerCase()
   // A confirmed schedule spent the signatures. An unconfirmed one may be an
   // identical request's, so this one keeps its own place.
-  if (schedule?.confirmed)
-    return schedule.readyAt !== SCHEDULE_EXECUTED_SENTINEL && schedule.readyAt <= now ? 'execute' : 'scheduled'
+  if (schedule?.confirmed) return isScheduleReady(schedule, now) ? 'execute' : 'scheduled'
   if (isOutdated(signatureCheckOf(request))) return 'outdated'
   if (signatureCount(request) >= wallet.threshold) return 'execute'
   // Wallets deployed before 0.5.0 may have no stored owner list; the user
