@@ -1,8 +1,7 @@
 import React, { useState } from 'react'
-import { useAccount, useChainId, usePublicClient, useSignMessage } from 'wagmi'
+import { useAccount, useChainId, useChains, useSignMessage } from 'wagmi'
 import { Button } from '@/components/ui/button'
 
-import useMultiSigs from '../../states/multiSigs'
 import { loadSignatures } from '../../utils/loadSignatures'
 import { announceSession, ensureSiweSession } from '../../utils/siwe'
 
@@ -13,7 +12,6 @@ interface SignaturesLockedNoticeProps {
   // The server could not check ownership on chain: signing in again would not help.
   unverified?: boolean
   requestId: string
-  multiSigAddress: `0x${string}`
 }
 
 // Shown in place of the sign / execute actions when the request was loaded
@@ -23,13 +21,12 @@ interface SignaturesLockedNoticeProps {
 const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({
   isOwner,
   unverified,
-  requestId,
-  multiSigAddress
+  requestId
 }) => {
   const { address } = useAccount()
   const chainId = useChainId()
   const { signMessageAsync } = useSignMessage()
-  const client = usePublicClient()
+  const chains = useChains()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -59,19 +56,13 @@ const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({
   }
 
   const load = async () => {
-    if (address == null || client == null) return
+    if (address == null) return
     setPending(true)
     setError(null)
     try {
       if (!(await ensureSiweSession(address, chainId, signMessageAsync)))
         throw new Error('Sign-in was declined or failed. Try again.')
-      const saved = await loadSignatures({ client, requestId, multiSigAddress, owner: address })
-      const { multiSigs, addMultiSig } = useMultiSigs.getState()
-      if (
-        saved != null &&
-        !multiSigs.some((m) => m.chainId === saved.chainId && m.address.toLowerCase() === saved.address.toLowerCase())
-      )
-        addMultiSig(saved)
+      await loadSignatures({ requestId, chains })
       // Also when the session already existed, which announces nothing.
       announceSession()
     } catch (e) {
@@ -84,8 +75,7 @@ const SignaturesLockedNotice: React.FC<SignaturesLockedNoticeProps> = ({
     <div className='flex flex-col gap-2'>
       <p className='text-sm text-muted-foreground'>
         Collected signatures are only shared with signed-in owners. Sign in with this wallet to load them before you
-        sign or execute. It is free and sends no transaction. A multisig not yet saved in MyMultiSig is added to your
-        wallets.
+        sign or execute. It is free and sends no transaction.
       </p>
       <div>
         <Button variant='default' onClick={() => void load()} disabled={address == null || pending}>

@@ -170,7 +170,6 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
             <SignaturesLockedNotice
               isOwner={isOwner}
               requestId={request.id}
-              multiSigAddress={request.multiSigAddress}
               unverified={request.signaturesUnverified}
             />
           </div>
