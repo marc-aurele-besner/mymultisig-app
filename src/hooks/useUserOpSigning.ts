@@ -149,7 +149,10 @@ const useUserOpSigning = ({
       const allSigners = existingRequest ? [...existingRequest.ownerSigners, address || '0x'] : [address || '0x']
       const allSignatures = existingRequest ? [...existingRequest.signatures, data || '0x'] : [data || '0x']
       const combined = packUserOpSignatures(walletVersion, allSigners, allSignatures)
-      const persistedUserOpJson = existingRequest?.request.userOpJson ?? userOpToJson(userOp)
+      // A signed request keeps the op its owners signed. Without signatures (a
+      // reset leaves the old op behind) the op stored is the one just hashed.
+      const signedUserOpJson = existingRequest?.signatures.length ? existingRequest.request.userOpJson : undefined
+      const persistedUserOpJson = signedUserOpJson ?? userOpToJson(userOp)
       const dataToAdd: MultiSigTransactionRequest = existingRequest
         ? {
             ...existingRequest,
