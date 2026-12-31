@@ -1,21 +1,29 @@
-// Registering a bot. The route and the neon-http driver run for real; only the
-// HTTP call to Neon and the Telegram API are faked.
+// Registering a bot. The route, the session cookie, the admin check and the
+// neon-http driver run for real; only the HTTP call to Neon, the Telegram API
+// and the session wrapper are faked.
 
-import { neonConfig } from '@neondatabase/serverless'
 import type { NextApiRequest, NextApiResponse } from 'next'
 
-import handler from '../../pages/api/telegram/installations'
+import { setSession } from '../auth/siwe'
 
+// The real wrapper pulls in modules this Jest setup cannot resolve.
 jest.mock('../api/middleware', () => ({
   withSession: (route: (req: unknown, res: unknown, verified: string) => unknown) => (req: unknown, res: unknown) =>
-    route(req, res, '0x1111111111111111111111111111111111111111')
+    route(req, res, require('../auth/siwe').getVerifiedAddress(req))
 }))
 
 jest.mock('./telegramApi', () => ({
   TelegramApiError: class extends Error {},
-  telegramApi: async (method: string) =>
-    method === 'getMe' ? { ok: true, result: { id: 42, username: 'msig_bot' } } : { ok: true, result: true }
+  telegramApi: async (method: string) => {
+    mockTelegramCalls.push(method)
+    return method === 'getMe' ? { ok: true, result: { id: 42, username: 'msig_bot' } } : { ok: true, result: true }
+  }
 }))
+
+const mockTelegramCalls: string[] = []
+
+const ADMIN = '0x1111111111111111111111111111111111111111'
+const OTHER = '0x2222222222222222222222222222222222222222'
 
 type Statement = { query: string; params: unknown[] }
 
@@ -45,7 +53,7 @@ const result = (rows: unknown[][]) => ({
 let requests: Statement[][] = []
 let failure: string | null = null
 
-neonConfig.fetchFunction = async (_url: string, init: { body: string }) => {
+const fakeNeon = async (_url: string, init: { body: string }) => {
   const body = JSON.parse(init.body) as Statement | { queries: Statement[] }
   const statements = 'queries' in body ? body.queries : [body]
   requests.push(statements)
@@ -54,7 +62,24 @@ neonConfig.fetchFunction = async (_url: string, init: { body: string }) => {
   return new Response(JSON.stringify('queries' in body ? { results } : results[0]), { status: 200 })
 }
 
-const install = async () => {
+// The route reads ADMIN_ADDRESSES when it loads, so each load starts afresh.
+const loadRoute = (admins: string) => {
+  jest.resetModules()
+  process.env.ADMIN_ADDRESSES = admins
+  require('@neondatabase/serverless').neonConfig.fetchFunction = fakeNeon
+  return require('../../pages/api/telegram/installations').default
+}
+
+const sessionCookie = (address: string) => {
+  let cookies: string[] = []
+  const res = { getHeader: () => cookies, setHeader: (_name: string, value: string[]) => (cookies = value) }
+  setSession(res as unknown as NextApiResponse, address)
+  return cookies[0].split(';')[0].replace('siwe-session=', '')
+}
+
+let bodyReads = 0
+
+const call = async (method: 'GET' | 'POST', wallet = ADMIN, admins = ADMIN) => {
   const sent: { status?: number; body?: any } = {}
   const res = {
     setHeader: () => res,
@@ -68,15 +93,22 @@ const install = async () => {
     }
   }
   const req = {
-    method: 'POST',
+    method,
     headers: { host: 'mymultisig.app' },
-    body: { token: '42:abcdefghijklmnopqrstuvwxyz' }
+    cookies: { 'siwe-session': sessionCookie(wallet) },
+    get body() {
+      bodyReads += 1
+      return { token: '42:abcdefghijklmnopqrstuvwxyz' }
+    }
   }
-  await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
+  await loadRoute(admins)(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
   return sent
 }
 
+const install = () => call('POST')
+
 beforeAll(() => {
+  process.env.SESSION_SECRET = 'test-session-secret'
   process.env.DATABASE_URL = 'postgresql://user:password@db.invalid/app'
   process.env.TELEGRAM_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString('base64')
 })
@@ -84,6 +116,8 @@ beforeAll(() => {
 beforeEach(() => {
   requests = []
   failure = null
+  bodyReads = 0
+  mockTelegramCalls.length = 0
 })
 
 describe('POST /api/telegram/installations', () => {
@@ -102,5 +136,31 @@ describe('POST /api/telegram/installations', () => {
 
     await expect(install()).rejects.toThrow()
     expect(requests).toHaveLength(1)
+  })
+})
+
+describe('only admins can register the bot', () => {
+  it.each([
+    ['a wallet that is not an admin', OTHER, ADMIN],
+    ['any wallet when ADMIN_ADDRESSES is empty', ADMIN, '']
+  ])('refuses %s before anything else happens', async (_, wallet, admins) => {
+    const sent = await call('POST', wallet, admins)
+
+    expect(sent.status).toBe(403)
+    expect(sent.body).toEqual({ error: expect.any(String) })
+    expect(bodyReads).toBe(0)
+    expect(mockTelegramCalls).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    [ADMIN, true],
+    [OTHER, false]
+  ])('tells %s on GET whether it can install: %s', async (wallet, canInstall) => {
+    const sent = await call('GET', wallet)
+
+    expect(sent.status).toBe(200)
+    expect(sent.body).toEqual({ installations: [], canInstall })
+    expect(requests[0][0].params).toContain(wallet)
   })
 })
