@@ -115,6 +115,8 @@ const readExecution = async (
   // search.
   const inside = before.slice(at + 1)
   const end = inside.findIndex((e) => isOutcome(e) || e.eventName === 'ScheduledTransactionExecuted')
+  // The list runs backwards, so this is the last one logged: the signed batch's
+  // own, after those of any batch its steps ran.
   const batch = (end < 0 ? inside : inside.slice(0, end)).find((e) => e.eventName === 'MultiRequestExecuted')
   const block = await withDeadline(client.getBlock({ blockNumber: receipt.blockNumber }))
   return {
@@ -176,15 +178,14 @@ const record = async (row: Row, execution: Execution): Promise<Row | null> => {
   // A request made after the run is not the one that ran.
   if (row.createdAt != null && Number(execution.time) * 1000 < row.createdAt.getTime() - CLOCK_TOLERANCE_MS) return null
   if (await recordedElsewhere(execution.txHash, row)) return null
-  // As the request page records it: an atomic batch logs no steps, and ran
-  // them all or nothing.
+  // As the request page records it: an atomic batch logs no steps and ran them
+  // all or nothing, so any logged with it are those of a batch a step ran.
   const request = argsOf(row)
   const signed = { multiSigAddress: row.multiSigAddress as Address, request }
   const batchResults =
-    execution.batchResults ??
-    (signedBatchMode(signed) === 'atomic'
+    signedBatchMode(signed) === 'atomic'
       ? signedBatchCalls(signed)?.map(() => ({ success: true, returnData: '0x' as const }))
-      : undefined)
+      : execution.batchResults
   const result = { executionTxHash: execution.txHash, ...(batchResults != null ? { batchResults } : {}) }
   const dateExecuted = new Date(Number(execution.time) * 1000).toISOString()
   // Only a row still open is written, so recording twice does nothing.

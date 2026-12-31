@@ -139,6 +139,8 @@ type Chain = {
   // earlier in the same transaction.
   batch?: boolean[]
   earlierBatch?: boolean[]
+  // Those of a batch run by one of its steps.
+  innerBatch?: boolean[]
   // The block of the execution transaction, and its time.
   ranAt?: bigint
   ranTime?: bigint
@@ -227,6 +229,7 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
     const batch = (successes: boolean[]) =>
       log('MultiRequestExecuted', { txNonce: 9n }, { successes, returnData: successes.map(() => '0x') }, 2)
     if (chain.batch) logs.unshift(batch(chain.batch))
+    if (chain.innerBatch) logs.unshift(batch(chain.innerBatch))
     if (chain.earlierBatch)
       logs.unshift(
         batch(chain.earlierBatch),
@@ -832,6 +835,23 @@ describe('a schedule executed outside the request page', () => {
   it.each([undefined, true])('records every step of an atomic batch as done, strictBatch %s', async (flag) => {
     await signedBatch('multiRequestStrict', flag)
     run()
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('takes no results for an atomic batch from a batch run by one of its steps', async () => {
+    await signedBatch('multiRequestStrict')
+    run()
+    chain.batch = [true, false, true]
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('takes the results of a best-effort batch, not those of a batch run by one of its steps', async () => {
+    await signedBatch('multiRequest')
+    run()
+    chain.innerBatch = [false, true, true]
+    chain.batch = [true, true]
     await read()
     expect(rows[0]!.request.batchResults).toEqual(results(true, true))
   })

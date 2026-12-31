@@ -84,20 +84,6 @@ const useRecordExecution = (
     }
   }
 
-  // Success handler for TransactionExecuted.
-  // A best-effort batch also logs MultiRequestExecuted, whose handler owns the
-  // status write (it carries the per-step results); writing here too could
-  // race it and drop batchResults. Strict batches revert as a whole instead,
-  // so reaching this event at all means every signed step succeeded.
-  const handleExecutedEvent = (hasBatchEvent: boolean) => {
-    if (hasBatchEvent) return
-    const calls = signedBatchMode(existingRequest) === 'atomic' ? signedBatchCalls(existingRequest) : null
-    markExecuted(
-      true,
-      calls != null ? { batchResults: calls.map(() => ({ success: true, returnData: '0x' })) } : undefined
-    )
-  }
-
   // Outcome events come from this transaction's own receipt. Polling seven
   // event watchers per mounted button hammered the RPC, and the watchers also
   // picked up events from other transactions on the same wallet.
@@ -113,11 +99,27 @@ const useRecordExecution = (
     // An Extended wallet emits TransactionExecutedOp / TxFailureOp alongside the
     // base event, never instead of it. Handling the twin too would record the
     // execution twice and run the server's cascade twice.
-    events.forEach(({ eventName, args: eventArgs }) => {
+    // A signed atomic batch reverts as a whole and logs no results: reaching
+    // TransactionExecuted means every signed step succeeded, and a
+    // MultiRequestExecuted then comes from a batch one of those steps ran.
+    const atomicCalls = signedBatchMode(existingRequest) === 'atomic' ? signedBatchCalls(existingRequest) : null
+    // A best-effort batch logs its results after its steps, so the last of these
+    // is its own. Its handler then owns the one status write.
+    const batchEvent =
+      atomicCalls == null ? events.filter((event) => event.eventName === 'MultiRequestExecuted').pop() : undefined
+    events.forEach((event) => {
+      const { eventName, args: eventArgs } = event
       switch (eventName) {
         case 'TransactionExecuted':
           console.log(eventName, eventArgs.sender, eventArgs.to, eventArgs.value, eventArgs.txnNonce)
-          handleExecutedEvent(events.some((event) => event.eventName === 'MultiRequestExecuted'))
+          if (batchEvent == null) {
+            markExecuted(
+              true,
+              atomicCalls != null
+                ? { batchResults: atomicCalls.map(() => ({ success: true, returnData: '0x' })) }
+                : undefined
+            )
+          }
           break
         // MyMultiSig >= 0.1.x emits TxFailure (with the raw revert payload);
         // older deployments emit TransactionFailed.
@@ -129,6 +131,7 @@ const useRecordExecution = (
         // Batch requests: capture the per-call outcome arrays so the request
         // detail view can show which legs failed.
         case 'MultiRequestExecuted': {
+          if (event !== batchEvent) break
           const successes: boolean[] = eventArgs.successes ?? []
           const returnData: string[] = eventArgs.returnData ?? []
           console.log('MultiRequestExecuted', eventArgs.txNonce, successes)
@@ -145,7 +148,7 @@ const useRecordExecution = (
           break
       }
     })
-    // markExecuted/handleExecutedEvent are recreated per render; the receipt is the real dependency.
+    // markExecuted is recreated per render; the receipt is the real dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFinal, dataFinal])
 }
