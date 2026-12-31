@@ -152,10 +152,9 @@ stops responding.
   `setWebhook` overrides the first anyway). A future PR can support
   per-install URLs (`/api/telegram/webhook/<installation_id>`) so this
   limit goes away.
-- **`installed_by_wallet` is nullable.** An install from a non-SIWE
-  browser still succeeds; the row is just absent from any wallet's
-  `/api/telegram/installations` list. A "claim this install" flow is
-  the next PR.
+- **`installed_by_wallet` is nullable.** Only older rows can lack a
+  wallet; such a row is absent from every wallet's
+  `/api/telegram/installations` list.
 - **Slash commands are read-only.** `/propose` and `/sign` return
   "coming soon" messages with a button to the app page.
 - **No per-chat binding UI yet.** `telegram_chat_configs` is in place
