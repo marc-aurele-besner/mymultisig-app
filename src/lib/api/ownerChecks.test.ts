@@ -1338,3 +1338,41 @@ describe('the txnNonce column', () => {
     expect(stored().txnNonce).toBe('3')
   })
 })
+
+describe('an owners-only policy saved for some chain of the address', () => {
+  // The first row of a list is the newest one.
+  const saved = (chainId: number, allowOnlyOwnerRequest: boolean) => ({
+    ...walletRow(chainId, [alice.address]),
+    allowOnlyOwnerRequest
+  })
+  const propose = (from: string, chainId?: number) => {
+    tables.multisig_requests = []
+    const record = storedRequest({ chainId, signatures: [] })
+    return invoke('multisig-requests', { method: 'POST', as: from, body: { ...record, submitter: from } })
+  }
+
+  it.each([
+    ['names no chain', undefined],
+    ['names a chain the wallet was not saved on', polygon.id]
+  ])('applies to a request that %s, whichever row is newest', async (_, chainId) => {
+    tables.multisig_wallets = [saved(mainnet.id, false), saved(sepolia.id, true)]
+    expect((await propose(mallory.address, chainId)).statusCode).toBe(403)
+    expect(tables.multisig_requests).toHaveLength(0)
+    expect((await propose(alice.address, chainId)).statusCode).toBe(200)
+  })
+
+  it("accepts an owner of the wallet on the request's chain", async () => {
+    tables.multisig_wallets = [saved(mainnet.id, true)]
+    expect((await propose(alice.address, sepolia.id)).statusCode).toBe(200)
+  })
+
+  it("leaves the decision to a row saved for the request's chain", async () => {
+    tables.multisig_wallets = [saved(mainnet.id, true), saved(sepolia.id, false)]
+    expect((await propose(mallory.address, sepolia.id)).statusCode).toBe(200)
+  })
+
+  it('refuses nothing when no saved row has it on', async () => {
+    tables.multisig_wallets = [saved(mainnet.id, false)]
+    expect((await propose(mallory.address, polygon.id)).statusCode).toBe(200)
+  })
+})
