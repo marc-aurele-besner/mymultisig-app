@@ -230,7 +230,12 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
     if (chain.earlierBatch)
       logs.unshift(
         batch(chain.earlierBatch),
-        log('TransactionExecuted', { sender: OWNER, to: WALLET, value: 0n }, { data: '0x', txnGas: 35000n, txnNonce: 1n }, 3)
+        log(
+          'TransactionExecuted',
+          { sender: OWNER, to: WALLET, value: 0n },
+          { data: '0x', txnGas: 35000n, txnNonce: 1n },
+          3
+        )
       )
     if (scheduled) logs.push(log('ScheduledTransactionExecuted', { txHash: scheduled, submitter: OWNER }, {}, 1))
     return {
@@ -426,7 +431,15 @@ describe('recording an execution', () => {
   // and the owner it removes may be the one who sends it.
   it('takes the record of a timelock execution from the owner it removed', async () => {
     const data = encodeFunctionData({
-      abi: [{ type: 'function', name: 'removeOwner', stateMutability: 'nonpayable', inputs: [{ name: 'owner', type: 'address' }], outputs: [] }],
+      abi: [
+        {
+          type: 'function',
+          name: 'removeOwner',
+          stateMutability: 'nonpayable',
+          inputs: [{ name: 'owner', type: 'address' }],
+          outputs: []
+        }
+      ],
       functionName: 'removeOwner',
       args: [REMOVED]
     })
@@ -677,7 +690,8 @@ describe('signatures a schedule made stale', () => {
     expect((await list()).fresh).toEqual({ status: 'stale', staleSigners: [] })
   })
 
-  const madeUp = (count: number) => Array.from({ length: count }, (_, i) => `0x${(i + 1).toString(16).padStart(40, '0')}`)
+  const madeUp = (count: number) =>
+    Array.from({ length: count }, (_, i) => `0x${(i + 1).toString(16).padStart(40, '0')}`)
 
   it('asks no made-up signer anything', async () => {
     const signers = madeUp(500)
@@ -806,11 +820,28 @@ describe('a schedule executed outside the request page', () => {
     expect(content.find((r) => r.id === 'ran')!.request.batchResults).toEqual(results(true, false))
   })
 
-  it('records every step of an atomic batch as done', async () => {
-    Object.assign(rows[0]!.request, { batchSteps: steps, strictBatch: true })
+  const signedBatch = async (functionName: 'multiRequest' | 'multiRequestStrict', strictBatch?: boolean) => {
+    const data = encodeFunctionData({
+      abi,
+      functionName,
+      args: [steps.map((s) => s.to), steps.map((s) => BigInt(s.value)), ['0x', '0x'], [35000n, 35000n]]
+    })
+    rows[0] = await signedAt('ran', args(WALLET, { value: '0', data, batchSteps: steps, strictBatch }), 3n)
+  }
+
+  it.each([undefined, true])('records every step of an atomic batch as done, strictBatch %s', async (flag) => {
+    await signedBatch('multiRequestStrict', flag)
     run()
     await read()
     expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('does not take the stored flag for the steps of a best-effort batch', async () => {
+    await signedBatch('multiRequest', true)
+    run()
+    await read()
+    expect(rows[0]!.isExecuted).toBe(true)
+    expect(rows[0]!.request.batchResults).toBeUndefined()
   })
 
   it('does not take the batch of an earlier execution in the same transaction', async () => {
@@ -917,7 +948,9 @@ describe('a schedule executed outside the request page', () => {
   it('takes no scheduled nonce from whoever creates a request', async () => {
     let stored: Row | undefined
     const insert = fakeDb.insert
-    fakeDb.insert = (() => ({ values: (v: Row) => ((stored = v), { returning: async () => [{ id: 'new' }] }) })) as never
+    fakeDb.insert = (() => ({
+      values: (v: Row) => ((stored = v), { returning: async () => [{ id: 'new' }] })
+    })) as never
     const { default: handler } = await import(LIST_ROUTE)
     const body = {
       multiSigAddress: WALLET,
