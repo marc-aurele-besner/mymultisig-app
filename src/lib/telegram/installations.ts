@@ -21,25 +21,16 @@ export const findActiveInstallation = async (
   return rows[0] ?? null
 }
 
-// Flip every active row to inactive. Called from the POST handler inside
-// the same transaction as the new insert, so the partial unique index on
-// is_active=true accepts the new row without a conflict. Returns the
-// rows that were deactivated (used by the route to log + decide whether
-// to warn the user).
-export const deactivateAllInstallations = async (
-  db: NeonHttpDatabase<any>
-): Promise<TelegramInstallationRow[]> => {
-  const rows = await db
-    .select()
-    .from(telegramInstallations)
-    .where(eq(telegramInstallations.isActive, true))
-  if (rows.length === 0) return []
-  await db
+// Flip every active row to inactive, returning the rows that were
+// deactivated. The query is not run here: the POST handler batches it with
+// the new insert, so both happen in one transaction and the partial unique
+// index on is_active=true accepts the new row.
+export const deactivateAllInstallations = (db: NeonHttpDatabase<any>) =>
+  db
     .update(telegramInstallations)
     .set({ isActive: false, updatedAt: new Date() })
     .where(eq(telegramInstallations.isActive, true))
-  return rows
-}
+    .returning()
 
 // UUID-shape guard for the [id] path param. parseIdParam from
 // src/lib/api/middleware.ts only ensures the param is a non-empty string;
