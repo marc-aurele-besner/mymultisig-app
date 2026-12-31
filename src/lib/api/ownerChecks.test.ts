@@ -503,7 +503,8 @@ describe('a request stored without a chain', () => {
     tables.multisig_requests = Array.from({ length: 20 }, (_, i) => ({ ...storedRequest(), id: `r${i}` }))
     const res = await list(alice.address)
     expect(res.body.content.every((r: Row) => r.signatures.length === 1)).toBe(true)
-    expect(rpcCalls).toBeLessThanOrEqual(CHAINS.length + 1)
+    // Who owns it, then one read per chain for whether the signatures hold.
+    expect(rpcCalls).toBeLessThanOrEqual(CHAINS.length * 2 + 1)
   })
 })
 

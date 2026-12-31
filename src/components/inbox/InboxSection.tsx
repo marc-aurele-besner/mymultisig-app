@@ -1,12 +1,12 @@
 import React from 'react'
-import { PenLineIcon, PlayIcon } from 'lucide-react'
+import { PenLineIcon, PlayIcon, RotateCcwIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { InboxItem } from '../../hooks/useInbox'
 import useNavigateOnChain from '../../hooks/useNavigateOnChain'
 import { isUserOp } from '../../lib/api/effectiveNonce'
 import { formatRequestDate } from '../../utils/requestDate'
-import { signatureCount } from '../../utils/requestSignatures'
+import { isOutdated, signatureCheckLabel, validSignatureCount } from '../../utils/requestSignatures'
 
 export interface InboxSectionProps {
   title: string
@@ -18,8 +18,11 @@ const ACTION = {
   sign: { label: 'Review & sign', icon: PenLineIcon },
   execute: { label: 'Review & execute', icon: PlayIcon },
   waiting: { label: 'Open', icon: null },
-  scheduled: { label: 'Open', icon: null }
+  scheduled: { label: 'Open', icon: null },
+  outdated: { label: 'Review & reset', icon: RotateCcwIcon }
 } as const
+// A used pinned nonce is not something a reset mends.
+const SPENT_ACTION = { label: 'Open', icon: null } as const
 
 // One group of the inbox ("Needs your signature", ...). Each row opens the
 // request page, where signing and executing happen with the on-chain checks.
@@ -42,9 +45,10 @@ const InboxSection: React.FC<InboxSectionProps> = ({ title, items, emptyText }) 
         <p className='px-5 py-4 text-sm text-muted-foreground'>{emptyText}</p>
       ) : (
         <ul className='divide-y divide-border'>
-          {items.map(({ request, wallet, status, scheduleText }) => {
-            const action = ACTION[status]
-            const signed = Math.min(signatureCount(request), wallet.threshold)
+          {items.map(({ request, wallet, status, scheduleText, signatureCheck }) => {
+            const action = signatureCheck?.status === 'spent' ? SPENT_ACTION : ACTION[status]
+            const collected = validSignatureCount(request, signatureCheck)
+            const signed = Math.min(collected, wallet.threshold)
             const submitted = formatRequestDate(request.dateSubmitted)
             const pinned = request.txnNonce ?? request.request?.txnNonce ?? null
             return (
@@ -66,10 +70,20 @@ const InboxSection: React.FC<InboxSectionProps> = ({ title, items, emptyText }) 
                   <span className='flex min-w-0 flex-1 basis-40 flex-col gap-0.5'>
                     <span className='truncate text-sm font-semibold text-foreground'>{request.description}</span>
                     <span className='truncate text-xs text-muted-foreground'>
-                      {wallet.name || 'Multisig'} · {signatureCount(request)} of {wallet.threshold} signature
+                      {wallet.name || 'Multisig'} · {collected} of {wallet.threshold} signature
                       {wallet.threshold === 1 ? '' : 's'} collected
                       {submitted != null && ` — submitted ${submitted}`}
                     </span>
+                    {signatureCheck != null && (
+                      <span
+                        className={cn(
+                          'text-xs font-semibold',
+                          isOutdated(signatureCheck) ? 'text-destructive' : 'text-muted-foreground'
+                        )}
+                      >
+                        {signatureCheckLabel(signatureCheck)}
+                      </span>
+                    )}
                     {scheduleText != null && <span className='text-xs font-semibold text-primary'>{scheduleText}</span>}
                   </span>
                   <span className='flex w-16 shrink-0 gap-1' aria-hidden>

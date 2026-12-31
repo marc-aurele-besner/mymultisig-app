@@ -58,7 +58,7 @@ const SidebarNav: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { items, pendingByWallet } = useInbox()
 
   const connected = hasMounted && isConnected
-  const needsYou = items.filter((i) => i.status === 'sign' || i.status === 'execute').length
+  const needsYou = items.filter((i) => i.status === 'sign' || i.status === 'execute' || i.status === 'outdated').length
   const path = router.asPath.split(/[?#]/)[0]
   const onRequestPage = router.pathname.startsWith('/request/')
 

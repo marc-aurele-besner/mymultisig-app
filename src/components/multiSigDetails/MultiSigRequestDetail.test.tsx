@@ -671,3 +671,37 @@ describe('a session-key grant', () => {
     page.close()
   })
 })
+
+describe('signatures the server found out of date', () => {
+  const stale = { status: 'stale' as const, staleSigners: [owner.address] }
+
+  it('do not make the request ready, and ask for a reset before signing', async () => {
+    const page = await open(fresh(), { ...makeRequest(), signatureCheck: stale })
+    await until(() => page.text().includes('it needs signing again'), 'the notice', page.text)
+    expect(page.text()).toContain('Needs signing again')
+    expect(page.text()).toContain('0 / 1')
+    expect(page.text()).not.toContain('Ready to execute')
+    expect(page.has('Execute transaction request')).toBe(false)
+    expect(page.text()).toContain('Reset the signatures before signing again')
+    await until(() => page.has('Reset signatures'), 'the reset', page.text)
+    page.close()
+  })
+
+  it('cannot be mended on a used pinned nonce', async () => {
+    const chain = fresh({ nonce: 4n })
+    const page = await open(chain, { ...makeRequest({ txnNonce: '3' }), signatureCheck: { status: 'spent' } })
+    await until(() => page.text().includes('pinned to nonce 3'), 'the notice', page.text)
+    expect(page.has('Execute transaction request')).toBe(false)
+    expect(page.text()).not.toContain('Ready to execute')
+    page.close()
+  })
+
+  it('that could not be checked are left as they are, with a note', async () => {
+    const page = await open(fresh(), { ...makeRequest(), signatureCheck: { status: 'unknown' } })
+    await until(() => page.text().includes('Could not tell whether'), 'the notice', page.text)
+    expect(page.text()).toContain('1 / 1')
+    await until(() => page.has('Execute transaction request'), 'the execute button', page.text)
+    expect(page.patches).toEqual([])
+    page.close()
+  })
+})

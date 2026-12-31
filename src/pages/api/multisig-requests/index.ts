@@ -15,6 +15,8 @@ import {
   Verdict
 } from '../../../lib/api/requestAccess'
 import { isServerChainId } from '../../../lib/chain/rpc'
+import { checkSignatures, type CheckedRow } from '../../../lib/api/signatureCheck'
+import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
 import { findWalletRow } from '../../../lib/db/walletRows'
 import { explorerUrlForChain } from '../../../lib/notifications/chains'
 import { notifyNewRequest, notifyReadyToExecute } from '../../../lib/notifications/dispatcher'
@@ -75,6 +77,8 @@ const createHandler = withVerifiedAs(
     // Only recording an execution adds these.
     delete args.executionTxHash
     delete args.batchResults
+    // Nor is it scheduled yet. An owner records that with PATCH.
+    delete args.scheduledNonce
 
     const walletRow = await findWalletRow(String(doc.multiSigAddress), chainId)
     // Naming a chain where the wallet was never saved does not lift an
@@ -272,10 +276,16 @@ const listHandler = async (req: NextApiRequest, res: NextApiResponse) => {
     return verdict
   }
   // Raw signatures only for the wallet's owners (see signatureAccess.ts).
-  const content = await Promise.all(
-    rows.map(async (row) =>
-      withSignatureAccess(rowToMultiSigRequest(row), await verdictFor(requestChainId(row.request)))
-    )
+  const access = await Promise.all(rows.map((row) => verdictFor(requestChainId(row.request))))
+  // Schedules run outside the request page are recorded before anything is judged.
+  const current = await recordScheduledExecutions(
+    multiSigAddress,
+    rows.filter((_, i) => access[i] === 'owner')
+  )
+  const checks = await checkSignatures(multiSigAddress, current as CheckedRow[])
+  const byId = new Map(current.map((row) => [row.id, row]))
+  const content = rows.map((row, i) =>
+    withSignatureAccess(rowToMultiSigRequest(byId.get(row.id) ?? row), access[i]!, checks[row.id])
   )
 
   // The wallet nonce lets the list view show a "Next" badge without a second

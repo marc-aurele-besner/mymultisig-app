@@ -1,6 +1,6 @@
 import type { NextApiRequest } from 'next'
 
-import type { MultiSigTransactionRequest } from '../../models/MultiSigs'
+import type { MultiSigTransactionRequest, SignatureCheck } from '../../models/MultiSigs'
 import { Caller, callerMayActOn, resolveCaller } from './middleware'
 import { readBearerToken } from '../auth/apiKey'
 import type { Verdict } from './requestAccess'
@@ -43,9 +43,10 @@ export const redactSignatures = (request: MultiSigTransactionRequest): MultiSigT
 
 export const withSignatureAccess = (
   request: MultiSigTransactionRequest,
-  verdict: Verdict
+  verdict: Verdict,
+  check?: SignatureCheck
 ): MultiSigTransactionRequest => {
-  if (verdict === 'owner') return request
+  if (verdict === 'owner') return check == null ? request : { ...request, signatureCheck: check }
   const redacted = redactSignatures(request)
   return verdict === 'unknown' ? { ...redacted, signaturesUnverified: true } : redacted
 }

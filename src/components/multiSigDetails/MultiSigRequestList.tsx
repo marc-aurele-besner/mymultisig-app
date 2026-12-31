@@ -7,14 +7,19 @@ import { cn } from '@/lib/utils'
 import { LoadingDots } from '@/components/ui/loading-dots'
 import { AddIcon } from '../icons/ChakraIcons'
 import CascadeBanner from './CascadeBanner'
-import { MultiSigOnChainData, MultiSigTransactionRequest } from '../../models/MultiSigs'
+import { MultiSigOnChainData, MultiSigTransactionRequest, SignatureCheck } from '../../models/MultiSigs'
 import useMultiSigRequests from '../../hooks/useMultiSigRequests'
 import useRequestQueue from '../../hooks/useRequestQueue'
-import useQueueSchedules from '../../hooks/useQueueSchedules'
+import useQueueSchedules, { useReloadOnSchedule } from '../../hooks/useQueueSchedules'
 import { scheduleLabel } from '../../utils/scheduleLabel'
 import useMultiSigs from '../../states/multiSigs'
 import { formatRequestDate } from '../../utils/requestDate'
-import { signatureCount } from '../../utils/requestSignatures'
+import {
+  isOutdated,
+  signatureCheckLabel,
+  signatureCheckOf,
+  validSignatureCount
+} from '../../utils/requestSignatures'
 
 interface MultiSigRequestListProps {
   multiSigAddress: `0x${string}`
@@ -32,13 +37,18 @@ const RequestRow: React.FC<{
   requests: MultiSigTransactionRequest[]
   walletNonce: number | null
   needsMe: boolean
+  // Left out once a confirmed schedule has the request.
+  signatureCheck?: SignatureCheck
+  isOwner: boolean
   scheduleText?: string
   // A confirmed schedule already consumed its nonce: it is not next in line.
   inTimelock: boolean
   onSelect: (id: string) => void
-}> = ({ request, index, threshold, requests, walletNonce, needsMe, scheduleText, inTimelock, onSelect }) => {
+}> = ({ request, index, threshold, requests, walletNonce, needsMe, signatureCheck, isOwner, scheduleText, inTimelock, onSelect }) => {
   const queue = useRequestQueue(requests, request.id, walletNonce)
-  const signaturesShown = Math.min(signatureCount(request), threshold)
+  const collected = validSignatureCount(request, signatureCheck)
+  const signaturesShown = Math.min(collected, threshold)
+  const needsReset = isOwner && signatureCheck?.status === 'stale'
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -59,6 +69,16 @@ const RequestRow: React.FC<{
               Your signature
             </span>
           )}
+          {signatureCheck != null && (
+            <span
+              className={cn(
+                'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide',
+                isOutdated(signatureCheck) ? 'bg-destructive/15 text-destructive' : 'bg-muted text-foreground'
+              )}
+            >
+              {signatureCheckLabel(signatureCheck)}
+            </span>
+          )}
           {scheduleText != null && (
             <span className='rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-foreground'>
               {scheduleText}
@@ -77,7 +97,7 @@ const RequestRow: React.FC<{
               : 'Executed — call failed, nothing sent'
             : request.isCancelled
               ? `Cancelled${formatRequestDate(request.dateCancelled) != null ? ` on ${formatRequestDate(request.dateCancelled)}` : ''}`
-              : `${signatureCount(request)} of ${threshold} signature${threshold === 1 ? '' : 's'} collected`}
+              : `${collected} of ${threshold} signature${threshold === 1 ? '' : 's'} collected`}
           {!request.isCancelled &&
             formatRequestDate(request.dateSubmitted) != null &&
             ` — submitted ${formatRequestDate(request.dateSubmitted)}`}
@@ -95,9 +115,9 @@ const RequestRow: React.FC<{
           </div>
         )}
       </div>
-      <Button asChild variant={needsMe ? 'default' : 'outline'} size='sm'>
+      <Button asChild variant={needsMe || needsReset ? 'default' : 'outline'} size='sm'>
         <Link href={`/request/${request.id}`} onClick={() => onSelect(request.id)}>
-          {needsMe ? 'Review & sign' : 'Open'}
+          {needsReset ? 'Review & reset' : needsMe ? 'Review & sign' : 'Open'}
         </Link>
       </Button>
     </motion.div>
@@ -116,7 +136,7 @@ const isLive = (request: MultiSigTransactionRequest) =>
   request.isActive && !request.isExecuted && !request.isCancelled
 
 const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddress, multiSigDetails }) => {
-  const { requests, walletNonce, isLoading, isError, refetch } = useMultiSigRequests(multiSigAddress)
+  const { requests, walletNonce, isLoading, isError, refetch, reload } = useMultiSigRequests(multiSigAddress)
   const { setSelectedMultiSigTransactionRequest } = useMultiSigs()
   const { address } = useAccount()
   const [filter, setFilter] = useState<QueueFilter>('all')
@@ -126,6 +146,7 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
     [chainId, multiSigAddress, requests]
   )
   const { schedules, now } = useQueueSchedules(queues)
+  useReloadOnSchedule(schedules, reload)
 
   if (multiSigDetails == null) return null
 
@@ -171,13 +192,17 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
 
   const me = address?.toLowerCase()
   const isOwner = me != null && multiSigDetails.owners.some((owner) => owner.toLowerCase() === me)
+  const checkOf = (request: MultiSigTransactionRequest) =>
+    isLive(request) && !schedules[request.id]?.confirmed ? signatureCheckOf(request) : undefined
   // Off-chain signatures only; an on-chain approval shows on the request page.
   const needsMe = (request: MultiSigTransactionRequest) =>
     isOwner &&
     isLive(request) &&
     // A confirmed schedule spent the signatures: there is nothing left to sign.
     !schedules[request.id]?.confirmed &&
-    signatureCount(request) < multiSigDetails.threshold &&
+    // Out of date: it is reset before anyone signs it.
+    !isOutdated(checkOf(request)) &&
+    validSignatureCount(request, checkOf(request)) < multiSigDetails.threshold &&
     !(request.ownerSigners ?? []).some((signer) => signer.toLowerCase() === me)
 
   const counts: Record<QueueFilter, number> = {
@@ -233,6 +258,8 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
             requests={requests}
             walletNonce={walletNonce}
             needsMe={needsMe(request)}
+            signatureCheck={checkOf(request)}
+            isOwner={isOwner}
             inTimelock={Boolean(schedules[request.id]?.confirmed)}
             scheduleText={
               isLive(request) && schedules[request.id] != null ? scheduleLabel(schedules[request.id]!, now) : undefined

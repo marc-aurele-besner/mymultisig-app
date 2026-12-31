@@ -21,7 +21,8 @@
 //   and cancels nothing either when the chain cannot be read.
 //
 // Under every trigger a request whose timelock schedule is live on chain is
-// left alone: it can still run. So is one whose schedule cannot be read.
+// left alone: it can still run. So is one whose schedule has run (see
+// recordScheduled.ts), and one whose schedule cannot be read.
 //
 // Reset / manual cancel (nothing changed on-chain):
 //   - Unpinned source (effective nonce = walletNonce): every other unpinned
@@ -40,14 +41,14 @@ import { and, eq, inArray, isNull, notInArray, or, sql, SQL } from 'drizzle-orm'
 import { getDb } from '../db/neon'
 import { multisigRequests, requestSignatures } from '../db/schema'
 import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
-import { executionPath, liveScheduledIds } from './timelock'
+import { executionPath, scheduledIds } from './timelock'
 
 export type CascadeTrigger = 'executed' | 'failed' | 'reset' | 'cancelled'
 
 export type CascadeResult = {
   cancelledIds: string[]
-  // Why an execution cancelled nothing.
-  skipped?: 'timelock' | 'unverified'
+  // Why an execution, or a reset of outdated signatures, cancelled nothing.
+  skipped?: 'timelock' | 'unverified' | 'stale'
 }
 
 export type CascadeSource = {
@@ -139,7 +140,7 @@ export const cascadeInvalidate = async (
 
   const candidates = await db.select().from(multisigRequests).where(targets)
   if (candidates.length === 0) return { cancelledIds: [] }
-  const scheduled = await liveScheduledIds(
+  const scheduled = await scheduledIds(
     source.multiSigAddress,
     candidates.map((row) => ({
       id: row.id,

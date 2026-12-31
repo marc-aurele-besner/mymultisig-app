@@ -66,7 +66,7 @@ export const deleteMultiSigRequest = (id: string) =>
   })
 
 export const resetMultiSigRequest = (id: string) =>
-  fetchJson(`/api/multisig-requests/${encode(id)}/reset`, {
+  fetchWrite(`/api/multisig-requests/${encode(id)}/reset`, {
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify({})

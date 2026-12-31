@@ -147,6 +147,12 @@ export type MultiSigExecTransactionArgs = {
   executionTxHash?: `0x${string}`
 }
 
+// What the server read from the chain about a request's stored signatures.
+// - stale: the wallet nonce moved, so these signers' signatures are refused;
+// - spent: the pinned nonce was already used, so the request cannot run;
+// - unknown: the chain could not be read.
+export type SignatureCheck = { status: 'stale'; staleSigners: string[] } | { status: 'spent' } | { status: 'unknown' }
+
 export type MultiSigTransactionRequest = {
   id: string
   multiSigAddress: `0x${string}`
@@ -178,6 +184,9 @@ export type MultiSigTransactionRequest = {
   signaturesRedacted?: boolean
   // Redacted because the server could not check ownership on chain just now.
   signaturesUnverified?: boolean
+  // Set by the public request reads for owners, when the signatures of an open
+  // request do not hold or could not be checked. Never stored.
+  signatureCheck?: SignatureCheck
 }
 
 export type MultiSigOnChainData = {

@@ -57,4 +57,18 @@ const useQueueSchedules = (queues: ScheduleQueue[]) => {
   return { schedules, now }
 }
 
+// A schedule that appears while a queue is on screen consumed a nonce, so what
+// the server said about the other requests' signatures is out of date.
+export const useReloadOnSchedule = (schedules: Record<string, FoundSchedule>, reload: () => unknown) => {
+  const scheduled = Object.keys(schedules)
+    .filter((id) => schedules[id]!.confirmed)
+    .sort()
+    .join()
+  useEffect(() => {
+    if (scheduled !== '') void reload()
+    // Only a change in what is scheduled: reload is not a trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduled])
+}
+
 export default useQueueSchedules
