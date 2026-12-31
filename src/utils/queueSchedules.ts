@@ -63,6 +63,7 @@ const readyAtLoader = (client: PublicClient, wallet: `0x${string}`) => {
   }
 }
 
+// `walkPast` looks for an unrecorded run even with the timelock now off.
 // Schedules by request id: live ones, and those already run
 // (readyAt === SCHEDULE_EXECUTED_SENTINEL). One past its deadline can never
 // run and is left out, as is a row of another chain or one whose call cannot be
@@ -71,7 +72,8 @@ export const readSchedules = async (
   client: PublicClient,
   chainId: number,
   wallet: `0x${string}`,
-  rows: readonly ScheduleRow[]
+  rows: readonly ScheduleRow[],
+  { walkPast = false }: { walkPast?: boolean } = {}
 ): Promise<Record<string, FoundSchedule>> => {
   const open = rows.filter(
     ({ request }) => request.mode !== 'userop' && (request.chainId == null || request.chainId === chainId)
@@ -122,7 +124,7 @@ export const readSchedules = async (
         recorded: args.scheduledNonce,
         currentNonce,
         // With the timelock off, nothing new can have been scheduled.
-        depth: BigInt(delay!.result as bigint) > 0n ? WALK_DEPTH : 0n,
+        depth: walkPast || BigInt(delay!.result as bigint) > 0n ? WALK_DEPTH : 0n,
         hashAt,
         readyAt,
         approves: async (hash) => {
