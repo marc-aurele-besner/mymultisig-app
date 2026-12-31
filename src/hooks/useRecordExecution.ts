@@ -10,6 +10,7 @@ import { useNotificationWarning } from './notifications'
 import useMultiSigs from '../states/multiSigs'
 import { patchMultiSigRequest } from '../utils'
 import { applyAdminActionToMultiSig } from '../utils/adminActions'
+import { signedBatchMode } from '../utils/batchSessionKeyGrant'
 import persistMultiSigWalletPatch from '../utils/persistWallet'
 
 // Every outcome event any wallet generation can emit: the Extended ABI is a
@@ -92,7 +93,7 @@ const useRecordExecution = (
   const handleExecutedEvent = () => {
     const steps = existingRequest.request.batchSteps
     if (steps && steps.length > 0) {
-      if (existingRequest.request.strictBatch)
+      if (signedBatchMode(existingRequest) === 'atomic')
         markExecuted(true, { batchResults: steps.map(() => ({ success: true, returnData: '0x' })) })
       return
     }
