@@ -24,6 +24,7 @@ import { notifyNeedsSignature, notifyThresholdReached } from '../../../lib/email
 import { trackTransactionCreated } from '../../../lib/channlize/events'
 import { pinnedNonceNumeric } from '../../../lib/api/cascade'
 import { isPinnedNonce, storedCallError } from '../../../lib/api/storedCall'
+import { txnNonceColumn } from '../../../lib/api/requestWrite'
 
 // Dedicated endpoints for multisig transaction requests:
 //   POST /api/multisig-requests         addMultiSigRequest
@@ -92,7 +93,7 @@ const createHandler = withVerifiedAs(
           multiSigAddress: String(doc.multiSigAddress),
           request: args,
           signatures: doc.signatures as string[] | undefined,
-          txnNonce: doc.txnNonce as string | undefined
+          txnNonce: txnNonceColumn(args)
         },
         callerAddress.toLowerCase()
       )
@@ -133,16 +134,9 @@ const createHandler = withVerifiedAs(
         ownerSigners: (doc.ownerSigners as string[]) ?? [],
         dateSubmitted: String(doc.dateSubmitted),
         ...initialState,
-        // Pin the queue column when the request was built against an explicit
-        // txnNonce (Extended wallets). Empty/undefined becomes NULL — unpinned
-        // requests whose effective nonce resolves to the wallet's current
-        // nonce at read time.
-        txnNonce: (() => {
-          const fromRequest = (doc.request as Record<string, unknown> | undefined)?.txnNonce
-          if (typeof fromRequest === 'string' && fromRequest !== '') return fromRequest
-          if (typeof doc.txnNonce === 'string' && doc.txnNonce !== '') return doc.txnNonce
-          return null
-        })(),
+        // The queue column is the request's own nonce, the one that is signed:
+        // a txnNonce sent beside the request is not stored.
+        txnNonce: txnNonceColumn(args),
         submitterUserId
       })
       .returning({ id: multisigRequests.id })
@@ -179,7 +173,7 @@ const createHandler = withVerifiedAs(
         ownerSigners: (doc.ownerSigners as string[]) ?? [],
         dateSubmitted: String(doc.dateSubmitted),
         ...initialState,
-        txnNonce: ((doc.request as Record<string, unknown> | undefined)?.txnNonce as string | null) ?? null,
+        txnNonce: txnNonceColumn(args),
         createdAt: null
       } as any)
       const chatInput = {

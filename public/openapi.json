@@ -510,7 +510,7 @@
         ]
       },
       "patch": {
-        "summary": "Update signatures or record execution (owner-only). Executing cascades later requests. A signed request's call is fixed until a reset (409).",
+        "summary": "Update signatures or record execution (owner-only). Executing cascades later requests. A signed request's call is fixed until a reset (409). Only the fields sent are written; 409 also when the signatures, or what they cover, changed while saving.",
         "tags": ["requests"],
         "security": [
           {

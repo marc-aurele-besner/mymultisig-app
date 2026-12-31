@@ -80,6 +80,8 @@ const SIGNED_FIELDS: Record<string, (value: unknown) => unknown> = {
   userOpSigningHash: optionalHex
 }
 
+export const SIGNED_FIELD_NAMES = Object.keys(SIGNED_FIELDS)
+
 // A signature is stored in the array, in the combined blob, or in both.
 export const hasStoredSignatures = (row: { signatures?: string[] | null; request: unknown }): boolean => {
   const blob = fieldsOf(row.request).signatures
@@ -100,7 +102,7 @@ export const changedSignedField = (stored: unknown, next: unknown): string | nul
 export const keepSignedFields = (stored: unknown, next: Fields): Fields => {
   const before = fieldsOf(stored)
   const kept = { ...next }
-  for (const field of Object.keys(SIGNED_FIELDS)) {
+  for (const field of SIGNED_FIELD_NAMES) {
     if (field in before) kept[field] = before[field]
     else delete kept[field]
   }

@@ -1,6 +1,7 @@
 // Who may read and change a wallet's requests, checked against the chain.
 // The route handlers run for real; the database and the chains are in memory.
 
+import { isDeepStrictEqual } from 'node:util'
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { getTableColumns, getTableName } from 'drizzle-orm'
 import { PgDialect } from 'drizzle-orm/pg-core'
@@ -134,6 +135,22 @@ let beforeWrite: (() => void) | undefined
 const keyOf = (column: any) =>
   Object.entries(getTableColumns(column.table)).find(([, c]) => c === column)?.[0] as string
 
+// The write-time conditions PATCH puts on an update, as Postgres would judge them.
+const matches = (row: Row, { sql, params }: { sql: string; params: unknown[] }) => {
+  const column = '"multisig_requests"\\."'
+  const all = (pattern: string) => Array.from(sql.matchAll(new RegExp(column + pattern, 'g')))
+  const param = (i: string) => params[Number(i) - 1] as string
+  const same = (a: unknown, i: string) => isDeepStrictEqual(a, JSON.parse(param(i)))
+  if (sql.includes("'[]'::jsonb") && !(row.signatures.length === 0 && ['', '0x', undefined].includes(row.request.signatures)))
+    return false
+  return (
+    all('signatures" = \\$(\\d+)').every((m) => same(row.signatures, m[1]!)) &&
+    all('owner_signers" = \\$(\\d+)').every((m) => same(row.ownerSigners, m[1]!)) &&
+    all('request"->\\$(\\d+)::text = \\$(\\d+)').every((m) => same(row.request[param(m[1]!)], m[2]!)) &&
+    all('request"->\\$(\\d+)::text is null').every((m) => row.request[param(m[1]!)] === undefined)
+  )
+}
+
 // Rows are returned in insertion order. Only a wallet's chain filter is applied:
 // each test stores only the other rows the query under test is meant to meet.
 const fakeDb = {
@@ -155,7 +172,7 @@ const fakeDb = {
           .map((row) => {
           const other = joined ? tables[getTableName(joined)]?.[0] : undefined
           const rowOf = (t: any) => (getTableName(t) === getTableName(table) ? row : other)
-          if (columns == null) return { ...row }
+          if (columns == null) return structuredClone(row)
           return Object.fromEntries(
             Object.entries(columns).map(([key, value]) => {
               if (value.table) return [key, rowOf(value.table)?.[keyOf(value)] ?? null]
@@ -200,11 +217,14 @@ const fakeDb = {
         // The cascade is the only multi-row update; its effect is not modelled.
         if (!query.sql.includes('<>')) {
           const plain = Object.fromEntries(Object.entries(patch).filter(([, v]) => !v?.queryChunks))
-          const unsignedOnly = query.sql.includes("'[]'::jsonb")
-          written = tables[getTableName(table)].filter(
-            (row) => !unsignedOnly || (row.signatures.length === 0 && ['', '0x', undefined].includes(row.request.signatures))
-          )
-          written.forEach((row) => Object.assign(row, plain))
+          written = tables[getTableName(table)].filter((row) => matches(row, query))
+          // `request || $1::jsonb` merges the changed keys into the stored object.
+          const merge = patch.request?.queryChunks ? new PgDialect().sqlToQuery(patch.request) : undefined
+          written.forEach((row) => {
+            Object.assign(row, plain)
+            if (merge?.sql.includes('|| $1::jsonb'))
+              row.request = { ...row.request, ...JSON.parse(merge.params[0] as string) }
+          })
         }
         return Object.assign(Promise.resolve(), { returning: () => Promise.resolve(written.map(({ id }) => ({ id }))) })
       }
@@ -1179,5 +1199,142 @@ describe('the signed fields of a request with signatures', () => {
     expect(res.statusCode).toBe(409)
     expect(stored().request.value).toBe('1')
     expect(stored().signatures).toEqual(['0x1234'])
+  })
+})
+
+describe('a write that lands while a request is being patched', () => {
+  const HASH = `0x${'ab'.repeat(32)}`
+  const vote = () => {
+    Object.assign(stored(), {
+      signatures: [...stored().signatures, '0x9999'],
+      ownerSigners: [...stored().ownerSigners, bob.address],
+      request: { ...stored().request, signatures: '0xb10b9999' }
+    })
+  }
+  const resent = (change: Row = {}) => ({ ...structuredClone(stored().request), ...change })
+  const appended = () => ({
+    request: resent({ signatures: '0xb10b5678' }),
+    signatures: [...stored().signatures, '0x5678'],
+    ownerSigners: [...stored().ownerSigners, bob.address]
+  })
+
+  it.each([
+    ['the scheduled nonce', () => ({ request: { scheduledNonce: '0' } })],
+    [
+      'an execution result with the whole request',
+      () => ({ request: resent({ executionTxHash: HASH }), isExecuted: true, isSuccessful: true, dateExecuted: '2' })
+    ],
+    ['a UserOp send', () => ({ request: resent({ userOpReceipt: { success: true } }) })],
+    ['a cancel', () => ({ isCancelled: true })]
+  ])('keeps a signature when the patch is %s', async (_, body) => {
+    beforeWrite = vote
+    const res = await patch(alice.address, body())
+    expect(res.statusCode).toBe(200)
+    expect(stored().signatures).toEqual(['0x1234', '0x9999'])
+    expect(stored().ownerSigners).toEqual([alice.address, bob.address])
+    expect(stored().request.signatures).toBe('0xb10b9999')
+  })
+
+  it('keeps what else was written to the request', async () => {
+    const body = { request: resent({ executionTxHash: HASH }) }
+    beforeWrite = () => Object.assign(stored(), { request: { ...stored().request, scheduledNonce: '4' } })
+    expect((await patch(alice.address, body)).statusCode).toBe(200)
+    expect(stored().request).toMatchObject({ scheduledNonce: '4', executionTxHash: HASH })
+  })
+
+  it('does not undo a cancel', async () => {
+    beforeWrite = () => Object.assign(stored(), { isCancelled: true, isActive: false })
+    expect((await patch(alice.address, { request: { scheduledNonce: '0' } })).statusCode).toBe(200)
+    expect(stored()).toMatchObject({ isCancelled: true, isActive: false })
+  })
+
+  it('does not undo a cancel when a signature comes with the whole record', async () => {
+    const body = { ...appended(), isActive: true, isCancelled: false, isExecuted: false, dateExecuted: '' }
+    beforeWrite = () => Object.assign(stored(), { isCancelled: true, isActive: false })
+    expect((await patch(alice.address, body)).statusCode).toBe(200)
+    expect(stored()).toMatchObject({ isCancelled: true, isActive: false })
+  })
+
+  it('refuses a second signature added at the same moment', async () => {
+    const body = appended()
+    beforeWrite = vote
+    const res = await patch(alice.address, body)
+    expect(res.statusCode).toBe(409)
+    expect(res.body.message).toMatch(/reload/i)
+    expect(stored().signatures).toEqual(['0x1234', '0x9999'])
+    expect(stored().request.signatures).toBe('0xb10b9999')
+  })
+
+  it('does not bring back signatures that were reset', async () => {
+    const body = appended()
+    beforeWrite = () =>
+      Object.assign(stored(), { signatures: [], ownerSigners: [], request: { ...stored().request, signatures: '' } })
+    expect((await patch(alice.address, body)).statusCode).toBe(409)
+    expect(stored().signatures).toEqual([])
+  })
+
+  it('refuses a signature over a call that was edited meanwhile', async () => {
+    unsign()
+    const body = appended()
+    beforeWrite = () => Object.assign(stored(), { request: { ...stored().request, value: '2' } })
+    expect((await patch(alice.address, body)).statusCode).toBe(409)
+    expect(stored().signatures).toEqual([])
+  })
+
+  it('refuses the later of two edits', async () => {
+    unsign()
+    beforeWrite = () => Object.assign(stored(), { request: { ...stored().request, to: CHECKSUMMED } })
+    expect((await patch(alice.address, { request: { value: '2' } })).statusCode).toBe(409)
+    expect(stored().request.value).toBe('1')
+  })
+
+  it('takes a signature when only an unsigned field was written meanwhile', async () => {
+    const body = appended()
+    beforeWrite = () => Object.assign(stored(), { request: { ...stored().request, scheduledNonce: '4' } })
+    expect((await patch(alice.address, body)).statusCode).toBe(200)
+    expect(stored().signatures).toEqual(['0x1234', '0x5678'])
+    expect(stored().request).toMatchObject({ scheduledNonce: '4', signatures: '0xb10b5678' })
+  })
+})
+
+it('accepts a patch that names nothing to write', async () => {
+  expect((await patch(alice.address, {})).statusCode).toBe(200)
+  expect(stored().signatures).toEqual(['0x1234'])
+})
+
+describe('the txnNonce column', () => {
+  it.each([
+    ['the request is pinned', '3', undefined, '3'],
+    ['only the body names a nonce', undefined, '3', null],
+    ['the request leaves it blank', '', '3', null],
+    ['the body disagrees', '3', '4', '3']
+  ])('follows request.txnNonce on create when %s', async (_, inRequest, beside, column) => {
+    tables.multisig_requests = []
+    const request = { ...appCall, ...(inRequest === undefined ? {} : { txnNonce: inRequest }) }
+    expect((await propose(request, { txnNonce: beside })).statusCode).toBe(200)
+    expect(stored().txnNonce).toBe(column)
+  })
+
+  it.each([
+    ['pinned', undefined, '9', '9'],
+    ['moved', '3', '9', '9'],
+    ['unpinned with null', '3', null, null],
+    ['unpinned with a blank', '3', '', null]
+  ])('follows an edit that leaves the request %s', async (_, before, after, column) => {
+    unsign()
+    Object.assign(stored(), { txnNonce: before ?? null })
+    if (before != null) stored().request.txnNonce = before
+    expect((await patch(alice.address, { request: { txnNonce: after } })).statusCode).toBe(200)
+    expect(stored().txnNonce).toBe(column)
+  })
+
+  it.each([
+    ['an edit of another field', { request: { value: '2' } }],
+    ['an execution result', { isExecuted: true, isSuccessful: false }]
+  ])('is left as stored by %s', async (_, body) => {
+    unsign()
+    stored().txnNonce = '3'
+    expect((await patch(alice.address, body)).statusCode).toBe(200)
+    expect(stored().txnNonce).toBe('3')
   })
 })
