@@ -23,7 +23,7 @@ const abi = [...(MyMultiSig as Abi), ...(MyMultiSigExtended as Abi)]
 
 const RECORD_FIELDS = ['request', 'dateExecuted', 'isExecuted', 'isSuccessful']
 // How far a block's clock may run behind the database's.
-const CLOCK_TOLERANCE_MS = 60_000
+export const CLOCK_TOLERANCE_MS = 60_000
 // The only parts of `request` an execution adds.
 const RESULT_FIELDS = ['executionTxHash', 'batchResults']
 
@@ -79,7 +79,10 @@ const ranOn = async (chainId: number, hash: Hex, row: Stored, account: string): 
 }
 
 // The execution can only belong to a request of the wallet it was sent to.
-const recordedElsewhere = async (hash: string, row: Stored): Promise<boolean> => {
+export const recordedElsewhere = async (
+  hash: string,
+  row: Pick<Stored, 'id' | 'multiSigAddress'>
+): Promise<boolean> => {
   const rows = await getDb()
     .select({ id: multisigRequests.id })
     .from(multisigRequests)

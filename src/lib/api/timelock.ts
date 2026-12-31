@@ -9,7 +9,6 @@ import { hasCode, readWalletFields, withDeadline } from '../chain/walletChain'
 import { requestChainId } from './requestAccess'
 import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
 import { readSchedules, scheduleHashAt, type ScheduleRow } from '../../utils/queueSchedules'
-import { SCHEDULE_EXECUTED_SENTINEL } from '../../utils/scheduleLookup'
 
 const abi = MyMultiSigExtended as Abi
 
@@ -86,9 +85,9 @@ export const executionPath = async (
 }
 
 // Ids of the rows a cascade must leave alone: those whose schedule is live on
-// chain, and those whose schedule cannot be read. A row is read on its own
+// chain or has already run, and those whose schedule cannot be read. A row is read on its own
 // chain; one stored without a chain, on every chain that has the wallet.
-export const liveScheduledIds = async (multiSigAddress: string, rows: readonly ScheduleRow[]): Promise<string[]> => {
+export const scheduledIds = async (multiSigAddress: string, rows: readonly ScheduleRow[]): Promise<string[]> => {
   const wallet = multiSigAddress.toLowerCase() as Address
   const byChain = new Map<number, ScheduleRow[]>()
   const addTo = (chainId: number, row: ScheduleRow) => byChain.set(chainId, [...(byChain.get(chainId) ?? []), row])
@@ -114,9 +113,10 @@ export const liveScheduledIds = async (multiSigAddress: string, rows: readonly S
   await Promise.all(
     Array.from(byChain, async ([chainId, onChain]) => {
       try {
-        const found = await readSchedules(serverClient(chainId), chainId, wallet, onChain)
-        for (const [id, schedule] of Object.entries(found))
-          if (schedule.readyAt !== SCHEDULE_EXECUTED_SENTINEL) kept.add(id)
+        // A cancel cannot be undone, so a run is looked for even with the
+        // timelock now off.
+        const found = await readSchedules(serverClient(chainId), chainId, wallet, onChain, { walkPast: true })
+        Object.keys(found).forEach((id) => kept.add(id))
       } catch (e) {
         console.error('could not read the schedules', (e as Error).message)
         onChain.forEach((row) => kept.add(row.id))

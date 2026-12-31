@@ -70,7 +70,12 @@ const fakeDb = {
         const asked = params(where)
         const apply = (row: Row) => {
           const { request, ...rest } = values
-          Object.assign(row, rest, request?.queryChunks ? {} : request != null ? { request } : {})
+          if (request?.queryChunks) {
+            // `request || $1::jsonb` merges; the signature blob reset has no params.
+            const patch = dialect.sqlToQuery(request).params[0]
+            if (patch != null) row.request = { ...row.request, ...JSON.parse(String(patch)) }
+          }
+          Object.assign(row, rest, request == null || request.queryChunks ? {} : { request })
         }
         const cascade = () => {
           const hit = rows.filter((r) => live(r) && !asked.includes(r.id))
@@ -78,7 +83,13 @@ const fakeDb = {
           return hit.map((r) => ({ id: r.id }))
         }
         return {
-          returning: async () => cascade(),
+          returning: async () => {
+            // Recording an execution names one row; the cascade names the rows to spare.
+            if (values.isExecuted !== true) return cascade()
+            const hit = rows.filter((r) => r.id === asked[0] && live(r))
+            hit.forEach(apply)
+            return hit.map((r) => ({ id: r.id }))
+          },
           then: (resolve: any) => {
             rows.filter((r) => r.id === asked[0]).forEach(apply)
             return Promise.resolve().then(resolve)
@@ -119,6 +130,18 @@ type Chain = {
   asked?: string[]
   // Contract signers cannot be asked.
   signersDown?: boolean
+  // eth_getLogs does not answer, or only for a single block.
+  logsDown?: boolean
+  narrowLogs?: boolean
+  // The inner call failed without revert data: TxFailure instead of success.
+  silentFailure?: boolean
+  // The steps of a best-effort batch the run made, and those of an execution
+  // earlier in the same transaction.
+  batch?: boolean[]
+  earlierBatch?: boolean[]
+  // The block of the execution transaction, and its time.
+  ranAt?: bigint
+  ranTime?: bigint
 }
 let chain: Chain
 
@@ -175,18 +198,40 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
         type: '0x0'
       }
     )
+  if (method === 'eth_blockNumber') return '0x3e8'
+  if (method === 'eth_getBlockByNumber')
+    return { number: params[0], timestamp: `0x${(chain.ranTime ?? 2_000_000_000n).toString(16)}`, transactions: [] }
+  if (method === 'eth_getLogs') {
+    if (chain.logsDown) throw new Error('logs endpoint down')
+    const { fromBlock, toBlock, topics } = params[0]
+    const ranAt = chain.ranAt ?? 1n
+    if (chain.narrowLogs && fromBlock !== toBlock) throw new Error('block range too large')
+    const scheduled = chain.receipt?.scheduled
+    const inRange = fromBlock === 'earliest' || (BigInt(fromBlock) <= ranAt && ranAt <= BigInt(toBlock))
+    return scheduled != null && inRange && topics.flat().includes(scheduled)
+      ? [log('ScheduledTransactionExecuted', { txHash: scheduled, submitter: OWNER }, {}, 1)]
+      : []
+  }
   if (method === 'eth_getTransactionReceipt') {
     if (chain.receiptDown) throw new Error('receipt endpoint down')
     if (chain.receipt == null) return null
     const { txnNonce, scheduled } = chain.receipt
     const logs = [
       log(
-        'TransactionExecuted',
+        chain.silentFailure ? 'TxFailure' : 'TransactionExecuted',
         { sender: OWNER, to: OWNER, value: 1n },
-        { data: '0x', txnGas: 35000n, txnNonce },
+        { data: '0x', txnGas: 35000n, txnNonce, reason: '0x' },
         0
       )
     ]
+    const batch = (successes: boolean[]) =>
+      log('MultiRequestExecuted', { txNonce: 9n }, { successes, returnData: successes.map(() => '0x') }, 2)
+    if (chain.batch) logs.unshift(batch(chain.batch))
+    if (chain.earlierBatch)
+      logs.unshift(
+        batch(chain.earlierBatch),
+        log('TransactionExecuted', { sender: OWNER, to: WALLET, value: 0n }, { data: '0x', txnGas: 35000n, txnNonce: 1n }, 3)
+      )
     if (scheduled) logs.push(log('ScheduledTransactionExecuted', { txHash: scheduled, submitter: OWNER }, {}, 1))
     return {
       transactionHash: TX,
@@ -207,6 +252,9 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
   }
   if (method !== 'eth_call') throw new Error(`unexpected ${method}`)
   const data = params[0].data as Hex
+  // A past block: nothing was marked executed before the execution.
+  if (params[1] != null && params[1] !== 'latest' && BigInt(params[1]) < (chain.ranAt ?? 1n))
+    return `0x${'0'.repeat(64)}`
   if (data.startsWith('0x1626ba7e')) {
     if (chain.signersDown) throw new Error('rpc down')
     if (chain.contractAccepts) return `0x1626ba7e${'0'.repeat(56)}`
@@ -298,6 +346,7 @@ const call = async (path: string, method: string, id: string, body?: unknown, as
 
 const PATCH_ROUTE = '../../pages/api/multisig-requests/[id]'
 const CASCADE_ROUTE = '../../pages/api/multisig-requests/[id]/cascade'
+const CANCEL_ROUTE = '../../pages/api/multisig-requests/[id]/cancel'
 
 // What the app sends once a receipt shows the request ran. `extra` stands for
 // whatever a client may claim: none of it is evidence.
@@ -448,11 +497,11 @@ describe('a request whose schedule is live on chain', () => {
     expect(state()).toEqual({ run: 'kept', other: 'kept' })
   })
 
-  it('is cancelled once the schedule has run', async () => {
+  it('is not cancelled once the schedule has run', async () => {
     rows.push(row('scheduled', args(WALLET, { scheduledNonce: '2' })))
     chain.schedules.set(hashAt(rows[2]!.request, 2n), EXECUTED)
     const { json } = await executed('run')
-    expect(json.cascade.cancelledIds).toEqual(['other', 'scheduled'])
+    expect(json.cascade.cancelledIds).toEqual(['other'])
   })
 
   it('is cancelled once its deadline has passed', async () => {
@@ -657,5 +706,228 @@ describe('signatures a schedule made stale', () => {
     chain.eoas = []
     chain.signersDown = true
     expect((await list()).stale).toEqual({ status: 'unknown' })
+  })
+})
+
+// --- executions that happened outside the request page ------------------------
+
+const events: string[] = []
+jest.mock('../channlize/events', () => ({
+  trackTransactionExecuted: async (p: { requestId: string }) => void events.push(p.requestId),
+  trackTransactionReset: async () => {},
+  trackTransactionSigned: async () => {},
+  trackTransactionCreated: async () => {},
+  trackTransactionCancelled: async () => {}
+}))
+
+describe('a schedule executed outside the request page', () => {
+  const LIST_ROUTE = '../../pages/api/multisig-requests/index'
+
+  const read = async (as: string | null = OWNER, id?: string) => {
+    const { default: handler } = await import(id == null ? LIST_ROUTE : PATCH_ROUTE)
+    const query = id == null ? { multiSigAddress: WALLET } : { id }
+    let json: any
+    const res = { status: () => res, json: (v: unknown) => ((json = v), res), setHeader: () => res }
+    const req = { method: 'GET', query, headers: {}, signedInAs: as }
+    await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
+    return json.content as Row[]
+  }
+
+  // 'ran' was signed at nonce 3, scheduled and executed by someone else.
+  const run = (nonce = 3n) => {
+    const hash = hashAt(rows[0]!.request, nonce)
+    chain.receipt = { txnNonce: nonce, scheduled: hash }
+    chain.schedules.set(hash, EXECUTED)
+  }
+
+  beforeEach(async () => {
+    events.length = 0
+    rows = [await signedAt('ran', args(WALLET), 3n), row('other', args(OWNER, { value: '7' }))]
+    chain.owners = [OWNER, signer.address.toLowerCase()]
+    chain.eoas = [signer.address.toLowerCase()]
+    const { clearExecutionCache } = await import('./recordScheduled')
+    clearExecutionCache()
+  })
+
+  const untouched = () => {
+    expect(rows[0]!.isExecuted).toBe(false)
+    expect(rows[0]!.isCancelled).toBe(false)
+    expect(rows[0]!.request.executionTxHash).toBeUndefined()
+    expect(rows[0]!.signatures).toHaveLength(1)
+    expect(events).not.toContain('ran')
+  }
+
+  it('is recorded when an owner reads the queue, with the real transaction', async () => {
+    run()
+    const content = await read()
+    expect(rows[0]).toMatchObject({ isExecuted: true, isSuccessful: true })
+    expect(rows[0]!.request.executionTxHash).toBe(TX)
+    expect(rows[0]!.dateExecuted).toBe(new Date(2_000_000_000_000).toISOString())
+    expect(content.find((r) => r.id === 'ran')).toMatchObject({ isExecuted: true, isSuccessful: true })
+    expect(rows[1]!.isExecuted).toBe(false)
+  })
+
+  it('is recorded when an owner reads that one request', async () => {
+    run()
+    const [content] = await read(OWNER, 'ran')
+    expect(content).toMatchObject({ isExecuted: true, isSuccessful: true })
+  })
+
+  it('is recorded once however often it is read', async () => {
+    run()
+    await read()
+    const first = structuredClone(rows[0])
+    await read(OWNER, 'ran')
+    await Promise.all([read(), read()])
+    expect(rows[0]).toEqual(first)
+    expect(events).toEqual(['ran'])
+  })
+
+  it('is found when the RPC only serves logs one block at a time', async () => {
+    run()
+    chain.narrowLogs = true
+    chain.ranAt = 613n
+    await read()
+    expect(rows[0]!.isExecuted).toBe(true)
+    expect(rows[0]!.request.executionTxHash).toBe(TX)
+  })
+
+  const steps = [1, 2].map((value) => ({ to: OWNER as Hex, value: String(value), data: '0x' as Hex, txnGas: '35000' }))
+  const results = (...successes: boolean[]) => successes.map((success) => ({ success, returnData: '0x' }))
+
+  it('keeps the outcome of each step of a best-effort batch', async () => {
+    rows[0]!.request.batchSteps = steps
+    run()
+    chain.batch = [true, false]
+    const content = await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, false))
+    expect(content.find((r) => r.id === 'ran')!.request.batchResults).toEqual(results(true, false))
+  })
+
+  it('records every step of an atomic batch as done', async () => {
+    Object.assign(rows[0]!.request, { batchSteps: steps, strictBatch: true })
+    run()
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('does not take the batch of an earlier execution in the same transaction', async () => {
+    run()
+    chain.earlierBatch = [false]
+    await read()
+    expect(rows[0]!.isExecuted).toBe(true)
+    expect(rows[0]!.request.batchResults).toBeUndefined()
+  })
+
+  it('is not recorded for anyone but an owner', async () => {
+    run()
+    await read(null)
+    await read(REMOVED)
+    untouched()
+  })
+
+  const unreadable: [string, Partial<Chain>][] = [
+    ['the chain', { down: true }],
+    ['the schedules', { schedulesDown: true }],
+    ['the logs', { logsDown: true }],
+    ['the receipt', { receiptDown: true }]
+  ]
+  for (const [what, broken] of unreadable) {
+    it(`changes nothing while ${what} cannot be read`, async () => {
+      run()
+      Object.assign(chain, broken)
+      await read()
+      untouched()
+    })
+  }
+
+  it('is not recorded when the call failed, and is not cancelled either', async () => {
+    run()
+    chain.silentFailure = true
+    await read()
+    untouched()
+    rows.push(row('next', args(OWNER, { value: '8' })))
+    chain.receipt = { txnNonce: 4n }
+    await executed('next')
+    untouched()
+  })
+
+  it('is not recorded while the schedule has only been made', async () => {
+    chain.schedules.set(hashAt(rows[0]!.request, 3n), 100n)
+    rows[0]!.request.scheduledNonce = '3'
+    await read()
+    untouched()
+  })
+
+  it('is not recorded on a request created after the execution', async () => {
+    run()
+    chain.ranTime = 1000n
+    rows[0]!.createdAt = new Date()
+    await read()
+    untouched()
+  })
+
+  it('is not recorded twice when another request holds that transaction', async () => {
+    run()
+    Object.assign(rows[1]!, { isExecuted: true, isSuccessful: true })
+    rows[1]!.request.executionTxHash = TX
+    await read()
+    untouched()
+  })
+
+  // Identical requests share a hash, so one execution is at most one of them.
+  it('marks neither of two identical requests nothing tells apart', async () => {
+    rows.push(await signedAt('twin', args(WALLET), 3n))
+    run()
+    await read()
+    expect(rows.map((r) => r.isExecuted)).toEqual([false, false, false])
+  })
+
+  it('marks the one of two identical requests that was scheduled', async () => {
+    rows.push(await signedAt('twin', args(WALLET), 3n))
+    rows[2]!.request.scheduledNonce = '3'
+    run()
+    await read()
+    expect(rows.map((r) => r.isExecuted)).toEqual([false, false, true])
+  })
+
+  const cascades: [string, () => Promise<unknown>][] = [
+    ['another execution', () => ((chain.receipt = { txnNonce: 6n }), executed('other'))],
+    ['a cancel', () => call(CANCEL_ROUTE, 'POST', 'other')]
+  ]
+  for (const [what, cascade] of cascades) {
+    it(`is not cancelled by ${what} that comes before it was recorded`, async () => {
+      run()
+      await cascade()
+      expect(rows[0]!.isCancelled).toBe(false)
+      expect(rows[0]!.signatures).toHaveLength(1)
+    })
+  }
+
+  it('is not cancelled when the timelock was turned off since', async () => {
+    run()
+    chain.timelockDelay = 0n
+    chain.receipt = { txnNonce: 6n }
+    await executed('other')
+    expect(rows[0]!.isCancelled).toBe(false)
+  })
+
+  it('takes no scheduled nonce from whoever creates a request', async () => {
+    let stored: Row | undefined
+    const insert = fakeDb.insert
+    fakeDb.insert = (() => ({ values: (v: Row) => ((stored = v), { returning: async () => [{ id: 'new' }] }) })) as never
+    const { default: handler } = await import(LIST_ROUTE)
+    const body = {
+      multiSigAddress: WALLET,
+      submitter: OWNER,
+      description: 'd',
+      dateSubmitted: '1',
+      request: args(WALLET, { scheduledNonce: '3' })
+    }
+    const res = { status: () => res, json: () => res, setHeader: () => res }
+    const req = { method: 'POST', query: {}, body, headers: {}, signedInAs: OWNER }
+    await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
+    fakeDb.insert = insert
+    expect(stored!.request.scheduledNonce).toBeUndefined()
   })
 })

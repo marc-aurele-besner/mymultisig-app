@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../../../lib/db/neon'
@@ -18,9 +18,16 @@ import {
   resolveReader,
   withSignatureAccess
 } from '../../../lib/api/signatureAccess'
-import { cascadeScope, resolveRequestAccess, UNVERIFIED_MESSAGE, Verdict } from '../../../lib/api/requestAccess'
+import {
+  cascadeScope,
+  requestChainId,
+  resolveRequestAccess,
+  UNVERIFIED_MESSAGE,
+  Verdict
+} from '../../../lib/api/requestAccess'
 import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../lib/api/signatureCheck'
 import { findOwnExecution } from '../../../lib/api/recordExecution'
+import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
 import { findWalletRow } from '../../../lib/db/walletRows'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
@@ -46,10 +53,26 @@ const getHandler = async (req: NextApiRequest, res: NextApiResponse) => {
   const verdict: Verdict = mayAskFor(reader.caller, rows[0].multiSigAddress)
     ? (await resolveRequestAccess(rows[0], reader.caller.address)).verdict
     : 'not-owner'
-  const checks = verdict === 'owner' ? await checkSignatures(rows[0].multiSigAddress, [rows[0] as CheckedRow]) : {}
+  // The other queued requests are read with it: an identical one decides which
+  // of them a scheduled run belongs to.
+  let row = rows[0]
+  if (verdict === 'owner' && !row.isExecuted && !row.isCancelled) {
+    const queued = await db
+      .select()
+      .from(multisigRequests)
+      .where(and(eq(multisigRequests.multiSigAddress, row.multiSigAddress), eq(multisigRequests.isActive, true)))
+    // The reader was checked on this request's chain only.
+    const chainId = requestChainId(row.request)
+    const current = await recordScheduledExecutions(
+      row.multiSigAddress,
+      queued.filter((entry) => requestChainId(entry.request) === chainId)
+    )
+    row = current.find((entry) => entry.id === id) ?? row
+  }
+  const checks = verdict === 'owner' ? await checkSignatures(row.multiSigAddress, [row as CheckedRow]) : {}
   return res.status(200).json({
     message: verdict === 'unknown' ? UNVERIFIED_MESSAGE : 'Data retrieved',
-    content: [withSignatureAccess(rowToMultiSigRequest(rows[0]), verdict, checks[rows[0].id])]
+    content: [withSignatureAccess(rowToMultiSigRequest(row), verdict, checks[row.id])]
   })
 }
 
