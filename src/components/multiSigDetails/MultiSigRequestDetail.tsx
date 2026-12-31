@@ -26,7 +26,7 @@ import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
-import { decodeBatchSessionKeyGrants } from '../../utils/batchSessionKeyGrant'
+import { decodeBatchSessionKeyGrants, signedBatchMode } from '../../utils/batchSessionKeyGrant'
 import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
@@ -249,6 +249,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       : 'success'
   const grant = decodeSessionKeyGrant(requestDetails.request)
   const batchGrants = decodeBatchSessionKeyGrants(requestDetails)
+  const batchMode = signedBatchMode(requestDetails)
   const grantDetails = (stepGrant: (typeof batchGrants)[number]) => (
     <SessionKeyGrantDetails
       grant={stepGrant.grant}
@@ -400,7 +401,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
               DELEGATECALL (runs in the wallet’s own storage context)
             </Detail>
           )}
-          {batchSteps != null && batchSteps.length > 0 && requestDetails.request.strictBatch === true && (
+          {batchSteps != null && batchSteps.length > 0 && batchMode === 'atomic' && (
             <Detail label='Batch mode' wide>
               Atomic — the first failing step reverts every step
             </Detail>
@@ -429,9 +430,13 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
         {batchSteps != null && batchSteps.length > 0 && (
           <div className='border-t border-border p-5 md:p-6'>
             <p className='text-sm font-semibold text-foreground'>Batch steps</p>
-            <p className='mt-0.5 text-sm text-muted-foreground'>
-              Steps run in order; a failed step does not revert the others.
-            </p>
+            {batchMode != null && (
+              <p className='mt-0.5 text-sm text-muted-foreground'>
+                {batchMode === 'atomic'
+                  ? 'Steps run in order; a failed step reverts every step.'
+                  : 'Steps run in order; a failed step does not revert the others.'}
+              </p>
+            )}
             <ol className='mt-3 flex flex-col gap-2'>
               {batchSteps.map((step, i) => {
                 const result = batchResults?.[i]
