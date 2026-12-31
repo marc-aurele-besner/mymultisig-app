@@ -35,8 +35,7 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
     walletVersion
   })
 
-  const sending = state.status === 'estimating' || state.status === 'sending'
-  const settled = state.status === 'mined' || state.status === 'failed'
+  const idle = state.status === 'idle'
 
   return (
     <div className='flex flex-col gap-2'>
@@ -46,18 +45,24 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
         onClick={() => {
           void send()
         }}
-        disabled={sending || settled}
+        disabled={!idle}
       >
         {state.status === 'estimating' && 'Checking...'}
         {state.status === 'sending' && 'Sending to bundler...'}
         {state.status === 'submitted' && 'Submitted — awaiting receipt'}
         {state.status === 'polling' && 'Submitted — awaiting receipt'}
         {state.status === 'mined' && 'Bundled and mined'}
+        {state.status === 'unconfirmed' && 'Sent — receipt not read'}
         {state.status === 'failed' && 'Send failed — try again'}
         {state.status === 'idle' && 'Send to bundler'}
       </Button>
       {notice != null && <p className='text-sm text-muted-foreground'>{notice}</p>}
       {state.status === 'failed' && <p className='text-sm text-destructive'>{state.reason}</p>}
+      {state.status === 'unconfirmed' && (
+        <p className='text-sm text-muted-foreground'>
+          {state.reason} <span className='break-all font-mono'>{state.userOpHash}</span>
+        </p>
+      )}
       {state.status === 'mined' && <p className='text-sm text-primary'>Bundled in tx {state.receipt.txHash}</p>}
     </div>
   )

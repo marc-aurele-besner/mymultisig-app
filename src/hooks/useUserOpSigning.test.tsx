@@ -275,7 +275,9 @@ describe('the stored op and hash of a UserOp', () => {
           ? { callGasLimit: '1', verificationGasLimit: '1', preVerificationGas: '1' }
           : method === 'eth_sendUserOperation'
             ? signedAgain.request.userOpHash
-            : { success: true, userOpHash: signedAgain.request.userOpHash, receipt: {} }
+            : sent == null
+              ? null
+              : { success: true, userOpHash: signedAgain.request.userOpHash, receipt: {} }
       return new Response(JSON.stringify({ result }))
     }) as typeof fetch
     const sender = await mountHook(() =>

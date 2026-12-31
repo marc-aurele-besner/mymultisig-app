@@ -329,7 +329,7 @@ The 0.5.0 Extended wallet is a real ERC-4337 v0.7 IAccount: it exposes `validate
 **G4. Send to bundler**
 
 - Configurable bundler URL: per-chain env var `NEXT_PUBLIC_BUNDLER_URL_<chainId>` with a global `NEXT_PUBLIC_BUNDLER_URL` fallback; per-chain override via the AccountAbstractionPanel (stored in localStorage).
-- On threshold, the detail view shows a Send-to-bundler CTA. The hook sends exactly the signed op (the signatures cover every field): it checks the stored op still hashes to the signed `userOpHash`, stops if `eth_estimateUserOperationGas` asks for more gas than was signed, calls `eth_sendUserOperation`, then polls `eth_getUserOperationReceipt` until `success` is set.
+- On threshold, the detail view shows a Send-to-bundler CTA. The hook first records an existing receipt for the signed `userOpHash` instead of sending again. Otherwise it sends exactly the signed op (the signatures cover every field): it checks the stored op still hashes to the signed `userOpHash`, stops if `eth_estimateUserOperationGas` asks for more gas than was signed, calls `eth_sendUserOperation`, then polls `eth_getUserOperationReceipt` until `success` is set.
 - The bundled tx hash is shown with the chain's explorer link.
 
 **G5. Paymaster**

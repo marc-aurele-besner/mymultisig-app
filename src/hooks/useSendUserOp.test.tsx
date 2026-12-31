@@ -62,6 +62,12 @@ let saveStatus: number
 let sent: PackedUserOpJson[]
 let patches: any[]
 let paymasterCalls: number
+let estimated: PackedUserOpJson | undefined
+// The op ran before this send, its result unsaved.
+let alreadyMined: boolean
+// Receipt polls answered "still pending" after the send.
+let pendingPolls: number
+let pollError: number | undefined
 let notice: string | undefined
 
 beforeEach(() => {
@@ -73,6 +79,10 @@ beforeEach(() => {
   sent = []
   patches = []
   paymasterCalls = 0
+  estimated = undefined
+  alreadyMined = false
+  pendingPolls = 0
+  pollError = undefined
   toasts.length = 0
   const rpcFetch = globalThis.fetch
   const json = (body: object, status = 200) =>
@@ -89,12 +99,19 @@ beforeEach(() => {
     }
     if (!url.startsWith('http://mock.bundler')) return rpcFetch(input as string, init)
     const { method, params } = JSON.parse(String(init?.body))
-    if (method === 'eth_estimateUserOperationGas')
+    if (method === 'eth_estimateUserOperationGas') {
+      estimated = params[0]
       return estimate instanceof Error ? json({ error: { message: estimate.message } }) : json({ result: estimate })
+    }
     if (method === 'eth_sendUserOperation') {
       if (sendError != null) return json({ error: { message: sendError } })
       sent.push(params[0])
       return json({ result: signedHash })
+    }
+    if (!alreadyMined) {
+      if (sent.length === 0) return json({ result: null })
+      if (pollError != null) return json({}, pollError)
+      if (pendingPolls-- > 0) return json({ result: null })
     }
     return json({
       result: {
@@ -184,6 +201,42 @@ describe('sending a signed UserOp', () => {
     const reason = reasonOf(await send())
     expect(reason).toContain(word)
     expect(reason).toContain('sign again')
+  })
+
+  it('estimates the op with the signatures it will be sent with', async () => {
+    await send()
+    expect(estimated!.signature).not.toBe('0x')
+    expect(estimated).toEqual(sent[0]!)
+  })
+
+  it('keeps polling while the op is pending, then saves the result', async () => {
+    pendingPolls = 1
+    expect((await send()).status).toBe('mined')
+    await until(() => patches.length > 0, 'the save')
+    expect(patches[0]).toMatchObject({ isExecuted: true, isSuccessful: true })
+  })
+
+  it('does not call an accepted op a failed send when its receipt cannot be read', async () => {
+    pollError = 502
+    const state = await send()
+    expect(state).toMatchObject({ status: 'unconfirmed', userOpHash: signedHash })
+    expect(state.status === 'unconfirmed' && state.reason).toContain('accepted')
+    expect(patches).toHaveLength(0)
+  })
+
+  it('saves the receipt of an op that already ran instead of sending it again', async () => {
+    alreadyMined = true
+    sendError = 'AA25 invalid account nonce'
+    estimate = { ...enough, verificationGasLimit: '900000' }
+    expect((await send()).status).toBe('mined')
+    expect(sent).toHaveLength(0)
+    await until(() => patches.length > 0, 'the save')
+    expect(patches[0]).toMatchObject({ isExecuted: true, isSuccessful: true })
+  })
+
+  it('warns that the op may have run when the nonce is refused and no receipt is found', async () => {
+    sendError = 'AA25 invalid account nonce'
+    expect(reasonOf(await send())).toContain('may already have run')
   })
 
   it('saves the receipt and the result, leaving what was signed alone', async () => {
