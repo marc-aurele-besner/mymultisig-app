@@ -16,6 +16,7 @@ import {
   type AbiEvent,
   type Hex
 } from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
 import { sepolia } from 'viem/chains'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
@@ -108,6 +109,16 @@ type Chain = {
   down?: boolean
   receiptDown?: boolean
   schedulesDown?: boolean
+  // The wallet's own fields (name, version, nonce), with ownership still read.
+  walletDown?: boolean
+  // What a contract signer answers to isValidSignature; reverts by default.
+  contractAccepts?: boolean
+  // Accounts without code; every other address has some.
+  eoas?: string[]
+  // Every RPC method asked for, when a test counts them.
+  asked?: string[]
+  // Contract signers cannot be asked.
+  signersDown?: boolean
 }
 let chain: Chain
 
@@ -138,6 +149,7 @@ const read = (data: Hex): Hex => {
     nonce: chain.nonce,
     timelockDelay: chain.timelockDelay,
     getApprovedOwners: [],
+    allowOnlyOwnerRequest: false,
     isOwner: functionName === 'isOwner' && chain.owners.includes(String(args![0]).toLowerCase()),
     scheduledReadyAt: functionName === 'scheduledReadyAt' ? (chain.schedules.get(args![0] as Hex) ?? 0n) : 0n
   }
@@ -146,7 +158,8 @@ const read = (data: Hex): Hex => {
 
 const request = async ({ method, params }: { method: string; params?: any }) => {
   if (chain.down) throw new Error('rpc down')
-  if (method === 'eth_getCode') return '0x6000'
+  chain.asked?.push(method)
+  if (method === 'eth_getCode') return chain.eoas?.includes(String(params[0]).toLowerCase()) ? '0x' : '0x6000'
   if (method === 'eth_getTransactionByHash')
     return (
       chain.sent && {
@@ -194,8 +207,15 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
   }
   if (method !== 'eth_call') throw new Error(`unexpected ${method}`)
   const data = params[0].data as Hex
+  if (data.startsWith('0x1626ba7e')) {
+    if (chain.signersDown) throw new Error('rpc down')
+    if (chain.contractAccepts) return `0x1626ba7e${'0'.repeat(56)}`
+    throw Object.assign(new Error('execution reverted'), { code: 3 })
+  }
   const scheduleRead = encodeFunctionData({ abi, functionName: 'scheduledReadyAt', args: [TX] }).slice(2, 10)
   if (chain.schedulesDown && data.includes(scheduleRead)) throw new Error('rpc down')
+  const nonceRead = encodeFunctionData({ abi, functionName: 'nonce' }).slice(2)
+  if (chain.walletDown && data.includes(nonceRead)) throw new Error('rpc down')
   let calls: readonly { callData: Hex }[]
   try {
     calls = decodeFunctionData({ abi: multicall3Abi, data }).args![0] as readonly { callData: Hex }[]
@@ -476,4 +496,166 @@ describe('a request whose stored call cannot be hashed', () => {
       expect(state()).toEqual({ run: 'kept', other: 'kept', bad: 'kept', scheduled: 'kept' })
     })
   }
+})
+
+// --- signatures a schedule made stale ----------------------------------------
+
+// Anvil's first public dev key; nothing here ever reaches a real chain.
+const signer = privateKeyToAccount('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80')
+
+const signedAt = async (id: string, request: MultiSigExecTransactionArgs, nonce: bigint): Promise<Row> => ({
+  ...row(id, request),
+  signatures: [await signer.sign({ hash: hashAt(request, nonce) })],
+  ownerSigners: [signer.address]
+})
+
+describe('signatures a schedule made stale', () => {
+  const LIST_ROUTE = '../../pages/api/multisig-requests/index'
+  const RESET_ROUTE = '../../pages/api/multisig-requests/[id]/reset'
+
+  const list = async (as: string | null = OWNER) => {
+    const { default: handler } = await import(LIST_ROUTE)
+    const req = { method: 'GET', query: { multiSigAddress: WALLET }, headers: {}, signedInAs: as }
+    let json: any
+    const res = { status: () => res, json: (v: unknown) => ((json = v), res), setHeader: () => res }
+    await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse)
+    return Object.fromEntries((json.content as Row[]).map((r) => [r.id, r.signatureCheck]))
+  }
+
+  // Signed at nonce 5, then another request was scheduled and took it.
+  beforeEach(async () => {
+    rows = [
+      await signedAt('stale', args(OWNER), 5n),
+      await signedAt('other-stale', args(OWNER, { value: '2' }), 5n),
+      await signedAt('fresh', args(OWNER, { value: '3' }), 6n),
+      await signedAt('pinned', args(OWNER, { value: '4', txnNonce: '8' }), 8n),
+      await signedAt('spent', args(OWNER, { value: '5', txnNonce: '4' }), 4n)
+    ]
+    chain.nonce = 6n
+    chain.eoas = [signer.address.toLowerCase()]
+  })
+
+  const stale = { status: 'stale', staleSigners: [signer.address] }
+
+  it('flags them to an owner, and leaves a valid pinned nonce alone', async () => {
+    expect(await list()).toEqual({
+      stale,
+      'other-stale': stale,
+      fresh: undefined,
+      pinned: undefined,
+      spent: { status: 'spent' }
+    })
+  })
+
+  it('tells nobody else', async () => {
+    expect(Object.values(await list(null)).filter(Boolean)).toEqual([])
+    expect(Object.values(await list(REMOVED)).filter(Boolean)).toEqual([])
+  })
+
+  it('does not call the request that was scheduled stale', async () => {
+    rows[0]!.request.scheduledNonce = '5'
+    chain.schedules.set(hashAt(rows[0]!.request, 5n), 4_000_000_000n)
+    expect((await list()).stale).toBeUndefined()
+  })
+
+  it('asks a contract owner whether its signature still holds', async () => {
+    chain.owners = [OWNER, signer.address.toLowerCase()]
+    chain.eoas = []
+    expect((await list()).stale).toEqual(stale)
+    chain.contractAccepts = true
+    expect((await list()).stale).toBeUndefined()
+  })
+
+  it('says it could not tell when the wallet cannot be read', async () => {
+    chain.walletDown = true
+    const found = await list()
+    expect(found.stale).toEqual({ status: 'unknown' })
+    expect(found.fresh).toEqual({ status: 'unknown' })
+  })
+
+  it('resets a stale request without cancelling the rest of the queue', async () => {
+    const { status, json } = await call(RESET_ROUTE, 'POST', 'stale')
+    expect(status).toBe(200)
+    expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'stale' })
+    expect(Object.values(state())).toEqual(['kept', 'kept', 'kept', 'kept', 'kept'])
+    expect(rows[0]!.signatures).toEqual([])
+    expect(rows[1]!.signatures).toHaveLength(1)
+  })
+
+  it('changes nothing on a reset when it cannot tell', async () => {
+    chain.walletDown = true
+    const { status, json } = await call(RESET_ROUTE, 'POST', 'stale')
+    expect(status).toBe(503)
+    expect(json.retryable).toBe(true)
+    expect(rows[0]!.signatures).toHaveLength(1)
+    expect(Object.values(state())).toEqual(['kept', 'kept', 'kept', 'kept', 'kept'])
+  })
+
+  it('still cascades a reset of a request whose signatures hold', async () => {
+    const { json } = await call(RESET_ROUTE, 'POST', 'fresh')
+    expect(json.cascade.cancelledIds).toContain('stale')
+  })
+
+  it('treats a reset sent as a PATCH the same way', async () => {
+    const { json } = await call(PATCH_ROUTE, 'PATCH', 'stale', { signatures: [], ownerSigners: [] })
+    expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'stale' })
+    expect(Object.values(state())).toEqual(['kept', 'kept', 'kept', 'kept', 'kept'])
+  })
+
+  // POST and PATCH store whatever they are sent.
+  const malformed: [string, (stored: Row) => void][] = [
+    ['a signature with no signer', (r) => r.signatures.push(r.signatures[0])],
+    ['only signatures', (r) => (r.ownerSigners = [])],
+    ['a signer that is not an address', (r) => (r.ownerSigners = ['nobody'])],
+    ['a signer with a wrong checksum', (r) => (r.ownerSigners = [`0x${'aB'.repeat(20)}`])],
+    ['a signature that is not hex', (r) => (r.signatures = ['not hex'])],
+    ['a signature that is not a string', (r) => (r.signatures = [null])]
+  ]
+  for (const [what, spoil] of malformed) {
+    it(`can reset a request with ${what}`, async () => {
+      spoil(rows[0]!)
+      expect((await list()).stale?.status).toBe('stale')
+      const { status, json } = await call(RESET_ROUTE, 'POST', 'stale')
+      expect(status).toBe(200)
+      expect(json.cascade).toEqual({ cancelledIds: [], skipped: 'stale' })
+    })
+  }
+
+  it('does not let a signature with no signer pass beside one that holds', async () => {
+    rows[2]!.signatures.push(rows[2]!.signatures[0])
+    expect((await list()).fresh).toEqual({ status: 'stale', staleSigners: [] })
+  })
+
+  const madeUp = (count: number) => Array.from({ length: count }, (_, i) => `0x${(i + 1).toString(16).padStart(40, '0')}`)
+
+  it('asks no made-up signer anything', async () => {
+    const signers = madeUp(500)
+    rows = [{ ...rows[0]!, signatures: signers.map(() => '0x1234'), ownerSigners: signers }]
+    chain.eoas = []
+    chain.asked = []
+    expect((await list()).stale?.status).toBe('stale')
+    expect(chain.asked.length).toBeLessThan(15)
+  })
+
+  it('asks a contract owner once however often a request names it', async () => {
+    chain.owners = [OWNER, signer.address.toLowerCase()]
+    chain.eoas = []
+    rows = [
+      {
+        ...rows[0]!,
+        signatures: Array.from({ length: 500 }, () => '0x1234'),
+        ownerSigners: Array.from({ length: 500 }, () => signer.address)
+      }
+    ]
+    chain.asked = []
+    expect((await list()).stale?.status).toBe('stale')
+    expect(chain.asked.length).toBeLessThan(15)
+  })
+
+  it('still says it could not tell when a contract owner cannot be asked', async () => {
+    chain.owners = [OWNER, signer.address.toLowerCase()]
+    chain.eoas = []
+    chain.signersDown = true
+    expect((await list()).stale).toEqual({ status: 'unknown' })
+  })
 })

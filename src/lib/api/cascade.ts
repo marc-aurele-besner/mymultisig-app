@@ -46,8 +46,8 @@ export type CascadeTrigger = 'executed' | 'failed' | 'reset' | 'cancelled'
 
 export type CascadeResult = {
   cancelledIds: string[]
-  // Why an execution cancelled nothing.
-  skipped?: 'timelock' | 'unverified'
+  // Why an execution, or a reset of outdated signatures, cancelled nothing.
+  skipped?: 'timelock' | 'unverified' | 'stale'
 }
 
 export type CascadeSource = {

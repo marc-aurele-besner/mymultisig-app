@@ -4,7 +4,8 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { getDb } from '../../../../lib/db/neon'
 import { multisigRequests } from '../../../../lib/db/schema'
 import { rowToMultiSigRequest } from '../../../../lib/db/mappers'
-import { cascadeInvalidate, requestWithoutBlob } from '../../../../lib/api/cascade'
+import { cascadeInvalidate, requestWithoutBlob, type CascadeResult } from '../../../../lib/api/cascade'
+import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../../lib/api/signatureCheck'
 import { parseIdParam, withVerifiedAsOwner } from '../../../../lib/api/middleware'
 import { cascadeScope } from '../../../../lib/api/requestAccess'
 import { findWalletRow } from '../../../../lib/db/walletRows'
@@ -28,23 +29,31 @@ const resetHandler = withVerifiedAsOwner(parseIdParam, async (_req, res, address
     return res.status(404).json({ message: 'Data not found' })
   }
   const existing = rows[0]
+  // Read before the signatures are wiped. Resetting ones the chain no longer
+  // accepts invalidates nothing else, so the queue is left as it is.
+  const check = (await checkSignatures(existing.multiSigAddress, [existing as CheckedRow], access.chainId))[id]
+  if (check?.status === 'unknown')
+    return res.status(503).json({ message: SIGNATURES_UNCHECKED_MESSAGE, retryable: true })
   await db
     .update(multisigRequests)
     .set({ request: requestWithoutBlob(), signatures: [], ownerSigners: [] })
     .where(eq(multisigRequests.id, id))
   await clearRequestSignatures(id)
 
-  const scope = await cascadeScope(existing, access, address)
-  const cascade = await cascadeInvalidate(
-    {
-      id: existing.id,
-      multiSigAddress: existing.multiSigAddress,
-      txnNonce: existing.txnNonce ?? null
-    },
-    'reset',
-    (await findWalletRow(existing.multiSigAddress, scope.chainId))?.nonce ?? null,
-    scope
-  )
+  const cascadeFromReset = async (): Promise<CascadeResult> => {
+    const scope = await cascadeScope(existing, access, address)
+    return cascadeInvalidate(
+      {
+        id: existing.id,
+        multiSigAddress: existing.multiSigAddress,
+        txnNonce: existing.txnNonce ?? null
+      },
+      'reset',
+      (await findWalletRow(existing.multiSigAddress, scope.chainId))?.nonce ?? null,
+      scope
+    )
+  }
+  const cascade: CascadeResult = check != null ? { cancelledIds: [], skipped: 'stale' } : await cascadeFromReset()
 
   if (existing.signatures.length > 0) {
     await trackTransactionReset({

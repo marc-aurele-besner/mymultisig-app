@@ -69,7 +69,7 @@ const MobileTabBar: React.FC<{ onOpenMenu: () => void }> = ({ onOpenMenu }) => {
             label: 'Inbox',
             icon: BellIcon,
             active: path === '/',
-            count: items.filter((i) => i.status === 'sign' || i.status === 'execute').length
+            count: items.filter((i) => i.status === 'sign' || i.status === 'execute' || i.status === 'outdated').length
           },
           {
             href: walletHref(wallet.address, 'requests'),

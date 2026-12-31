@@ -19,6 +19,7 @@ import {
   withSignatureAccess
 } from '../../../lib/api/signatureAccess'
 import { cascadeScope, resolveRequestAccess, UNVERIFIED_MESSAGE, Verdict } from '../../../lib/api/requestAccess'
+import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../lib/api/signatureCheck'
 import { findOwnExecution } from '../../../lib/api/recordExecution'
 import { findWalletRow } from '../../../lib/db/walletRows'
 
@@ -45,9 +46,10 @@ const getHandler = async (req: NextApiRequest, res: NextApiResponse) => {
   const verdict: Verdict = mayAskFor(reader.caller, rows[0].multiSigAddress)
     ? (await resolveRequestAccess(rows[0], reader.caller.address)).verdict
     : 'not-owner'
+  const checks = verdict === 'owner' ? await checkSignatures(rows[0].multiSigAddress, [rows[0] as CheckedRow]) : {}
   return res.status(200).json({
     message: verdict === 'unknown' ? UNVERIFIED_MESSAGE : 'Data retrieved',
-    content: [withSignatureAccess(rowToMultiSigRequest(rows[0]), verdict)]
+    content: [withSignatureAccess(rowToMultiSigRequest(rows[0]), verdict, checks[rows[0].id])]
   })
 }
 
@@ -103,6 +105,14 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
     Array.isArray(patch.signatures) && (patch.signatures as unknown[]).length === 0 && existing.signatures.length > 0
   const newSignatureCount = Array.isArray(patch.signatures) ? (patch.signatures as unknown[]).length : null
   const signatureAdded = newSignatureCount != null && newSignatureCount > existing.signatures.length
+  // A reset of signatures the chain no longer accepts invalidates nothing else.
+  let outdated = false
+  if (signaturesReset && !execFlipped) {
+    const check = (await checkSignatures(existing.multiSigAddress, [existing as CheckedRow], access.chainId))[id]
+    if (check?.status === 'unknown')
+      return res.status(503).json({ message: SIGNATURES_UNCHECKED_MESSAGE, retryable: true })
+    outdated = check != null
+  }
   // The caller is the user behind an added signature or the execution.
   const callerUserId = execFlipped || signatureAdded ? await ensureUserId(callerAddress) : null
 
@@ -134,8 +144,8 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   //   - signatures dropped to [] while existing had any: a reset
   //     carried through PATCH (the dedicated /reset endpoint also runs
   //     cascade; this catches PATCH-based resets too).
-  let cascade: CascadeResult = { cancelledIds: [] }
-  if (execFlipped || signaturesReset) {
+  let cascade: CascadeResult = outdated ? { cancelledIds: [], skipped: 'stale' } : { cancelledIds: [] }
+  if (execFlipped || (signaturesReset && !outdated)) {
     const scope = await cascadeScope(existing, access, callerAddress)
     cascade = await cascadeInvalidate(
       {

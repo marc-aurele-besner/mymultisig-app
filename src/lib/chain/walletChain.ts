@@ -17,6 +17,9 @@ export const walletAbi = parseAbi([
   'function allowOnlyOwnerRequest() view returns (bool)'
 ])
 
+const eip1271Abi = parseAbi(['function isValidSignature(bytes32, bytes) view returns (bytes4)'])
+const EIP1271_MAGIC = '0x1626ba7e'
+
 const multicallAbi = parseAbi([
   'struct Call3 { address target; bool allowFailure; bytes callData; }',
   'struct Result { bool success; bytes returnData; }',
@@ -52,9 +55,9 @@ const isRevert = (error: unknown): boolean => {
 
 // The call's return data, or null when the address did not answer it (no code,
 // or a revert).
-const ethCall = async (chainId: number, to: Address, data: Hex): Promise<Hex | null> => {
+const ethCall = async (chainId: number, to: Address, data: Hex, from?: Address): Promise<Hex | null> => {
   try {
-    const result = await withDeadline(serverClient(chainId).call({ to, data }))
+    const result = await withDeadline(serverClient(chainId).call({ to, data, account: from }))
     return result.data ?? null
   } catch (error) {
     if (isRevert(error)) return null
@@ -65,6 +68,19 @@ const ethCall = async (chainId: number, to: Address, data: Hex): Promise<Hex | n
 export const hasCode = async (chainId: number, address: Address): Promise<boolean> => {
   const code = await withDeadline(serverClient(chainId).getCode({ address }))
   return code != null && code !== '0x'
+}
+
+// What `wallet` gets when it asks the contract `signer` about a vote (EIP-1271).
+export const isValidContractSignature = async (
+  chainId: number,
+  signer: Address,
+  wallet: Address,
+  hash: Hex,
+  signature: Hex
+): Promise<boolean> => {
+  const data = encodeFunctionData({ abi: eip1271Abi, functionName: 'isValidSignature', args: [hash, signature] })
+  const result = await ethCall(chainId, signer, data, wallet)
+  return result != null && result.startsWith(EIP1271_MAGIC)
 }
 
 // Several reads of one wallet in one call: each result is null when the wallet
