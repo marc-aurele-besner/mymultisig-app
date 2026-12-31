@@ -113,7 +113,7 @@ const createHandler = withVerifiedAs(
       const checked = await checkAddedSignatures(
         String(doc.multiSigAddress),
         args,
-        doc.txnNonce as string | undefined,
+        txnNonceColumn(args),
         doc.signatures.map((signature, i) => ({ signature, signer: signers[i] }))
       )
       if (checked === 'mismatch') return res.status(400).json({ message: WRONG_CHAIN_SIGNATURE_MESSAGE })

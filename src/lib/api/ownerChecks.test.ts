@@ -1385,6 +1385,40 @@ describe('a signature added to a request with a chain', () => {
     expect((await add(await signOn(sepolia.id, bob, 7))).statusCode).toBe(200)
   })
 
+  it('is checked at the nonce the same patch pins', async () => {
+    const row = tagged(sepolia.id, { txnNonce: '7', signatures: '' })
+    tables.multisig_requests = [{ ...row, txnNonce: '7' }]
+    const repin = async (signedAt: number) =>
+      patch(alice.address, {
+        request: { txnNonce: '9' },
+        signatures: [await signOn(sepolia.id, bob, signedAt)],
+        ownerSigners: [bob.address]
+      })
+    expect((await repin(7)).statusCode).toBe(400)
+    expect(stored().signatures).toEqual([])
+    expect((await repin(9)).statusCode).toBe(200)
+    expect(stored().txnNonce).toBe('9')
+  })
+
+  it.each([
+    ['unpinned', {}, 5, 9],
+    ['pinned to another', { txnNonce: '7' }, 7, 9]
+  ])('of a new request %s ignores a nonce sent beside it', async (_, pin, right, beside) => {
+    const create = async (signedAt: number) => {
+      tables.multisig_requests = []
+      return propose(
+        { ...appCall, ...pin },
+        {
+          txnNonce: String(beside),
+          signatures: [await signOn(sepolia.id, alice, signedAt)],
+          ownerSigners: [alice.address]
+        }
+      )
+    }
+    expect((await create(beside)).statusCode).toBe(400)
+    expect((await create(right)).statusCode).toBe(200)
+  })
+
   it('of a contract owner is left to the wallet', async () => {
     chains.get(sepolia.id)!.set(CONTRACT_OWNER, 'not-a-wallet')
     expect((await add(`0x${'5'.repeat(130)}`, CONTRACT_OWNER)).statusCode).toBe(200)

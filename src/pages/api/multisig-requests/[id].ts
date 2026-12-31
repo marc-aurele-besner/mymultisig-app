@@ -155,7 +155,13 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
     const added = (patch.signatures as unknown[])
       .slice(stored)
       .map((signature, i) => ({ signature, signer: signers[stored + i] }))
-    const verdict = await checkAddedSignatures(existing.multiSigAddress, nextRequest, existing.txnNonce, added)
+    const verdict = await checkAddedSignatures(
+      existing.multiSigAddress,
+      nextRequest,
+      // The nonce as this patch leaves it, not the column as it was read.
+      txnNonceColumn(nextRequest),
+      added
+    )
     if (verdict === 'mismatch') return res.status(400).json({ message: WRONG_CHAIN_SIGNATURE_MESSAGE })
     if (verdict === 'unknown') return res.status(503).json({ message: UNCHECKED_SIGNATURE_MESSAGE, retryable: true })
   }
