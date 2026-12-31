@@ -32,7 +32,6 @@ beforeAll(() => {
     requested.push(url)
     if (url !== RPC_URL) return json({ data: '0x01' })
     const { id, params } = JSON.parse(init.body)
-    // The lookup's callback would answer "true".
     if (params[0].data.startsWith('0xaabbccdd'))
       return json({ jsonrpc: '2.0', id, result: encodeAbiParameters([{ type: 'bool' }], [true]) })
     return json({ jsonrpc: '2.0', id, error: { code: 3, message: 'execution reverted', data: offchainLookup } })
