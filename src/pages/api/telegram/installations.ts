@@ -116,33 +116,31 @@ const handler = withSession(async (req, res, verified) => {
     }
 
     // 4. Persist. Deactivate the previous active row, then insert the
-    //    new one. Inside a transaction so a partial failure leaves the
-    //    DB in the pre-install state.
+    //    new one. db.batch() runs both in one transaction (neon-http has no
+    //    db.transaction()), so a partial failure leaves the DB in the
+    //    pre-install state.
     const db = getDb()
     const botTokenEncrypted = encryptToken(token)
     const webhookSecretEncrypted = encryptToken(secret)
 
-    const inserted = await db.transaction(async (tx) => {
-      const deactivated = await deactivateAllInstallations(tx as any)
-      if (deactivated.length > 0) {
-        console.warn(
-          `telegram: deactivating ${deactivated.length} previous active installation(s) on new install`
-        )
-      }
-      const [row] = await tx
+    const [deactivated, [inserted]] = await db.batch([
+      deactivateAllInstallations(db),
+      db
         .insert(telegramInstallations)
         .values({
-          botUsername: meResult.username as string,
-          botId: meResult.id as number,
+          botUsername: meResult.username,
+          botId: meResult.id,
           botTokenEncrypted,
           webhookSecretEncrypted,
           installedByWallet: verified,
           isActive: true
         })
         .returning()
-      if (row == null) throw new Error('telegram insert returned no row')
-      return row
-    })
+    ])
+    if (deactivated.length > 0) {
+      console.warn(`telegram: deactivating ${deactivated.length} previous active installation(s) on new install`)
+    }
+    if (inserted == null) throw new Error('telegram insert returned no row')
 
     return res.status(201).json({ installation: rowToTelegramInstallation(inserted) })
   }
