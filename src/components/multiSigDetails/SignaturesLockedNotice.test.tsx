@@ -1,59 +1,35 @@
-// Run with `bun test src/components/`. An owner opening a request on a wallet
-// nobody saved: the API keeps the signatures from them until it is.
+// Run with `bun test src/components/`. Signing in to load the signatures of a
+// request, and what is said when the API still keeps them back.
 import React, { act } from 'react'
-import type { Abi } from 'viem'
-import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
-import { answer, installMockChain, mockSonner, mount, OWNER, until } from '../../test/mockChain'
+import { installMockChain, mockSonner, mount, OWNER, until } from '../../test/mockChain'
 import { click } from '../../test/miniDom'
-import type { MultiSig } from '../../models/MultiSigs'
 
 mockSonner()
-
-const WALLET = '0x1111111111111111111111111111111111111111' as const
-const OTHER = '0x3333333333333333333333333333333333333333' as const
-const abi = MyMultiSigExtended as Abi
 
 const realFetch = globalThis.fetch
 afterEach(() => {
   globalThis.fetch = realFetch
 })
 
-// A signed-in OWNER against an API that shares signatures once the saved row
-// lists them.
-const setup = async (onChainOwners: readonly string[]) => {
+// A signed-in OWNER against an API that answers the request read with `request`.
+const setup = async (request: object) => {
   const { default: Notice } = await import('./SignaturesLockedNotice')
-  const { default: useMultiSigs } = await import('../../states/multiSigs')
   const { SIWE_SESSION_EVENT } = await import('../../utils/siwe')
-  useMultiSigs.setState({ multiSigs: [] })
-  const { chain, restore } = installMockChain()
-  const reads: [string, unknown][] = [
-    ['name', 'Treasury'],
-    ['version', '0.5.3'],
-    ['threshold', 2],
-    ['ownerCount', BigInt(onChainOwners.length)],
-    ['nonce', 0n],
-    ['getOwners', onChainOwners],
-    ['allowOnlyOwnerRequest', false]
-  ]
-  reads.forEach(([name, value]) => answer(chain, abi, name, () => value))
+  const { restore } = installMockChain()
 
-  const saved: MultiSig[] = []
+  const posted: string[] = []
   const rpcFetch = globalThis.fetch
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String((input as { url?: string }).url ?? input)
     const json = (body: object) => new Response(JSON.stringify(body))
     if (url === '/api/siwe/session') return json({ address: OWNER })
-    if (url === '/api/multisig-wallets') {
-      saved.push(JSON.parse(String(init!.body)))
-      return json({ message: 'Add content done' })
-    }
-    if (url === '/api/multisig-requests/request')
-      return json({ content: [{ signaturesRedacted: !saved.some((w) => w.owners.includes(OWNER)) }] })
+    if (url === '/api/multisig-wallets') posted.push(url)
+    if (url === '/api/multisig-requests/request') return json({ content: [request] })
     return rpcFetch(input as string, init)
   }) as unknown as typeof fetch
 
-  const view = await mount(() => <Notice isOwner requestId='request' multiSigAddress={WALLET} />)
+  const view = await mount(() => <Notice isOwner requestId='request' />)
   // The mini DOM delivers no events, so record what gets dispatched.
   let announced = 0
   window.dispatchEvent = (event) => {
@@ -62,10 +38,9 @@ const setup = async (onChainOwners: readonly string[]) => {
   }
   await act(async () => void click(view.container, 'Sign in to load signatures'))
   return {
-    saved,
+    posted,
     view,
     announced: () => announced,
-    stored: () => useMultiSigs.getState().multiSigs,
     close: async () => {
       await view.unmount()
       restore()
@@ -73,21 +48,26 @@ const setup = async (onChainOwners: readonly string[]) => {
   }
 }
 
-describe('SignaturesLockedNotice on an unsaved wallet', () => {
-  it('saves the wallet with its on-chain owners and announces the access', async () => {
-    const { saved, stored, announced, close } = await setup([OTHER, OWNER])
+describe('SignaturesLockedNotice sign-in', () => {
+  it('announces the access without saving the wallet', async () => {
+    const { posted, announced, close } = await setup({ signaturesRedacted: false, request: {} })
     await until(() => announced() === 1, 'the refetch event')
-    expect(saved).toHaveLength(1)
-    expect(saved[0]).toMatchObject({ address: WALLET, owners: [OTHER, OWNER], threshold: 2, walletType: 'extended' })
-    expect(stored().map((w) => w.address)).toEqual([WALLET])
+    expect(posted).toEqual([])
     await close()
   })
 
-  it('says why and saves nothing when the wallet is not an owner on chain', async () => {
-    const { saved, view, announced, close } = await setup([OTHER])
-    await until(() => view.container.textContent.includes('is not an owner'), 'the error')
-    expect(saved).toEqual([])
-    expect(announced()).toBe(0)
-    await close()
+  const withheld: [string, object, string][] = [
+    ['the request is for another chain', { request: { chainId: 11155111 } }, 'This request is for '],
+    ['the request records no chain', { request: {} }, 'does not record its network'],
+    ['the chain could not be read', { request: {}, signaturesUnverified: true }, 'could not be checked on chain']
+  ]
+  withheld.forEach(([when, request, reason]) => {
+    it(`says why when ${when}`, async () => {
+      const { posted, view, announced, close } = await setup({ signaturesRedacted: true, ...request })
+      await until(() => view.container.textContent.includes(reason), 'the reason')
+      expect(posted).toEqual([])
+      expect(announced()).toBe(0)
+      await close()
+    })
   })
 })
