@@ -11,7 +11,7 @@ import {
 import { privateKeyToAccount } from 'viem/accounts'
 
 import { ApiClient } from './api'
-import { defaultFactory, explorerAddressUrl, explorerTxUrl, getChain } from './chains'
+import { defaultFactory, explorerAddressUrl, explorerTxUrl, getChain, SUPPORTED_CHAINS } from './chains'
 import { describeCall, type DecodedCall } from './decode'
 import {
   createMultiSig,
@@ -79,6 +79,18 @@ const staleOwnerCall = (wallet: WalletInfo, request: StoredRequest): OwnerCallPr
         owners: wallet.owners,
         call: request.request
       })
+
+// A request is signed and run only on the chain it records. Requests stored by
+// older clients record none and stay usable. A recorded value that is not a
+// chain id matches no chain.
+const assertRequestChain = (request: StoredRequest, chainId: number) => {
+  const recorded: unknown = request.request.chainId
+  if (recorded == null || Number(recorded) === chainId) return
+  const id = Number(recorded)
+  const name = SUPPORTED_CHAINS.find((c) => c.id === id)?.name
+  const chain = name ? `${name} (chain ${id})` : Number.isFinite(id) ? `chain ${id}` : 'an unknown network'
+  throw new Error(`Request ${request.id} belongs to ${chain}, not chain ${chainId}.`)
+}
 
 const isPinned = (args: { txnNonce?: string }) => args.txnNonce != null && args.txnNonce !== ''
 
@@ -317,6 +329,7 @@ export class MyMultiSigClient {
 
   async getRequestStatus(chainId: number, requestId: string): Promise<RequestStatus> {
     const request = await this.fetchRequest(requestId)
+    assertRequestChain(request, chainId)
     const signaturesRedacted = request.signaturesRedacted === true
     const wallet = await this.getWallet(chainId, request.multiSigAddress)
     const typedData = requestTypedData(wallet, request.request)

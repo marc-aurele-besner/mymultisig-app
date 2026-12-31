@@ -33,7 +33,7 @@ if (status.readyToExecute) await client.executeRequest(11155111, id)
 
 - **`MyMultiSigClient`** is the high-level client:
   - wallets: `getWallet`, `listMyWallets`, `createWallet`, `predictWalletAddress`;
-  - requests: `listRequests`, `getRequestStatus`, `proposeTransaction`, `approveRequest`, `executeRequest`, `cancelRequest`, `resetRequest`.
+  - requests: `listRequests`, `getRequestStatus`, `proposeTransaction`, `approveRequest`, `executeRequest`, `cancelRequest`, `resetRequest`. `getRequestStatus`, `approveRequest` and `executeRequest` refuse a chain other than the one the request records in `request.chainId`; a request that records none works on the chain you pass.
 - **`ApiClient`** is a typed REST client. It authenticates with a Bearer API key, or with SIWE using a local key (`siweLogin`).
 - **`mymultisig-sdk/protocol`** holds the pure protocol helpers that the mymultisig.app web app uses too:
   - `buildTransactionTypedData` (EIP-712 for every wallet version);
