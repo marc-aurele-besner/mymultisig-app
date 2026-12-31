@@ -10,6 +10,7 @@ import {
   decodeFunctionData,
   encodeFunctionData,
   encodeFunctionResult,
+  getAddress,
   parseAbi
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -127,6 +128,8 @@ jest.mock('../chain/rpc', () => ({
 type Row = Record<string, any>
 const tables: Record<string, Row[]> = { multisig_requests: [], multisig_wallets: [] }
 const statements: { sql: string; params: unknown[] }[] = []
+// Runs once, just before the next write: another request landing in between.
+let beforeWrite: (() => void) | undefined
 
 const keyOf = (column: any) =>
   Object.entries(getTableColumns(column.table)).find(([, c]) => c === column)?.[0] as string
@@ -191,12 +194,19 @@ const fakeDb = {
       where: (condition: any) => {
         const query = new PgDialect().sqlToQuery(condition)
         statements.push(query)
+        beforeWrite?.()
+        beforeWrite = undefined
+        let written: Row[] = []
         // The cascade is the only multi-row update; its effect is not modelled.
         if (!query.sql.includes('<>')) {
           const plain = Object.fromEntries(Object.entries(patch).filter(([, v]) => !v?.queryChunks))
-          tables[getTableName(table)].forEach((row) => Object.assign(row, plain))
+          const unsignedOnly = query.sql.includes("'[]'::jsonb")
+          written = tables[getTableName(table)].filter(
+            (row) => !unsignedOnly || (row.signatures.length === 0 && ['', '0x', undefined].includes(row.request.signatures))
+          )
+          written.forEach((row) => Object.assign(row, plain))
         }
-        return Object.assign(Promise.resolve(), { returning: () => Promise.resolve([]) })
+        return Object.assign(Promise.resolve(), { returning: () => Promise.resolve(written.map(({ id }) => ({ id }))) })
       }
     })
   }),
@@ -221,6 +231,7 @@ const alice = privateKeyToAccount(`0x${'a1'.repeat(32)}`)
 const bob = privateKeyToAccount(`0x${'b2'.repeat(32)}`)
 const mallory = privateKeyToAccount(`0x${'c3'.repeat(32)}`)
 const WALLET = '0x00000000000000000000000000000000000000aa'
+const CHECKSUM_WALLET = getAddress(WALLET)
 const TARGET = '0x00000000000000000000000000000000000000bb'
 const ID = '6f1c1d2e-0000-4000-8000-000000000001'
 const lower = (a: string) => a.toLowerCase()
@@ -318,6 +329,7 @@ beforeEach(async () => {
   transactions.clear()
   minedAt = Date.now()
   statements.length = 0
+  beforeWrite = undefined
   tables.multisig_requests = [storedRequest({ chainId: sepolia.id })]
   tables.multisig_wallets = []
   deploy(sepolia.id, { owners: [alice.address, bob.address] })
@@ -917,7 +929,13 @@ describe('the stored call of a new request', () => {
   })
 })
 
+const unsign = () => Object.assign(stored(), { signatures: [], ownerSigners: [], request: { ...stored().request, signatures: '' } })
+
 describe('the stored call of an existing request', () => {
+  beforeEach(() => {
+    unsign()
+  })
+
   it.each(malformed)('cannot be changed to %s', async (_, change, field) => {
     // JSON cannot send undefined: a field is blanked with null.
     const request = Object.fromEntries(Object.entries(change).map(([k, v]) => [k, v === undefined ? null : v]))
@@ -945,6 +963,7 @@ describe('the stored call of an existing request', () => {
     const resent = () => JSON.parse(JSON.stringify(stored().request))
 
     it('can still be signed', async () => {
+      Object.assign(stored(), storedRequest({ chainId: sepolia.id }), { request: stored().request })
       const res = await patch(alice.address, {
         request: { ...resent(), signatures: '0xb10bb10b' },
         signatures: ['0x1234', '0x5678'],
@@ -976,5 +995,189 @@ describe('the stored call of an existing request', () => {
       expect(res.statusCode).toBe(400)
       expect(res.body.message.startsWith('request.value ')).toBe(true)
     })
+  })
+})
+
+describe('the signed fields of a request with signatures', () => {
+  const HASH = `0x${'ab'.repeat(32)}`
+  const userOpJson = {
+    sender: WALLET,
+    nonce: '0x1',
+    initCode: '0x',
+    callData: '0xb61d27f6',
+    accountGasLimits: '0x2bf20000000000000000000000000000030d40',
+    preVerificationGas: '0xc350',
+    gasFees: '0x3b9aca0000000000000000000000000077359400',
+    paymasterAndData: '0x',
+    signature: '0x'
+  }
+  const step = { to: CHECKSUMMED, value: '1', data: '0xabcd', txnGas: '30000' }
+  const signed = {
+    ...call,
+    to: CHECKSUMMED,
+    data: '0xabcd',
+    txnNonce: '7',
+    validUntil: '1900000000',
+    operation: '1',
+    batchSteps: [step],
+    mode: 'standard',
+    userOpJson,
+    userOpHash: HASH,
+    userOpSigningHash: HASH,
+    signatures: '0xb10b',
+    chainId: sepolia.id
+  }
+  const resent = (change: Row = {}) => ({ ...structuredClone(stored().request), ...change })
+  const appended = (change: Row = {}) => ({
+    request: resent({ signatures: '0xb10bb10b', ...change }),
+    signatures: [...stored().signatures, '0x5678'],
+    ownerSigners: [...stored().ownerSigners, bob.address]
+  })
+
+  beforeEach(() => {
+    stored().request = structuredClone(signed)
+  })
+
+  const changes: [string, unknown][] = [
+    ['to', TARGET],
+    ['value', '2'],
+    ['data', '0xabce'],
+    ['txnGas', '50001'],
+    ['txnNonce', '8'],
+    ['txnNonce', null],
+    ['validUntil', '1900000001'],
+    ['operation', '0'],
+    ['batchSteps', [{ ...step, value: '2' }]],
+    ['batchSteps', [step, step]],
+    ['batchSteps', null],
+    ['mode', 'userop'],
+    ['userOpJson', { ...userOpJson, callData: '0x00' }],
+    ['userOpJson', { ...userOpJson, preVerificationGas: '0xc351' }],
+    ['userOpHash', `0x${'cd'.repeat(32)}`],
+    ['userOpSigningHash', `0x${'cd'.repeat(32)}`]
+  ]
+
+  it.each(changes)('keeps request.%s (%p)', async (field, value) => {
+    const before = structuredClone(stored())
+    for (const body of [{ request: { [field]: value } }, appended({ [field]: value })]) {
+      const res = await patch(alice.address, body)
+      expect(res.statusCode).toBe(409)
+      expect(res.body.message.startsWith(`request.${field} `)).toBe(true)
+      expect(res.body.message).toMatch(/reset/i)
+    }
+    expect(stored()).toEqual(before)
+  })
+
+  it.each([
+    ['the array alone', { request: { ...signed, signatures: '' } }],
+    ['the combined blob alone', { signatures: [], ownerSigners: [] }]
+  ])('counts signatures stored as %s', async (_, row) => {
+    Object.assign(stored(), structuredClone(row))
+    expect((await patch(alice.address, { request: { value: '2' } })).statusCode).toBe(409)
+  })
+
+  it('refuses a change that clears the signatures at once', async () => {
+    const res = await patch(alice.address, { request: { value: '2' }, signatures: [], ownerSigners: [] })
+    expect(res.statusCode).toBe(409)
+    expect(stored().signatures).toHaveLength(1)
+  })
+
+  it('accepts the same values spelled differently, and keeps the stored spelling', async () => {
+    const res = await patch(
+      alice.address,
+      appended({
+        to: CHECKSUMMED.toLowerCase(),
+        value: '001',
+        data: '0xABCD',
+        txnGas: '050000',
+        txnNonce: '007',
+        validUntil: '01900000000',
+        batchSteps: [{ to: CHECKSUMMED.toLowerCase(), value: '01', data: '0xABCD', txnGas: '030000' }],
+        userOpJson: {
+          ...userOpJson,
+          sender: CHECKSUM_WALLET,
+          nonce: '0x01',
+          callData: '0xB61D27F6',
+          accountGasLimits: `0x${userOpJson.accountGasLimits.slice(2).padStart(64, '0')}`
+        },
+        userOpHash: `0x${'AB'.repeat(32)}`
+      })
+    )
+    expect(res.statusCode).toBe(200)
+    expect(stored().signatures).toHaveLength(2)
+    expect(stored().request).toEqual({ ...signed, signatures: '0xb10bb10b' })
+  })
+
+  it.each([null, '', undefined])('reads an optional field sent as %p as absent', async (blank) => {
+    stored().request = { ...call, signatures: '0xb10b', chainId: sepolia.id }
+    const res = await patch(
+      alice.address,
+      appended({
+        txnNonce: blank,
+        validUntil: blank,
+        operation: blank,
+        batchSteps: blank === '' ? [] : blank,
+        userOpJson: blank,
+        userOpHash: blank
+      })
+    )
+    expect(res.statusCode).toBe(200)
+    expect(Object.keys(stored().request)).not.toContain('txnNonce')
+  })
+
+  it.each([
+    ['a new signature on the full record', () => appended()],
+    ['another UserOp signature', () => appended({ userOpNonce: '0x1', userOpGas, userOpJson: { ...userOpJson } })],
+    ['the scheduled nonce', () => ({ request: { scheduledNonce: '7' } })],
+    [
+      'an execution result',
+      () => ({
+        request: resent({ executionTxHash: HASH, batchResults: [{ success: true, returnData: '0x' }] }),
+        isExecuted: true,
+        isSuccessful: true,
+        dateExecuted: '2'
+      })
+    ],
+    ['the hash the bundler answered with', () => ({ request: resent({ userOpHash: HASH }) })],
+    [
+      'a UserOp receipt',
+      () => ({
+        request: resent({ userOpReceipt: { userOpHash: HASH, success: true } }),
+        isExecuted: true,
+        isSuccessful: true,
+        dateExecuted: '2'
+      })
+    ],
+    ['a cancel', () => ({ isCancelled: true })]
+  ])('accepts %s', async (_, body) => {
+    expect((await patch(alice.address, body())).statusCode).toBe(200)
+  })
+
+  it.each([
+    ['PATCH', () => patch(alice.address, { request: resent({ signatures: '' }), signatures: [], ownerSigners: [] })],
+    ['the reset route', () => invoke('multisig-requests/[id]/reset', { method: 'POST', as: alice.address, query: { id: ID } })]
+  ])('can be edited after a reset by %s', async (_, reset) => {
+    expect((await reset()).statusCode).toBe(200)
+    // The fake database does not run the reset's SQL expression on the JSON.
+    stored().request.signatures = ''
+    expect((await patch(alice.address, { request: { value: '2' } })).statusCode).toBe(200)
+    expect(stored().request.value).toBe('2')
+  })
+
+  it.each(['', '0x'])('lets an unsigned request with the blob %p be edited, and signed at once', async (blob) => {
+    Object.assign(unsign(), { request: { ...signed, signatures: blob } })
+    expect((await patch(alice.address, { request: { value: '2' } })).statusCode).toBe(200)
+    // A first UserOp signature after a reset carries the hash of the current nonce.
+    expect((await patch(alice.address, appended({ userOpHash: `0x${'cd'.repeat(32)}` }))).statusCode).toBe(200)
+    expect(stored().request.userOpHash).toBe(`0x${'cd'.repeat(32)}`)
+  })
+
+  it('does not apply an edit when a signature is stored after the request was read', async () => {
+    unsign()
+    beforeWrite = () => Object.assign(stored(), { signatures: ['0x1234'], ownerSigners: [alice.address] })
+    const res = await patch(alice.address, { request: { value: '2' } })
+    expect(res.statusCode).toBe(409)
+    expect(stored().request.value).toBe('1')
+    expect(stored().signatures).toEqual(['0x1234'])
   })
 })
