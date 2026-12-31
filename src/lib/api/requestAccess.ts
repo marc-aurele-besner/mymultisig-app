@@ -12,6 +12,7 @@ import { isAddress, recoverTypedDataAddress, type Address } from 'viem'
 
 import { buildTransactionTypedData } from '@mymultisig/protocol'
 import { isServerChainId, SERVER_CHAINS } from '../chain/rpc'
+import type { ExecutionResult } from './executionResult'
 import { filterOwners, hasCode, isOwnerOnChain, readWalletFields } from '../chain/walletChain'
 
 // 'unknown': an RPC did not answer and the answer depends on it.
@@ -31,6 +32,8 @@ export type RequestAccess = {
   // The request was seen to execute on chainId and no other supported chain has
   // the wallet, so its rows without a chain can only belong there.
   soleDeployment?: boolean
+  // What the logs say about the execution a non-owner is allowed to record.
+  execution?: ExecutionResult
 }
 
 export const UNVERIFIED_MESSAGE =

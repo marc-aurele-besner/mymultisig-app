@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, sql, type SQL } from 'drizzle-orm'
 import { NextApiRequest, NextApiResponse } from 'next'
 
 import { getDb } from '../../../lib/db/neon'
@@ -27,7 +27,7 @@ import {
   Verdict
 } from '../../../lib/api/requestAccess'
 import { checkSignatures, SIGNATURES_UNCHECKED_MESSAGE, type CheckedRow } from '../../../lib/api/signatureCheck'
-import { findOwnExecution } from '../../../lib/api/recordExecution'
+import { findOwnExecution, withExecutionResult, writeExecutionRecord } from '../../../lib/api/recordExecution'
 import {
   changedSignedField,
   hasStoredSignatures,
@@ -97,7 +97,11 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
     return res.status(404).json({ message: 'Data not found' })
   }
   const existing = existingRows[0]
-  const patch = parseBody(req) as Record<string, unknown>
+  const sent = parseBody(req) as Record<string, unknown>
+  // Whoever records their own execution, the logs say how it went. That covers
+  // an account it removed that still counts as an owner for the moment.
+  const execution = access.execution ?? (await findOwnExecution(sent, existing, callerAddress))?.execution
+  const patch = execution ? withExecutionResult(sent, execution) : sent
 
   // The chain is fixed when the request is created: ownership is checked on it.
   const changes = patch.request as { chainId?: unknown } | null | undefined
@@ -216,11 +220,20 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   const unchanged =
     writesSignatures || patch.ownerSigners != null || signedChange != null ? signaturesUnchanged(existing) : undefined
   if (Object.keys(columns).length > 0) {
-    const written = await db
-      .update(multisigRequests)
-      .set(columns)
-      .where(and(eq(multisigRequests.id, id), stillUnsigned, unchanged))
-      .returning({ id: multisigRequests.id })
+    const write = (unrecorded?: SQL) =>
+      db
+        .update(multisigRequests)
+        .set(columns)
+        .where(and(eq(multisigRequests.id, id), stillUnsigned, unchanged, unrecorded))
+        .returning({ id: multisigRequests.id })
+    // A non-owner's record also holds only while no other request has it.
+    const written = access.execution
+      ? await writeExecutionRecord(
+          String((nextRequest as Record<string, unknown>).executionTxHash),
+          existing,
+          write
+        )
+      : await write()
     if (written.length === 0) {
       return res.status(409).json({ message: 'The request changed while it was being saved. Reload it and try again.' })
     }

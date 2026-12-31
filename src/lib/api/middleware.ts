@@ -125,7 +125,7 @@ export const withVerifiedAs = <T extends unknown[] = []>(
 // 503: the chain could not be read, so nothing is allowed; retryable.
 //
 // `alsoAllow` lets one route accept a narrow write from a wallet that is not
-// (or no longer) an owner, and says what it learnt about the chain. It is never
+// (or no longer) an owner, and says what it learnt from the chain. It is never
 // asked when the answer is unknown.
 export const withVerifiedAsOwner = <T extends unknown[] = []>(
   extractId: (req: NextApiRequest) => string | null,
@@ -142,7 +142,7 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
       req: NextApiRequest,
       row: MultisigRequestRow,
       address: string
-    ) => Promise<Pick<RequestAccess, 'chainId' | 'soleDeployment'> | null>
+    ) => Promise<Pick<RequestAccess, 'chainId' | 'soleDeployment' | 'execution'> | null>
   } = {}
 ): Handler<T> => async (req, res, ...rest) => {
   const result = await resolveCaller(req, options)
