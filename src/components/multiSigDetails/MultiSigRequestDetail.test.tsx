@@ -648,14 +648,14 @@ describe('a session-key grant', () => {
   it('is shown decoded under its batch step', async () => {
     const page = await open(fresh(), makeRequest(batch(SESSION_KEY_MODULE_ADDRESS)))
     await until(() => page.text().includes('Session-key grant'), 'the grant', page.text)
-    expect(page.text()).not.toContain('read from the signed calldata')
+    expect(page.text()).toContain('Batch steps')
     page.close()
   })
 
   it('is shown from the calldata when the batch stores no steps', async () => {
     const page = await open(fresh(), makeRequest({ ...batch(SESSION_KEY_MODULE_ADDRESS), batchSteps: undefined }))
-    await until(() => page.text().includes('Batch step #1, read from the signed calldata'), 'the grant', page.text)
-    expect(page.text()).toContain('Session-key grant')
+    await until(() => page.text().includes('Session-key grant'), 'the grant', page.text)
+    expect(page.text()).toContain('Batch steps')
     page.close()
   })
 
@@ -742,11 +742,90 @@ describe('the batch mode', () => {
   })
 
   it('is not claimed when the calldata is not a batch', async () => {
-    const text = await stepsOf({ ...batch('multiRequest', true), data: '0x' })
+    const page = await open(fresh(), makeRequest({ ...batch('multiRequest', true), data: '0x' }))
+    await until(() => page.text().includes('no steps are listed'), 'the notice', page.text)
+    const text = page.text()
+    page.close()
     expect(text).not.toContain('Batch mode')
     expect(text).not.toContain(KEEPS_GOING)
     expect(text).not.toContain(ALL_OR_NOTHING)
   })
+})
+
+describe('the batch steps', () => {
+  const A = '0x2222222222222222222222222222222222222222' as const
+  const B = '0x3333333333333333333333333333333333333333' as const
+  const C = '0x4444444444444444444444444444444444444444' as const
+  const step = (to: `0x${string}`, value: string, data: `0x${string}` = '0x') => ({ to, value, data, txnGas: '200000' })
+  const signed = [step(A, '1', '0xaa'), step(B, '2', '0xbb')]
+  const data = encodeFunctionData({
+    abi,
+    functionName: 'multiRequest',
+    args: [signed.map((s) => s.to), signed.map((s) => BigInt(s.value)), signed.map((s) => s.data), [200000n, 200000n]]
+  })
+  const DIFFERS = 'stored with this request does not match its signed calldata'
+  const listed = (value: string, to: string, index: number) => `#${index}${to}value 0.00000000000000000${value} ETH`
+
+  const textOf = async (args: Parameters<typeof makeRequest>[0]) => {
+    const page = await open(fresh(), makeRequest({ to: WALLET, value: '0', data, ...args }))
+    await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+    await settle()
+    const text = page.text()
+    page.close()
+    return text
+  }
+
+  const expectSignedSteps = (text: string) => {
+    expect(text).toContain(listed('1', A, 1))
+    expect(text).toContain(listed('2', B, 2))
+    expect(text).not.toContain('#3')
+  }
+
+  it('are listed without a warning when the stored ones match', async () => {
+    const text = await textOf({ batchSteps: signed })
+    expectSignedSteps(text)
+    expect(text).not.toContain(DIFFERS)
+  })
+
+  it('are listed without a warning when none are stored', async () => {
+    const text = await textOf({ batchSteps: undefined })
+    expectSignedSteps(text)
+    expect(text).not.toContain(DIFFERS)
+  })
+
+  const [first, second] = signed as [(typeof signed)[number], (typeof signed)[number]]
+  const differing = [
+    ['a step is missing', [first]],
+    ['there is an extra step', [first, second, step(C, '3')]],
+    ['a target differs', [first, { ...second, to: C }]],
+    ['a value differs', [first, { ...second, value: '9' }]],
+    ['data differs', [first, { ...second, data: '0xcc' as const }]],
+    ['a gas limit differs', [first, { ...second, txnGas: '1' }]],
+    ['the order differs', [second, first]],
+    ['none are left', []]
+  ] as const
+
+  for (const [what, batchSteps] of differing) {
+    it(`come from the signed calldata, with a warning, when ${what}`, async () => {
+      const text = await textOf({ batchSteps: [...batchSteps] })
+      expectSignedSteps(text)
+      expect(text).toContain(DIFFERS)
+    })
+  }
+
+  for (const [what, args] of [
+    ['is another call', { data: '0xdeadbeef' as const }],
+    ['has trailing bytes', { data: `${data}00` as const }],
+    ['is sent to another contract', { to: C }],
+    ['is a DELEGATECALL', { operation: '1' as const }]
+  ] as const) {
+    it(`are not claimed when the calldata ${what}`, async () => {
+      const text = await textOf({ batchSteps: signed, ...args })
+      expect(text).not.toContain('Batch steps')
+      expect(text).toContain(DIFFERS)
+      expect(text).toContain('data' in args ? args.data : data)
+    })
+  }
 })
 
 // Rows stored before the API checked the call can lack fields of it.
@@ -787,17 +866,19 @@ describe('a stored call with fields missing', () => {
   const { value: _value, ...noValue } = step
   const { data: _data, ...noData } = step
   const cases = [
-    ['no target', noTarget, 'Target missing'],
-    ['no value', noValue, 'value missing'],
-    ['no data', noData, 'data missing']
+    ['no target', noTarget],
+    ['no value', noValue],
+    ['no data', noData]
   ] as const
 
-  for (const [what, broken, shown] of cases) {
+  for (const [what, broken] of cases) {
     it(`shows a batch step with ${what}, cancellable but not signable`, async () => {
       const page = await open(fresh(), unsigned(batch([step, broken])))
       await until(() => page.has('Cancel request'), 'the cancel button', page.text)
-      expect(page.text()).toContain('#2')
-      expect(page.text()).toContain(shown)
+      // The one signed step, not the two stored.
+      expect(page.text()).toContain('#1')
+      expect(page.text()).not.toContain('#2')
+      expect(page.text()).toContain('does not match its signed calldata')
       expect(page.text()).toContain('Incomplete')
       await settle()
       expectNotSignable(page)
@@ -841,9 +922,19 @@ describe('a stored call with fields missing', () => {
     const single = await signable(unsigned({ value: 1 } as object))
     expect(single).toContain('0.000000000000000001 ETH')
     expect(single).not.toContain('Missing')
-    const stepped = await signable(unsigned(batch([{ ...step, value: 1 }])))
+    const stepped = await signable(
+      unsigned({
+        ...batch([{ ...step, value: 1 }]),
+        data: encodeFunctionData({
+          abi,
+          functionName: 'multiRequest',
+          args: [[owner.address], [1n], ['0x'], [200000n]]
+        })
+      } as object)
+    )
     expect(stepped).toContain('value 0.000000000000000001 ETH')
     expect(stepped).not.toContain('missing')
+    expect(stepped).not.toContain('does not match')
   })
 
   for (const stored of [{}, '', 'not a list']) {
@@ -852,7 +943,7 @@ describe('a stored call with fields missing', () => {
       await until(() => page.has('Cancel request'), 'the cancel button', page.text)
       await settle()
       expect(page.text()).toContain('Incomplete')
-      expect(page.text()).not.toContain('Batch steps')
+      expect(page.text()).toContain('does not match its signed calldata')
       expectNotSignable(page)
       page.close()
     })

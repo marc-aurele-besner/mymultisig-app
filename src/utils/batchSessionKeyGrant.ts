@@ -11,8 +11,6 @@ export type BatchSessionKeyGrant = {
   value: string
   data: `0x${string}`
   grant: SessionKeyGrant
-  // The stored batch step at this position describes this very call.
-  listed: boolean
 }
 
 // Rows stored before the API checked the call can lack any of these fields.
@@ -34,7 +32,12 @@ const signedBatch = (wallet: string, call: { to: string; data: string; operation
     if ([values, datas, gas].some((list) => list.length !== to.length)) return null
     return {
       atomic: functionName === 'multiRequestStrict',
-      calls: to.map((target, i) => ({ to: target, value: values[i]!.toString(), data: datas[i]! }))
+      calls: to.map((target, i) => ({
+        to: target,
+        value: values[i]!.toString(),
+        data: datas[i]!,
+        txnGas: gas[i]!.toString()
+      }))
     }
   } catch {
     return null
@@ -52,16 +55,42 @@ export const signedBatchMode = ({
   return batch == null ? null : batch.atomic ? 'atomic' : 'best-effort'
 }
 
-// The grants among the steps of a batch request. They are read from the signed
-// calldata: batchSteps is stored beside it and could describe something else.
-export const decodeBatchSessionKeyGrants = ({
-  multiSigAddress,
-  request
-}: Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'request'>): BatchSessionKeyGrant[] =>
-  (signedBatch(multiSigAddress, request)?.calls ?? []).flatMap((call, index) => {
+type BatchRequest = Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'request'>
+
+// The steps of a batch request. They are read from the signed calldata:
+// batchSteps is stored beside it and could describe something else. null when
+// the calldata is not a readable batch.
+export const signedBatchCalls = ({ multiSigAddress, request }: BatchRequest) =>
+  signedBatch(multiSigAddress, request)?.calls ?? null
+
+// Older rows may hold an amount as a number.
+const sameAmount = (a: unknown, b: string) => (typeof a === 'string' || typeof a === 'number') && String(a) === b
+
+// Whether a stored step list says something else than the signed calldata. A
+// request that stores none says nothing.
+export const batchStepsDiffer = (row: BatchRequest): boolean => {
+  const stored: unknown = row.request.batchSteps
+  if (stored == null) return false
+  if (!Array.isArray(stored)) return true
+  const calls = signedBatchCalls(row)
+  if (calls == null) return stored.length > 0
+  return (
+    stored.length !== calls.length ||
+    calls.some((call, i) => {
+      const { to, value, data, txnGas } = (stored[i] ?? {}) as Record<string, unknown>
+      return !(
+        same(to, call.to) &&
+        sameAmount(value, call.value) &&
+        same(data, call.data) &&
+        sameAmount(txnGas, call.txnGas)
+      )
+    })
+  )
+}
+
+// The grants among the steps of a batch request.
+export const decodeBatchSessionKeyGrants = (row: BatchRequest): BatchSessionKeyGrant[] =>
+  (signedBatchCalls(row) ?? []).flatMap((call, index) => {
     const grant = decodeSessionKeyGrant(call)
-    if (grant == null) return []
-    const step = request.batchSteps?.[index]
-    const listed = step != null && same(step.to, call.to) && step.value === call.value && same(step.data, call.data)
-    return [{ index, value: call.value, data: call.data, grant, listed }]
+    return grant == null ? [] : [{ index, value: call.value, data: call.data, grant }]
   })
