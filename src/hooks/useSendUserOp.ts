@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useChainId, useChains } from 'wagmi'
+import { useChainId, useChains, usePublicClient } from 'wagmi'
 
+import { EntryPointAbi } from '../constants/abi/entryPoint'
 import { useNotification } from './notifications'
 import { MultiSigTransactionRequest, UserOpReceipt } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
@@ -11,26 +12,36 @@ import {
   sendUserOperation,
   waitForUserOperationReceipt
 } from '../utils/bundler'
-import { pmGetPaymasterData } from '../utils/paymaster'
 import decodeContractError from '../utils/decodeContractError'
-import {
-  PackedUserOp,
-  packAccountGasLimits,
-  packUserOpSignatures,
-  unpackAccountGasLimits,
-  userOpFromJson
-} from '../utils/userOp'
+import { PackedUserOp, packUserOpSignatures, unpackAccountGasLimits, userOpFromJson } from '../utils/userOp'
 import { toast } from 'sonner'
 
 // Sends a fully-signed UserOp to the bundler. The threshold must already be
-// reached (the caller enforces it). The hook tries a paymaster first if
-// configured, then eth_estimateUserOperationGas to refine the gas fields,
-// then eth_sendUserOperation, then polls eth_getUserOperationReceipt.
-//
-// All terminal states (success, failure, error) are persisted to Neon +
-// Zustand so the request detail view can show the latest state on reload.
-// The stored userOpJson is left as the owners signed it: the server refuses to
-// change it on a signed request.
+// reached (the caller enforces it). The op sent is the stored one the owners
+// signed: their signatures cover every field of it, so the gas estimate can
+// only stop the send, never change the op. The receipt is then polled and saved
+// to Neon + Zustand so the request detail view shows it on reload.
+
+const SIGN_AGAIN = 'Reset the request, then sign again.'
+
+export const STALE_USEROP_MESSAGE = `Nothing was sent: the stored UserOp is not the one the signatures cover. ${SIGN_AGAIN}`
+
+export const NO_PAYMASTER_MESSAGE =
+  "A paymaster is configured, but the signed UserOp carries no paymaster data, so the wallet's EntryPoint deposit pays. Signing again will not add it: this app does not request paymaster data before signing yet."
+
+const GAS_FIELDS = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'] as const
+
+export const lowGasMessage = (fields: string[]) =>
+  `Nothing was sent: the signed gas looks too low (${fields.join(', ')}). ${SIGN_AGAIN} This app signs default gas values for now, so if the same limit is reported again, run the call as a standard transaction.`
+
+// EntryPoint error codes that only a newly signed op can get past.
+const rejectionMessage = (error: string) => {
+  if (/\bAA3\d/.test(error))
+    return `The bundler refused the signed paymaster data as missing, expired or invalid (${error}). ${SIGN_AGAIN}`
+  if (/\bAA25\b/.test(error))
+    return `The EntryPoint nonce no longer matches the signed UserOp (${error}). ${SIGN_AGAIN}`
+  return `Bundler rejected: ${error}`
+}
 
 type SendResult =
   | { status: 'idle' }
@@ -53,10 +64,11 @@ const useSendUserOp = ({
   bundlerUrl: string
   paymasterUrl?: string
   walletVersion: string | undefined
-}): { state: SendResult; send: () => Promise<void> } => {
+}): { state: SendResult; send: () => Promise<void>; notice: string | undefined } => {
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
+  const publicClient = usePublicClient()
   const { updateMultiSigTransactionRequest } = useMultiSigs()
   const { notificationError } = useNotification()
   const [state, setState] = useState<SendResult>({ status: 'idle' })
@@ -64,9 +76,24 @@ const useSendUserOp = ({
   const persisted = (patch: Partial<MultiSigTransactionRequest>) => {
     if (chain == null) return
     const next: MultiSigTransactionRequest = { ...request, ...patch }
-    patchMultiSigRequest(request.id, patch).then(() => {
-      updateMultiSigTransactionRequest(request.id, next)
-    })
+    patchMultiSigRequest(request.id, patch)
+      .then(() => updateMultiSigTransactionRequest(request.id, next))
+      .catch((e) => {
+        toast.error('UserOp result not saved', { description: e instanceof Error ? e.message : String(e) })
+      })
+  }
+
+  // The signed gas fields the bundler's estimate exceeds. No estimate, no
+  // verdict: the bundler still judges the op when it is sent.
+  const lowGasFields = async (op: PackedUserOp) => {
+    const signed = { ...unpackAccountGasLimits(op.accountGasLimits), preVerificationGas: op.preVerificationGas }
+    try {
+      const estimate = await estimateUserOperationGas(bundlerUrl, op, entryPoint)
+      return GAS_FIELDS.filter((field) => BigInt(estimate[field]) > signed[field])
+    } catch (estimateError) {
+      console.warn('Bundler gas estimation failed; sending the op as signed', estimateError)
+      return []
+    }
   }
 
   const send = async () => {
@@ -80,55 +107,27 @@ const useSendUserOp = ({
 
     try {
       setState({ status: 'estimating' })
-      toast.info('Estimating UserOp gas...')
+      toast.info('Checking the signed UserOp...')
 
-      let effectivePaymasterAndData = op.paymasterAndData
-      const initialUnpacked = unpackAccountGasLimits(op.accountGasLimits)
-      let effectiveVerificationGasLimit = initialUnpacked.verificationGasLimit
-      let effectiveCallGasLimit = initialUnpacked.callGasLimit
-
-      if (paymasterUrl != null && paymasterUrl !== '') {
-        try {
-          const pm = await pmGetPaymasterData(paymasterUrl, { userOp: op, entryPoint })
-          effectivePaymasterAndData = pm.paymasterAndData
-          if (pm.verificationGasLimit != null) effectiveVerificationGasLimit = BigInt(pm.verificationGasLimit)
-          if (pm.callGasLimit != null) effectiveCallGasLimit = BigInt(pm.callGasLimit)
-        } catch (pmError) {
-          console.warn('paymaster pm_getPaymasterData failed; falling back to wallet deposit', pmError)
-        }
+      if (publicClient == null) throw new Error('No RPC client for this chain.')
+      const hash = await publicClient.readContract({
+        address: entryPoint,
+        abi: EntryPointAbi,
+        functionName: 'getUserOpHash',
+        args: [{ ...op, signature: '0x' }]
+      })
+      if (String(hash).toLowerCase() !== request.request.userOpHash.toLowerCase()) {
+        setState({ status: 'failed', reason: STALE_USEROP_MESSAGE })
+        return
       }
-
-      let estimatedOp: PackedUserOp = {
-        ...op,
-        paymasterAndData: effectivePaymasterAndData,
-        accountGasLimits: packAccountGasLimits({
-          verificationGasLimit: effectiveVerificationGasLimit.toString(),
-          callGasLimit: effectiveCallGasLimit.toString()
-        })
+      const low = await lowGasFields(op)
+      if (low.length > 0) {
+        setState({ status: 'failed', reason: lowGasMessage(low) })
+        return
       }
-
-      try {
-        const estimate = await estimateUserOperationGas(bundlerUrl, estimatedOp, entryPoint)
-        const call = BigInt(estimate.callGasLimit)
-        const verify = BigInt(estimate.verificationGasLimit)
-        const pre = BigInt(estimate.preVerificationGas)
-        estimatedOp = {
-          ...estimatedOp,
-          preVerificationGas: pre,
-          accountGasLimits: packAccountGasLimits({
-            verificationGasLimit: verify.toString(),
-            callGasLimit: call.toString()
-          }),
-          ...(estimate.paymasterAndData != null ? { paymasterAndData: estimate.paymasterAndData } : {})
-        }
-      } catch (estimateError) {
-        console.warn('Bundler gas estimation failed; sending with the configured defaults', estimateError)
-      }
-
       setState({ status: 'sending' })
       toast.info('Sending UserOp to the bundler...')
-      const userOpHash = await sendUserOperation(bundlerUrl, estimatedOp, entryPoint)
-      persisted({ request: { ...request.request, userOpHash } })
+      const userOpHash = await sendUserOperation(bundlerUrl, op, entryPoint)
 
       setState({ status: 'submitted', userOpHash })
       setState({ status: 'polling', userOpHash })
@@ -157,11 +156,11 @@ const useSendUserOp = ({
         setState({ status: 'failed', reason, userOpHash, receipt: mapped })
       }
     } catch (err) {
-      const decoded = decodeContractError(err)
+      const decoded = err instanceof BundlerRpcError ? null : decodeContractError(err)
       const reason =
         decoded ??
         (err instanceof BundlerRpcError
-          ? `Bundler rejected: ${err.message}`
+          ? rejectionMessage(err.message)
           : err instanceof Error
             ? err.message
             : 'Send failed')
@@ -171,7 +170,12 @@ const useSendUserOp = ({
     }
   }
 
-  return { state, send }
+  // Said before the send, since it changes who pays.
+  const signedPaymaster = request.request.userOpJson?.paymasterAndData
+  const unsponsored = (signedPaymaster || '0x') === '0x'
+  const notice = paymasterUrl != null && paymasterUrl !== '' && unsponsored ? NO_PAYMASTER_MESSAGE : undefined
+
+  return { state, send, notice }
 }
 
 // Make the unpacker available for callers that want to inspect the bundled

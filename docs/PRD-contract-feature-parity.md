@@ -311,7 +311,7 @@ The 0.5.0 Extended wallet is a real ERC-4337 v0.7 IAccount: it exposes `validate
 **G1. Build**
 
 - UserOp builder: packs `accountGasLimits` and `gasFees` into the two bytes32 fields and fills `callData = wallet.execute(to, value, data)`.
-- Default gas fields are conservative Sepolia-friendly values; the bundler's `eth_estimateUserOperationGas` refines them at submit time.
+- Default gas fields are conservative Sepolia-friendly values and are signed as they are; estimating them before signing is not built yet.
 - EntryPoint nonce is read from `getNonce(sender, 192)` and refreshed on the bundler receipt.
 
 **G2. Sign (off-chain ECDSA)**
@@ -329,12 +329,12 @@ The 0.5.0 Extended wallet is a real ERC-4337 v0.7 IAccount: it exposes `validate
 **G4. Send to bundler**
 
 - Configurable bundler URL: per-chain env var `NEXT_PUBLIC_BUNDLER_URL_<chainId>` with a global `NEXT_PUBLIC_BUNDLER_URL` fallback; per-chain override via the AccountAbstractionPanel (stored in localStorage).
-- On threshold, the detail view shows a Send-to-bundler CTA. The hook calls `pm_getPaymasterData` (if a paymaster URL is configured), `eth_estimateUserOperationGas`, `eth_sendUserOperation`, then polls `eth_getUserOperationReceipt` until `success` is set.
+- On threshold, the detail view shows a Send-to-bundler CTA. The hook sends exactly the signed op (the signatures cover every field): it checks the stored op still hashes to the signed `userOpHash`, stops if `eth_estimateUserOperationGas` asks for more gas than was signed, calls `eth_sendUserOperation`, then polls `eth_getUserOperationReceipt` until `success` is set.
 - The bundled tx hash is shown with the chain's explorer link.
 
 **G5. Paymaster**
 
-- Optional per-chain paymaster URL (`NEXT_PUBLIC_PAYMASTER_URL_<chainId>` / `NEXT_PUBLIC_PAYMASTER_URL`). The paymaster endpoint answers `pm_getPaymasterData`; the result is used verbatim for `paymasterAndData`, callGasLimit, and verificationGasLimit (Pimlico contract).
+- Optional per-chain paymaster URL (`NEXT_PUBLIC_PAYMASTER_URL_<chainId>` / `NEXT_PUBLIC_PAYMASTER_URL`). Not wired in yet: `pm_getPaymasterData` has to be called before signing, so the app signs an empty `paymasterAndData`, says so next to the Send button, and the wallet's EntryPoint deposit pays.
 - Sponsor signing is out of scope for v1.
 
 **G6. EntryPoint deposit**

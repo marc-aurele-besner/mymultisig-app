@@ -16,8 +16,8 @@ interface SubmitUserOpRequestProps {
 
 // Mirrors ExecuteRequest for the UserOp path. The hook assembles the
 // PackedUserOperation from the request's persisted userOpJson + signature
-// blob, optionally calls pm_getPaymasterData, refines gas via the bundler,
-// then sends and polls the receipt.
+// blob, checks it is still the op that was signed, then sends it unchanged and
+// polls the receipt.
 const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
   wallet,
   entryPoint,
@@ -27,7 +27,7 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
   requestDetails,
   existingRequestId
 }) => {
-  const { state, send } = useSendUserOp({
+  const { state, send, notice } = useSendUserOp({
     request: requestDetails,
     entryPoint,
     bundlerUrl,
@@ -48,7 +48,7 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
         }}
         disabled={sending || settled}
       >
-        {state.status === 'estimating' && 'Estimating gas...'}
+        {state.status === 'estimating' && 'Checking...'}
         {state.status === 'sending' && 'Sending to bundler...'}
         {state.status === 'submitted' && 'Submitted — awaiting receipt'}
         {state.status === 'polling' && 'Submitted — awaiting receipt'}
@@ -56,6 +56,7 @@ const SubmitUserOpRequest: React.FC<SubmitUserOpRequestProps> = ({
         {state.status === 'failed' && 'Send failed — try again'}
         {state.status === 'idle' && 'Send to bundler'}
       </Button>
+      {notice != null && <p className='text-sm text-muted-foreground'>{notice}</p>}
       {state.status === 'failed' && <p className='text-sm text-destructive'>{state.reason}</p>}
       {state.status === 'mined' && <p className='text-sm text-primary'>Bundled in tx {state.receipt.txHash}</p>}
     </div>
