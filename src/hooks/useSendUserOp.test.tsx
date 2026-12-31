@@ -65,6 +65,7 @@ let saveStatus: number
 let sent: RpcUserOp[]
 let patches: any[]
 let paymasterCalls: number
+let lookups: number
 let estimated: RpcUserOp | undefined
 // The op ran before this send, its result unsaved.
 let alreadyMined: boolean
@@ -82,6 +83,7 @@ beforeEach(() => {
   sent = []
   patches = []
   paymasterCalls = 0
+  lookups = 0
   estimated = undefined
   alreadyMined = false
   pendingPolls = 0
@@ -111,6 +113,7 @@ beforeEach(() => {
       sent.push(params[0])
       return json({ result: signedHash })
     }
+    lookups++
     if (!alreadyMined) {
       if (sent.length === 0) return json({ result: null })
       if (pollError != null) return json({}, pollError)
@@ -236,6 +239,16 @@ describe('sending a signed UserOp', () => {
     expect(sent).toHaveLength(0)
     await until(() => patches.length > 0, 'the save')
     expect(patches[0]).toMatchObject({ isExecuted: true, isSuccessful: true })
+  })
+
+  it('neither looks up nor records a receipt under a hash that is not the stored op’s', async () => {
+    alreadyMined = true
+    const existing = request()
+    existing.request.userOpHash = `0x${'ee'.repeat(32)}`
+    expect((await send(existing)).status).toBe('failed')
+    expect(lookups).toBe(0)
+    expect(sent).toHaveLength(0)
+    expect(patches).toHaveLength(0)
   })
 
   it('warns that the op may have run when the nonce is refused and no receipt is found', async () => {
