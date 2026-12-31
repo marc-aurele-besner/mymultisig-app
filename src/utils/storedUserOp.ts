@@ -1,7 +1,5 @@
-import { padHex } from 'viem'
-
 import type { MultiSigTransactionRequest } from '../models/MultiSigs'
-import { ZERO_BYTES32, encodeUserOpCallData, userOpFromJson, type PackedUserOp } from './userOp'
+import { encodeUserOpCallData, userOpFromJson, type PackedUserOp } from './userOp'
 
 // A UserOp is approved and submitted as its stored userOpJson, while the page
 // shows (to, value, data). The page only approves an op that is that call.
@@ -29,12 +27,7 @@ export const readStoredUserOp = ({
       data: request.data as `0x${string}`
     })
     if (stored.callData.toLowerCase() !== shown.toLowerCase()) return { status: 'call' }
-    // userOpToJson trims leading zeros; the packed gas words are 32 bytes.
-    const word = (hex: `0x${string}`) => padHex(hex === '0x' ? ZERO_BYTES32 : hex, { size: 32 })
-    return {
-      status: 'ok',
-      op: { ...stored, accountGasLimits: word(stored.accountGasLimits), gasFees: word(stored.gasFees), signature: '0x' }
-    }
+    return { status: 'ok', op: { ...stored, signature: '0x' } }
   } catch {
     return { status: 'unreadable' }
   }
