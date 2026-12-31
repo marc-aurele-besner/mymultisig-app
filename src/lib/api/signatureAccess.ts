@@ -1,7 +1,7 @@
 import type { NextApiRequest } from 'next'
 
 import type { MultiSigTransactionRequest, SignatureCheck } from '../../models/MultiSigs'
-import { Caller, callerMayActOn, resolveCaller } from './middleware'
+import { Caller, callerMayActOn, OwnerAccess, resolveCaller } from './middleware'
 import { readBearerToken } from '../auth/apiKey'
 import type { Verdict } from './requestAccess'
 
@@ -10,7 +10,7 @@ import type { Verdict } from './requestAccess'
 // wallets surplus or cancelled signatures can be replayed. The public request
 // reads therefore serve them only to the wallet's own owners (SIWE session or
 // an API key with the `read` scope), as the chain reports them (see
-// requestAccess.ts). Everyone else gets the request with `signatures: []`, an
+// requestAccess.ts). The answers to writes follow the same rule. Everyone else gets the request with `signatures: []`, an
 // empty combined blob and `signaturesRedacted: true`; `ownerSigners` stays so
 // the UI can still show who signed and how many. When the chain could not be
 // read, `signaturesUnverified: true` says that trying again may help.
@@ -37,7 +37,12 @@ export const mayAskFor = (caller: Caller | null, multiSigAddress: string): calle
 export const redactSignatures = (request: MultiSigTransactionRequest): MultiSigTransactionRequest => ({
   ...request,
   signatures: [],
-  request: { ...request.request, signatures: '' },
+  request: {
+    ...request.request,
+    signatures: '',
+    // The app stores 0x here, but nothing makes another client do so.
+    ...(request.request.userOpJson ? { userOpJson: { ...request.request.userOpJson, signature: '0x' as const } } : {})
+  },
   signaturesRedacted: true
 })
 
@@ -50,6 +55,13 @@ export const withSignatureAccess = (
   const redacted = redactSignatures(request)
   return verdict === 'unknown' ? { ...redacted, signaturesUnverified: true } : redacted
 }
+
+// The request in the answer to a write. Being allowed to write is not being
+// allowed to read: an API key also needs the `read` scope.
+export const withWriterAccess = (
+  request: MultiSigTransactionRequest,
+  access: OwnerAccess
+): MultiSigTransactionRequest => withSignatureAccess(request, access.readsSignatures ? access.verdict : 'not-owner')
 
 type StoredSignatures = {
   signatures: string[]

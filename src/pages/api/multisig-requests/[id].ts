@@ -16,7 +16,8 @@ import {
   keepSignatureBlob,
   mayAskFor,
   resolveReader,
-  withSignatureAccess
+  withSignatureAccess,
+  withWriterAccess
 } from '../../../lib/api/signatureAccess'
 import {
   cascadeScope,
@@ -295,7 +296,7 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   const updated = await db.select().from(multisigRequests).where(eq(multisigRequests.id, id)).limit(1)
   return res.status(200).json({
     message: 'Data updated',
-    content: withSignatureAccess(rowToMultiSigRequest(updated[0]), access.verdict),
+    content: withWriterAccess(rowToMultiSigRequest(updated[0]), access),
     cascade
   })
 }, { apiKeyScope: 'sign', alsoAllow: (req, row, address) => findOwnExecution(parseBody(req), row, address) })

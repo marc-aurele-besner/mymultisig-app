@@ -41,6 +41,8 @@ This guide is for operators and contributors. For the user guide, see `/docs/ai-
 | *(any valid key)* | `GET /api/agent-keys/whoami` |
 | *(SIWE only)* | `/api/agent-keys` list/create/revoke, `/cascade`, integrations, email, admin |
 
+A write scope does not include reading signatures: `PATCH`, `/cancel` and `/reset` answer with `signatures: []`, `signaturesRedacted: true` and an empty `request.userOpJson.signature` (`0x`) unless the key also has `read`.
+
 Wallet ownership is checked on chain. A request records its chain as `request.chainId` (sent by the SDK when proposing, and fixed from then on). A request without it, such as one from an older SDK, takes its chain from its stored signatures, or else is only open to an account that owns the wallet on every chain where that address is deployed. When the chain cannot be read, reads come back redacted with `signaturesUnverified: true` and writes answer 503 with `retryable: true`.
 
 - **Storage:**
