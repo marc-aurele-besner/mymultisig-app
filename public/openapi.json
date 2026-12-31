@@ -510,7 +510,7 @@
         ]
       },
       "patch": {
-        "summary": "Update signatures or record execution (owner-only). Executing cascades later requests. A signed request's call is fixed until a reset (409). Only the fields sent are written; 409 also when the signatures, or what they cover, changed while saving.",
+        "summary": "Update signatures or record execution (owner-only). Executing cascades later requests. A signed request's call is fixed until a reset (409). Only the fields sent are written; 409 also when the signatures, or what they cover, changed while saving. An API key without the read scope gets the request with its signatures redacted.",
         "tags": ["requests"],
         "security": [
           {
@@ -656,7 +656,7 @@
     },
     "/api/multisig-requests/{id}/cancel": {
       "post": {
-        "summary": "Cancel a request (owner-only); cascades later requests",
+        "summary": "Cancel a request (owner-only); cascades later requests. An API key without the read scope gets the request with its signatures redacted.",
         "tags": ["requests"],
         "security": [
           {
@@ -711,7 +711,7 @@
     },
     "/api/multisig-requests/{id}/reset": {
       "post": {
-        "summary": "Wipe a request's signatures (owner-only); cascades later requests",
+        "summary": "Wipe a request's signatures (owner-only); cascades later requests. An API key without the read scope gets the request with its signatures redacted.",
         "tags": ["requests"],
         "security": [
           {

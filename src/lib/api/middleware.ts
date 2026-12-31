@@ -38,6 +38,10 @@ export type Caller = {
 
 type CallerResult = { ok: true; caller: Caller } | { ok: false; status: number; message: string }
 
+// What an owner-only route knows about its caller. `readsSignatures`: a
+// session, or a key with the `read` scope.
+export type OwnerAccess = RequestAccess & { readsSignatures: boolean }
+
 const NOT_VERIFIED = 'Wallet not verified: sign in with your wallet first'
 
 // Who is calling: a Bearer API key (when present it always wins, and an
@@ -130,7 +134,7 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
     res: NextApiResponse,
     address: string,
     requestId: string,
-    access: RequestAccess,
+    access: OwnerAccess,
     ...rest: T
   ) => Promise<unknown> | unknown,
   options: Omit<AuthOptions, 'wallet'> & {
@@ -158,7 +162,8 @@ export const withVerifiedAsOwner = <T extends unknown[] = []>(
     if (!allowed) return res.status(403).json({ message: 'Only an owner of this wallet can modify this request' })
     access = { ...access, ...allowed }
   }
-  return handler(req, res, verified, id, access, ...rest)
+  const readsSignatures = result.caller.scopes === 'all' || result.caller.scopes.includes('read')
+  return handler(req, res, verified, id, { ...access, readsSignatures }, ...rest)
 }
 
 // Next.js usually pre-parses JSON bodies, but the legacy {action, data}
