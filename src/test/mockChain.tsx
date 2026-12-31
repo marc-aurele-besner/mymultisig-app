@@ -165,6 +165,7 @@ export const installMockChain = () => {
         return '0xde0b6b3a7640000'
       case 'eth_getLogs':
         return []
+      case 'eth_sign':
       case 'eth_signTypedData_v4':
         return `0x${'44'.repeat(64)}1b`
       case 'eth_sendTransaction':

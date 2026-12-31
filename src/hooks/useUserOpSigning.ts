@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAccount, useChainId, useChains, useReadContract, useSignMessage } from 'wagmi'
+import { toast } from 'sonner'
 import { v4 } from 'uuid'
 
 import { EntryPointAbi } from '../constants/abi/entryPoint'
@@ -26,6 +27,9 @@ import {
 // `validateUserOp` verifies). Each owner accumulates a vote in the same
 // `request.signatures` / `request.ownerSigners` arrays the multisig path
 // uses, and the combined signature is the same blob the contract consumes.
+
+export const OUTDATED_USEROP_MESSAGE =
+  'This UserOp no longer matches what the stored signatures cover (the EntryPoint nonce or gas settings changed). Reset the request, then sign again.'
 
 const useUserOpSigning = ({
   wallet: walletAddress,
@@ -126,15 +130,18 @@ const useUserOpSigning = ({
   // A copy loaded without its raw signatures cannot be appended to: the
   // stored signatures would be lost (the API refuses such a PATCH with 409).
   const signaturesRedacted = existingRequest?.signaturesRedacted === true
+  // A signed request's hashes are fixed (the API refuses to change them with
+  // 409), so a vote over other ones could not be saved next to the stored ones.
+  const outdated =
+    existingRequest != null &&
+    existingRequest.signatures.length > 0 &&
+    ((userOpHash != null && !sameHash(existingRequest.request.userOpHash, userOpHash)) ||
+      (userOpSigningHash != null && !sameHash(existingRequest.request.userOpSigningHash, userOpSigningHash)))
 
   useEffect(() => {
     // The inline notice already says the prompt was dismissed; no red toast.
     if (error && !isUserRejection(error)) notificationError()
   }, [error, notificationError])
-
-  useEffect(() => {
-    if (isSuccess && data) notificationSuccess()
-  }, [isSuccess, data, notificationSuccess])
 
   useEffect(() => {
     if (isSuccess && data && chain && !dataAdded && userOp && userOpHash != null && userOpSigningHash != null) {
@@ -192,24 +199,32 @@ const useUserOpSigning = ({
             dateCancelled: '',
             cancelledBy: ''
           }
-      if (existingRequest && existingRequestId)
-        patchMultiSigRequest(existingRequestId, dataToAdd).then(() => {
-          updateMultiSigTransactionRequest(existingRequest.id, dataToAdd)
-        })
-      else
-        addMultiSigRequest(dataToAdd).then(() => {
-          addMultiSigTransactionRequest(dataToAdd)
-        })
+      const save =
+        existingRequest && existingRequestId
+          ? patchMultiSigRequest(existingRequestId, dataToAdd).then(() => {
+              updateMultiSigTransactionRequest(existingRequest.id, dataToAdd)
+            })
+          : addMultiSigRequest(dataToAdd).then(() => {
+              addMultiSigTransactionRequest(dataToAdd)
+            })
+      // Signed is only announced once the vote is stored.
+      save.then(notificationSuccess).catch((e) => {
+        toast.error('UserOp signature not saved', { description: e instanceof Error ? e.message : String(e) })
+        reset()
+        setDataAdded(false)
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingRequest, dataAdded, isSuccess, data, walletAddress, address, chain, args, description])
 
   return {
     isPrepareError:
-      !valueAndGasCheck || !ready || userOpHash == null || userOpSigningHash == null || signaturesRedacted,
+      !valueAndGasCheck || !ready || userOpHash == null || userOpSigningHash == null || signaturesRedacted || outdated,
     prepareError: signaturesRedacted
       ? REDACTED_SIGNATURES_MESSAGE
-      : !valueAndGasCheck
+      : outdated
+        ? OUTDATED_USEROP_MESSAGE
+        : !valueAndGasCheck
         ? 'Invalid value or gas'
         : !ready
           ? 'EntryPoint nonce is not yet known'
@@ -227,7 +242,7 @@ const useUserOpSigning = ({
       // EIP-191 wrap of that digest, so the resulting signature is over
       // exactly `userOpSigningHash` — which is what `_checkSignatures` in
       // `validateUserOp` recovers from.
-      if (ready && userOpHash != null && !signaturesRedacted)
+      if (ready && userOpHash != null && !signaturesRedacted && !outdated)
         signMessage({ message: { raw: userOpHash as `0x${string}` } })
     },
     reset,
@@ -237,6 +252,9 @@ const useUserOpSigning = ({
     userOp
   }
 }
+
+const sameHash = (stored: string | undefined, computed: unknown) =>
+  stored?.toLowerCase() === String(computed).toLowerCase()
 
 const isUintOrHex = (value: string | undefined): boolean =>
   value != null && value !== '' && (/^\d+$/.test(value) || /^0x[0-9a-fA-F]+$/.test(value))
