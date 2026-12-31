@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAccount, useChainId, useChains, useReadContract, useSignMessage } from 'wagmi'
 import { toast } from 'sonner'
 import { v4 } from 'uuid'
@@ -14,6 +14,7 @@ import { REDACTED_SIGNATURES_MESSAGE } from '../utils/requestSignatures'
 import { addMultiSigRequest, patchMultiSigRequest } from '../utils'
 import {
   DEFAULT_USEROP_GAS,
+  type PackedUserOp,
   buildPackedUserOp,
   encodeUserOpCallData,
   packUserOpSignatures,
@@ -63,6 +64,16 @@ const useUserOpSigning = ({
   const { data: multiSigDetails } = useMultiSigDetails(walletAddress, address || '0x')
   const walletVersion = multiSigDetails != null ? String(multiSigDetails[1]) : undefined
   const [dataAdded, setDataAdded] = useState(false)
+  // What the wallet was asked to sign. The nonce or the form may move while it
+  // is open, and the vote must be stored with the op it was made for.
+  const askedRef = useRef<{
+    userOp: PackedUserOp
+    userOpHash: `0x${string}`
+    userOpSigningHash: `0x${string}`
+    args: MultiSigExecTransactionArgs
+    description: string
+    gas: MultiSigExecTransactionArgs['userOpGas']
+  }>(undefined)
   const notificationError = useNotificationError('Error signing UserOp', 'There was an error signing the UserOp.')
   const notificationSuccess = useNotificationSuccess('Signed UserOp', 'You signed the UserOp successfully.')
 
@@ -146,7 +157,8 @@ const useUserOpSigning = ({
   }, [error, notificationError])
 
   useEffect(() => {
-    if (isSuccess && data && chain && !dataAdded && userOp && userOpHash != null && userOpSigningHash != null && !otherChain) {
+    const asked = askedRef.current
+    if (isSuccess && data && chain && !dataAdded && asked && !otherChain) {
       setDataAdded(true)
       const allSigners = existingRequest ? [...existingRequest.ownerSigners, address || '0x'] : [address || '0x']
       const allSignatures = existingRequest ? [...existingRequest.signatures, data || '0x'] : [data || '0x']
@@ -154,7 +166,7 @@ const useUserOpSigning = ({
       // A signed request keeps the op its owners signed. Without signatures (a
       // reset leaves the old op behind) the op stored is the one just hashed.
       const signedUserOpJson = existingRequest?.signatures.length ? existingRequest.request.userOpJson : undefined
-      const persistedUserOpJson = signedUserOpJson ?? userOpToJson(userOp)
+      const persistedUserOpJson = signedUserOpJson ?? userOpToJson(asked.userOp)
       const dataToAdd: MultiSigTransactionRequest = existingRequest
         ? {
             ...existingRequest,
@@ -162,11 +174,11 @@ const useUserOpSigning = ({
               ...existingRequest.request,
               signatures: combined,
               mode: 'userop',
-              userOpHash: userOpHash as `0x${string}`,
-              userOpSigningHash: userOpSigningHash as `0x${string}`,
+              userOpHash: asked.userOpHash,
+              userOpSigningHash: asked.userOpSigningHash,
               userOpJson: { ...persistedUserOpJson, signature: '0x' },
               userOpNonce: persistedUserOpJson.nonce,
-              userOpGas: userOpGas as MultiSigExecTransactionArgs['userOpGas'],
+              userOpGas: asked.gas,
               ...(bundlerUrl != null ? { bundlerUrl } : {}),
               ...(paymasterUrl != null ? { paymasterUrl } : {})
             },
@@ -177,19 +189,19 @@ const useUserOpSigning = ({
             id: v4(),
             multiSigAddress: walletAddress,
             request: {
-              ...args,
+              ...asked.args,
               signatures: combined,
               chainId: chain.id,
               mode: 'userop',
-              userOpHash: userOpHash as `0x${string}`,
-              userOpSigningHash: userOpSigningHash as `0x${string}`,
+              userOpHash: asked.userOpHash,
+              userOpSigningHash: asked.userOpSigningHash,
               userOpJson: { ...persistedUserOpJson, signature: '0x' },
               userOpNonce: persistedUserOpJson.nonce,
-              userOpGas: userOpGas as MultiSigExecTransactionArgs['userOpGas'],
+              userOpGas: asked.gas,
               ...(bundlerUrl != null ? { bundlerUrl } : {}),
               ...(paymasterUrl != null ? { paymasterUrl } : {})
             },
-            description,
+            description: asked.description,
             submitter: address || '0x',
             signatures: [data || '0x'],
             ownerSigners: [address || '0x'],
@@ -249,8 +261,17 @@ const useUserOpSigning = ({
       // EIP-191 wrap of that digest, so the resulting signature is over
       // exactly `userOpSigningHash` — which is what `_checkSignatures` in
       // `validateUserOp` recovers from.
-      if (ready && userOpHash != null && !signaturesRedacted && !outdated && !otherChain)
-        signMessage({ message: { raw: userOpHash as `0x${string}` } })
+      if (userOp == null || userOpHash == null || userOpSigningHash == null) return
+      if (signaturesRedacted || outdated || otherChain) return
+      askedRef.current = {
+        userOp,
+        userOpHash: userOpHash as `0x${string}`,
+        userOpSigningHash: userOpSigningHash as `0x${string}`,
+        args,
+        description,
+        gas: userOpGas
+      }
+      signMessage({ message: { raw: userOpHash as `0x${string}` } })
     },
     reset,
     // Surfacing the intermediate hashes so the UI can show progress.
