@@ -532,6 +532,22 @@ describe('a request stored without a chain', () => {
     expect(shares(await read(mallory.address))).toBe(false)
   })
 
+  it('reads no signatures for an account that owns the wallet on no chain', async () => {
+    tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id)] })]
+    for (let attempt = 0; attempt < 2; attempt++) {
+      rpcCalls = 0
+      expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(403)
+      // Whether each chain has the address, and who owns it where it does.
+      expect(rpcCalls).toBeLessThanOrEqual(CHAINS.length + 1)
+    }
+  })
+
+  it('cannot tell, rather than says no, when the only chain does not answer', async () => {
+    tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id)] })]
+    callsDown.add(sepolia.id)
+    expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(503)
+  })
+
   it('checks the chains once for a whole list', async () => {
     tables.multisig_requests = Array.from({ length: 20 }, (_, i) => ({ ...storedRequest(), id: `r${i}` }))
     const res = await list(alice.address)
@@ -624,6 +640,10 @@ describe('the chain of a request', () => {
 })
 
 describe('owners changed on chain', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
   it('cuts access once the cached answer expires', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
     expect(shares(await read(bob.address))).toBe(true)
@@ -631,6 +651,18 @@ describe('owners changed on chain', () => {
     now.mockReturnValue(1_000_000 + 60_000)
     expect(shares(await read(bob.address))).toBe(false)
     now.mockRestore()
+  })
+
+  it('does not keep an answer built from a cached one for longer', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    // The chain's answer is cached here, then reused for an older request.
+    expect(shares(await read(bob.address))).toBe(true)
+    tables.multisig_requests = [storedRequest()]
+    now.mockReturnValue(1_000_000 + 29_000)
+    expect(shares(await read(bob.address))).toBe(true)
+    deploy(sepolia.id, { owners: [alice.address] })
+    now.mockReturnValue(1_000_000 + 45_000)
+    expect(shares(await read(bob.address))).toBe(false)
   })
 
   const hash = `0x${'e'.repeat(64)}`
