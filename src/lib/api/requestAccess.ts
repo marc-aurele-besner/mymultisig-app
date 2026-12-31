@@ -77,13 +77,13 @@ export const ownerEverywhere = async (wallet: Address, account: string): Promise
   return owns ? 'owner' : verdict
 }
 
-const ECDSA_SIGNATURE = /^0x[0-9a-fA-F]{130}$/
+export const ECDSA_SIGNATURE = /^0x[0-9a-fA-F]{130}$/
 const MAX_SIGNATURES = 10
 // An unpinned request was signed at the wallet's nonce of the time, which is
 // not stored: look this far back from the current one.
 const NONCE_LOOKBACK = 32
 
-type StoredArgs = {
+export type StoredArgs = {
   to: `0x${string}`
   value: string
   data: `0x${string}`
@@ -98,7 +98,7 @@ type StoredArgs = {
 
 const DIGITS = /^\d+$/
 
-const candidateNonces = (row: RequestChainFields, args: StoredArgs, current: bigint): bigint[] => {
+export const candidateNonces = (row: RequestChainFields, args: StoredArgs, current: bigint): bigint[] => {
   const pinned = row.txnNonce || args.txnNonce
   if (pinned && DIGITS.test(pinned)) return [BigInt(pinned)]
   const nonces = new Set<bigint>()

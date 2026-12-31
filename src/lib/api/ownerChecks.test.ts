@@ -1338,3 +1338,84 @@ describe('the txnNonce column', () => {
     expect(stored().txnNonce).toBe('3')
   })
 })
+
+describe('a signature added to a request with a chain', () => {
+  const CONTRACT_OWNER = '0x00000000000000000000000000000000000000cc'
+  const tagged = (chainId: number | undefined = sepolia.id, extra: Row = {}): Row => {
+    const row = storedRequest({ chainId, signatures: [] })
+    return { ...row, ownerSigners: [], request: { ...row.request, ...extra } }
+  }
+  const add = (signature: string, signer: string = bob.address) =>
+    patch(alice.address, { signatures: [signature], ownerSigners: [signer] })
+
+  beforeEach(() => {
+    tables.multisig_requests = [tagged()]
+    deploy(sepolia.id, { owners: [alice.address, bob.address], nonce: 5 })
+  })
+
+  it('is stored when it recovers to its signer on that chain', async () => {
+    expect((await add(await signOn(sepolia.id, bob, 5))).statusCode).toBe(200)
+    expect(stored().signatures).toHaveLength(1)
+  })
+
+  it('is stored when the wallet nonce has moved since, or the server is a block behind', async () => {
+    expect((await add(await signOn(sepolia.id, bob, 3))).statusCode).toBe(200)
+    tables.multisig_requests = [tagged()]
+    expect((await add(await signOn(sepolia.id, bob, 6))).statusCode).toBe(200)
+  })
+
+  it.each([
+    ['made for another chain', () => signOn(mainnet.id, bob, 5), bob.address],
+    ['of someone else than the signer named', () => signOn(sepolia.id, mallory, 5), bob.address],
+    ['with no signer named', () => signOn(sepolia.id, bob, 5), undefined]
+  ])('is refused when %s', async (_, sign, signer) => {
+    const res = await patch(alice.address, {
+      signatures: [await sign()],
+      ownerSigners: signer == null ? [] : [signer]
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.body.message).toContain('chain')
+    expect(stored().signatures).toEqual([])
+  })
+
+  it('is checked for the pinned nonce only', async () => {
+    tables.multisig_requests = [{ ...tagged(sepolia.id, { txnNonce: '7' }), txnNonce: '7' }]
+    expect((await add(await signOn(sepolia.id, bob, 5))).statusCode).toBe(400)
+    expect((await add(await signOn(sepolia.id, bob, 7))).statusCode).toBe(200)
+  })
+
+  it('of a contract owner is left to the wallet', async () => {
+    chains.get(sepolia.id)!.set(CONTRACT_OWNER, 'not-a-wallet')
+    expect((await add(`0x${'5'.repeat(130)}`, CONTRACT_OWNER)).statusCode).toBe(200)
+  })
+
+  it.each([
+    ['that is not an ECDSA one', sepolia.id, {}, '0x1234'],
+    ['of a UserOp', sepolia.id, { mode: 'userop' }, `0x${'5'.repeat(130)}`],
+    ['on a request without a chain', undefined, {}, `0x${'5'.repeat(130)}`]
+  ])('%s is not checked', async (_, chainId, extra, signature) => {
+    tables.multisig_requests = [{ ...tagged(sepolia.id, extra), ...(chainId == null ? { request: { ...call } } : {}) }]
+    expect((await add(signature)).statusCode).toBe(200)
+  })
+
+  it('is not stored while the chain cannot be read', async () => {
+    const signature = await signOn(sepolia.id, bob, 5)
+    // Ownership was answered just before, and is cached.
+    await patch(alice.address, {})
+    callsDown.add(sepolia.id)
+    const res = await add(signature)
+    expect(res.statusCode).toBe(503)
+    expect(res.body.retryable).toBe(true)
+    expect(stored().signatures).toEqual([])
+  })
+
+  it('is checked when the request is created', async () => {
+    const create = async (signedOn: number) => {
+      tables.multisig_requests = []
+      return propose({ ...appCall }, { signatures: [await signOn(signedOn, alice, 5)], ownerSigners: [alice.address] })
+    }
+    expect((await create(mainnet.id)).statusCode).toBe(400)
+    expect(tables.multisig_requests).toHaveLength(0)
+    expect((await create(sepolia.id)).statusCode).toBe(200)
+  })
+})

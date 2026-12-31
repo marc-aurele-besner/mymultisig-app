@@ -37,6 +37,11 @@ import { mergeIntoRequest, requestChanges, signaturesUnchanged, txnNonceColumn }
 import { changesStoredCall, storedCallError } from '../../../lib/api/storedCall'
 import { recordScheduledExecutions } from '../../../lib/api/recordScheduled'
 import { findWalletRow } from '../../../lib/db/walletRows'
+import {
+  checkAddedSignatures,
+  UNCHECKED_SIGNATURE_MESSAGE,
+  WRONG_CHAIN_SIGNATURE_MESSAGE
+} from '../../../lib/api/signatureChain'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
 //   GET    getMultiSigRequestById     (public read; returns {content: [row]},
@@ -141,6 +146,18 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   // still be signed, recorded as executed and cancelled.
   const callError = changesStoredCall(existing.request, nextRequest) ? storedCallError(nextRequest) : null
   if (callError != null) return res.status(400).json({ message: callError })
+
+  // Signatures appended by this patch have to be made for the request's chain.
+  if (Array.isArray(patch.signatures)) {
+    const signers = ((patch.ownerSigners as unknown[]) ?? existing.ownerSigners ?? []) as unknown[]
+    const stored = existing.signatures?.length ?? 0
+    const added = (patch.signatures as unknown[])
+      .slice(stored)
+      .map((signature, i) => ({ signature, signer: signers[stored + i] }))
+    const verdict = await checkAddedSignatures(existing.multiSigAddress, nextRequest, existing.txnNonce, added)
+    if (verdict === 'mismatch') return res.status(400).json({ message: WRONG_CHAIN_SIGNATURE_MESSAGE })
+    if (verdict === 'unknown') return res.status(503).json({ message: UNCHECKED_SIGNATURE_MESSAGE, retryable: true })
+  }
 
   const execFlipped = nextExecuted && !existing.isExecuted
   const signaturesReset =
