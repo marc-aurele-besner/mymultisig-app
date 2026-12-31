@@ -20,6 +20,7 @@ import useBundlerConfig from '../../states/bundlerConfig'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { formatRequestDate } from '../../utils/requestDate'
 import { useAddressLabels } from '../../states/addressBook'
+import { isCallComplete, isMissing, isMissingValue } from '../../utils/incompleteCall'
 
 interface UserOpRequestCardProps {
   request: MultiSigTransactionRequest
@@ -29,20 +30,29 @@ interface UserOpRequestCardProps {
   // The request can no longer run (its owner change is out of date), so it
   // must not reach the bundler: the op would revert and still cost gas.
   blocked?: boolean
+  // Part of the stored call is missing: it must not be signed, approved or sent.
+  incomplete?: boolean
 }
 
 // Dedicated card for a UserOp request. The standard request detail view
 // already covers the multisig path; this card mirrors its layout but uses
 // personal_sign votes, on-chain approveHash(userOpSigningHash), and the
 // bundler-submit flow.
-const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshold, onDelete, onReset, blocked = false }) => {
+const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
+  request,
+  threshold,
+  onDelete,
+  onReset,
+  blocked = false,
+  incomplete = false
+}) => {
   const { address } = useAccount()
   const chainId = useChainId()
   const chains = useChains()
   const chain = chains.find((c) => c.id === chainId)
   const explorerUrl = chain?.blockExplorers?.default?.url
   const { labelFor } = useAddressLabels(chain?.id)
-  const targetName = labelFor(request.request.to)
+  const targetName = isMissing(request.request.to) ? undefined : labelFor(request.request.to)
   const { multiSigDetails } = useMultiSigDetails(request.multiSigAddress, address || '0x')
   const { supportsAdvanced, entryPoint } = useAdvancedFeatures(request.multiSigAddress)
   const { nonce: entryPointNonce } = useEntryPointNonce(entryPoint, request.multiSigAddress)
@@ -77,7 +87,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
 
   if (multiSigDetails == null) return null
 
-  const grant = decodeUserOpSessionKeyGrant(request)
+  const grant = isCallComplete(request.request) ? decodeUserOpSessionKeyGrant(request) : null
 
   return (
     <Fragment>
@@ -91,6 +101,8 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
               <span className='font-semibold'>{targetName}</span>{' '}
               <span className='break-all font-mono text-muted-foreground'>{request.request.to}</span>
             </span>
+          ) : isMissing(request.request.to) ? (
+            'Missing'
           ) : (
             request.request.to
           )
@@ -98,7 +110,11 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
         {grant == null ? (
           <div className='flex flex-wrap items-start gap-2'>
             <span className='px-2 pt-2 text-xl font-bold text-foreground'>Data</span>
-            <Textarea readOnly defaultValue={request.request.data} className='min-h-[80px] flex-1' />
+            <Textarea
+              readOnly
+              defaultValue={isMissing(request.request.data) ? 'Missing' : request.request.data}
+              className='min-h-[80px] flex-1'
+            />
           </div>
         ) : (
           <div className='px-2 pt-4'>
@@ -111,7 +127,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
             />
           </div>
         )}
-        {row('Value', request.request.value)}
+        {row('Value', isMissingValue(request.request.value) ? 'Missing' : request.request.value)}
         {row('Tx. Gas', request.request.txnGas)}
         {row('Mode', 'UserOp via bundler (ERC-4337)')}
         {supportsAdvanced && entryPoint != null && row('EntryPoint', entryPoint)}
@@ -175,21 +191,26 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
           </div>
         ) : (
           <Fragment>
-            {thresholdReached && !blocked && bundlerUrl != null && bundlerUrl !== '' && entryPoint != null && (
-              <div className='flex flex-wrap items-center gap-2'>
-                <span className='px-2 pt-2 text-xl font-bold text-foreground'>Send to bundler</span>
-                <SubmitUserOpRequest
-                  wallet={request.multiSigAddress}
-                  entryPoint={entryPoint}
-                  bundlerUrl={bundlerUrl}
-                  paymasterUrl={paymasterUrl}
-                  walletVersion={multiSigDetails.version}
-                  requestDetails={request}
-                  existingRequestId={request.id}
-                />
-              </div>
-            )}
-            {!thresholdReached && (
+            {thresholdReached &&
+              !blocked &&
+              !incomplete &&
+              bundlerUrl != null &&
+              bundlerUrl !== '' &&
+              entryPoint != null && (
+                <div className='flex flex-wrap items-center gap-2'>
+                  <span className='px-2 pt-2 text-xl font-bold text-foreground'>Send to bundler</span>
+                  <SubmitUserOpRequest
+                    wallet={request.multiSigAddress}
+                    entryPoint={entryPoint}
+                    bundlerUrl={bundlerUrl}
+                    paymasterUrl={paymasterUrl}
+                    walletVersion={multiSigDetails.version}
+                    requestDetails={request}
+                    existingRequestId={request.id}
+                  />
+                </div>
+              )}
+            {!thresholdReached && !incomplete && (
               <div className='flex flex-wrap items-center gap-2'>
                 <span className='px-2 pt-2 text-xl font-bold text-foreground'>Sign this UserOp</span>
                 {hasSigned ? (
@@ -217,7 +238,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({ request, threshol
                 )}
               </div>
             )}
-            {userOpSigningHash != null && entryPoint != null && !hasApproved && !hasSigned && (
+            {userOpSigningHash != null && entryPoint != null && !incomplete && !hasApproved && !hasSigned && (
               <div className='flex flex-wrap items-center gap-2'>
                 <span className='px-2 pt-2 text-xl font-bold text-foreground'>Or approve on-chain</span>
                 <ApproveUserOpRequest

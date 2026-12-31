@@ -92,7 +92,8 @@ const useRecordExecution = (
   // every step succeeded.
   const handleExecutedEvent = () => {
     const steps = existingRequest.request.batchSteps
-    if (steps && steps.length > 0) {
+    // An older row may hold something else than a list here.
+    if (Array.isArray(steps) && steps.length > 0) {
       if (signedBatchMode(existingRequest) === 'atomic')
         markExecuted(true, { batchResults: steps.map(() => ({ success: true, returnData: '0x' })) })
       return
@@ -131,7 +132,7 @@ const useRecordExecution = (
         // Batch requests: capture the per-call outcome arrays so the request
         // detail view can show which legs failed.
         case 'MultiRequestExecuted': {
-          if (!existingRequest.request.batchSteps) break
+          if (!Array.isArray(existingRequest.request.batchSteps)) break
           const successes: boolean[] = eventArgs.successes ?? []
           const returnData: string[] = eventArgs.returnData ?? []
           console.log('MultiRequestExecuted', eventArgs.txNonce, successes)

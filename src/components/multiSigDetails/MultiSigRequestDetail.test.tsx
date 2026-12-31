@@ -309,7 +309,9 @@ const open = async (chain: Chain, request: MultiSigTransactionRequest) => {
     root.unmount()
     client.clear()
   }
-  return { container, client, patches, text, has, poll, close }
+  const disabled = (label: string) =>
+    buttons(container).some((b) => b.textContent === label && b.hasAttribute('disabled'))
+  return { container, client, patches, text, has, disabled, poll, close }
 }
 
 // Sends, lets the chain move and the page notice, then delivers the receipt.
@@ -744,5 +746,191 @@ describe('the batch mode', () => {
     expect(text).not.toContain('Batch mode')
     expect(text).not.toContain(KEEPS_GOING)
     expect(text).not.toContain(ALL_OR_NOTHING)
+  })
+})
+
+// Rows stored before the API checked the call can lack fields of it.
+describe('a stored call with fields missing', () => {
+  const step = { to: owner.address, value: '1', data: '0x' as const, txnGas: '200000' }
+  const batch = (batchSteps: object[]) =>
+    ({
+      to: WALLET,
+      value: '0',
+      data: encodeFunctionData({ abi, functionName: 'multiRequest', args: [[owner.address], [0n], ['0x'], [200000n]] }),
+      batchSteps
+    }) as Parameters<typeof makeRequest>[0]
+  // Nothing signed yet, so a complete request would offer Sign.
+  const unsigned = (args: Parameters<typeof makeRequest>[0]) => ({
+    ...makeRequest(args),
+    signatures: [],
+    ownerSigners: []
+  })
+
+  const expectNotSignable = (page: Awaited<ReturnType<typeof open>>) => {
+    expect(page.has('Sign transaction request')).toBe(false)
+    expect(page.has('Execute transaction request')).toBe(false)
+    expect(page.has('Schedule with collected signatures') && !page.disabled('Schedule with collected signatures')).toBe(
+      false
+    )
+    expect(page.text()).not.toContain('Or approve on-chain')
+    expect(page.text()).not.toContain('Ready to execute')
+  }
+
+  it('offers to sign a complete batch', async () => {
+    const page = await open(fresh(), unsigned(batch([step])))
+    await until(() => page.has('Sign transaction request'), 'the sign button', page.text)
+    expect(page.text()).not.toContain('missing')
+    page.close()
+  })
+
+  const { to: _to, ...noTarget } = step
+  const { value: _value, ...noValue } = step
+  const { data: _data, ...noData } = step
+  const cases = [
+    ['no target', noTarget, 'Target missing'],
+    ['no value', noValue, 'value missing'],
+    ['no data', noData, 'data missing']
+  ] as const
+
+  for (const [what, broken, shown] of cases) {
+    it(`shows a batch step with ${what}, cancellable but not signable`, async () => {
+      const page = await open(fresh(), unsigned(batch([step, broken])))
+      await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+      expect(page.text()).toContain('#2')
+      expect(page.text()).toContain(shown)
+      expect(page.text()).toContain('Incomplete')
+      await settle()
+      expectNotSignable(page)
+      page.close()
+    })
+  }
+
+  it('is not executable with the signatures already collected', async () => {
+    const page = await open(fresh(), makeRequest(batch([noTarget])))
+    await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+    await settle()
+    expectNotSignable(page)
+    page.close()
+  })
+
+  for (const field of ['to', 'value', 'data'] as const) {
+    it(`renders a request with no ${field}, cancellable but not signable`, async () => {
+      const page = await open(
+        fresh({ timelock: true }),
+        unsigned({ [field]: undefined } as Parameters<typeof makeRequest>[0])
+      )
+      await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+      await until(() => page.text().includes('Timelock'), 'the timelock panel', page.text)
+      expect(page.text()).toContain('Missing')
+      await settle()
+      expectNotSignable(page)
+      page.close()
+    })
+  }
+
+  const signable = async (request: MultiSigTransactionRequest) => {
+    const page = await open(fresh(), request)
+    await until(() => page.has('Sign transaction request'), 'the sign button', page.text)
+    const text = page.text()
+    page.close()
+    return text
+  }
+
+  // Older rows may store the amount as a number, which signs and runs as is.
+  it('shows and offers to sign a numeric value, on the request and on a step', async () => {
+    const single = await signable(unsigned({ value: 1 } as object))
+    expect(single).toContain('0.000000000000000001 ETH')
+    expect(single).not.toContain('Missing')
+    const stepped = await signable(unsigned(batch([{ ...step, value: 1 }])))
+    expect(stepped).toContain('value 0.000000000000000001 ETH')
+    expect(stepped).not.toContain('missing')
+  })
+
+  for (const stored of [{}, '', 'not a list']) {
+    it(`renders batch steps stored as ${JSON.stringify(stored)}, cancellable but not signable`, async () => {
+      const page = await open(fresh(), unsigned(batch(stored as unknown as object[])))
+      await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+      await settle()
+      expect(page.text()).toContain('Incomplete')
+      expect(page.text()).not.toContain('Batch steps')
+      expectNotSignable(page)
+      page.close()
+    })
+  }
+
+  it('renders a numeric target and calldata as missing', async () => {
+    const page = await open(fresh({ timelock: true }), unsigned({ to: 5, data: 5 } as object))
+    await until(() => page.text().includes('Timelock'), 'the timelock panel', page.text)
+    expect(page.text()).toContain('Missing')
+    expectNotSignable(page)
+    page.close()
+  })
+
+  const WARNING = 'stored call is missing, so what it does cannot be shown in full'
+  const NOT_RUNNABLE = 'It cannot be signed, approved, executed or scheduled from here'
+  const REBUILD = 'Cancel or delete it and build a new one'
+  // The call itself is whole, so the schedule lookup works; one step is not.
+  const broken = () => batch([noTarget])
+
+  it('advises a rebuild only when nothing is scheduled', async () => {
+    const page = await open(fresh({ timelock: true }), makeRequest(broken()))
+    await until(() => page.text().includes(REBUILD), 'the advice', page.text)
+    expect(page.text()).toContain(NOT_RUNNABLE)
+    page.close()
+  })
+
+  const schedules = [
+    ['scheduled', { scheduled: { nonce: 3n, readyAt: 100n } }, { scheduledNonce: '3' }, 'Execute scheduled request'],
+    [
+      'executed through the timelock',
+      { scheduled: { nonce: 3n, readyAt: 2n ** 256n - 1n } },
+      { scheduledNonce: '3' },
+      'was executed through the timelock'
+    ],
+    ['possibly scheduled', { scheduled: { nonce: 3n, readyAt: 100n } }, {}, 'May be scheduled'],
+    ['not known to be scheduled or not', { lookupDown: true }, {}, 'Could not check']
+  ] as const
+
+  for (const [what, state, args, shown] of schedules) {
+    it(`keeps the warning without that advice when the call is ${what}`, async () => {
+      const chain = fresh({ nonce: 4n, ...state })
+      const request = { ...broken(), ...args }
+      const page = await open(chain, what === 'possibly scheduled' ? unsigned(request) : makeRequest(request))
+      await until(() => page.text().includes(shown) || page.has(shown), `"${shown}"`, page.text)
+      expect(page.text()).toContain(WARNING)
+      expect(page.text()).not.toContain(NOT_RUNNABLE)
+      expect(page.text()).not.toContain(REBUILD)
+      page.close()
+    })
+  }
+
+  it('records a scheduled run of a row whose batch steps are not a list', async () => {
+    const chain = fresh({ nonce: 4n, scheduled: { nonce: 3n, readyAt: 100n } })
+    const request = makeRequest({ ...batch('not a list' as unknown as object[]), scheduledNonce: '3' })
+    const page = await sendExecution(chain, request, 'Execute scheduled request')
+    chain.scheduled = { nonce: 3n, readyAt: 2n ** 256n - 1n }
+    chain.mined = true
+    await until(() => recorded(page.patches).length > 0, 'the request to be marked executed', page.text)
+    page.close()
+  })
+
+  it('names no target for an executed request that stored none', async () => {
+    const page = await open(fresh(), {
+      ...makeRequest({ to: undefined }),
+      isExecuted: true,
+      isSuccessful: true
+    })
+    await until(() => page.text().includes('Executed successfully'), 'the outcome', page.text)
+    expect(page.text()).toContain('a missing target')
+    expect(page.text()).not.toContain('No Account')
+    page.close()
+  })
+
+  it('renders a UserOp request with no target, and offers no signature', async () => {
+    const page = await open(fresh(), unsigned({ to: undefined, mode: 'userop' }))
+    await until(() => page.has('Cancel request'), 'the cancel button', page.text)
+    expect(page.text()).toContain('Missing')
+    expect(page.text()).not.toContain('Sign this UserOp')
+    page.close()
   })
 })
