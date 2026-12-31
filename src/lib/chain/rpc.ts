@@ -1,6 +1,7 @@
 // The server's own RPC clients, used to decide who owns a wallet. The URL is
 // always chosen here: from RPC_URL_<chainId>, else the keyed providers and the
-// chain's public RPC. Nothing a client sends can influence it.
+// chain's public RPC. Nothing a client sends can influence it, and server chain
+// reads use only that RPC (`ccipRead: false` on every server client).
 
 import { createPublicClient, fallback, http, type PublicClient } from 'viem'
 
@@ -40,6 +41,7 @@ export const serverClient = (chainId: number): PublicClient => {
         ]
     client = createPublicClient({
       chain,
+      ccipRead: false,
       transport: fallback(
         urls.map((url) => http(url, options)),
         { retryCount: 1 }

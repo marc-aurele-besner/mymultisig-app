@@ -111,7 +111,7 @@ const handlerBalance = async (text: string): Promise<DiscordInteractionResponse>
   const rpc = rpcFor(chain)
   if (rpc == null) return errorEmbed(`No RPC URL available for chain ${chain.name}`)
 
-  const client = createPublicClient({ chain, transport: http(rpc) })
+  const client = createPublicClient({ chain, ccipRead: false, transport: http(rpc) })
   try {
     const balance = await client.getBalance({ address: address as `0x${string}` })
     const eth = formatEther(balance)

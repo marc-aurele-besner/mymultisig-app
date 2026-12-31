@@ -105,7 +105,7 @@ const handlerBalance = async (chatId: number | string, text: string): Promise<Te
   const rpc = rpcFor(chain)
   if (rpc == null) return errorMessage(chatId, `No RPC URL available for chain ${chain.name}`)
 
-  const client = createPublicClient({ chain, transport: http(rpc) })
+  const client = createPublicClient({ chain, ccipRead: false, transport: http(rpc) })
   try {
     const balance = await client.getBalance({ address: address as `0x${string}` })
     const eth = formatEther(balance)
