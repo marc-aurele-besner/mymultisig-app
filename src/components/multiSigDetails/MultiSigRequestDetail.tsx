@@ -33,6 +33,9 @@ import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useRequestApprovalState from '../../hooks/useRequestApprovalState'
 import useRequestSchedule, { SCHEDULE_EXECUTED_SENTINEL } from '../../hooks/useRequestSchedule'
 import useMultiSigs from '../../states/multiSigs'
+import OtherChainRequest from './OtherChainRequest'
+import RequestChainNotice from './RequestChainNotice'
+import { isOnOtherChain, recordedChainId } from '../../utils/requestChain'
 
 interface MultiSigRequestDetailProps {
   address: `0x${string}`
@@ -133,7 +136,15 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   useResetMultiSigRequest(multiSigRequestId, multiSigRequestId, isReset, () => setIsReset(false))
   if (deleted) setSelectedMultiSigTransactionRequest(null)
 
-  if (requestDetails == null || multiSigDetails == null) return null
+  if (requestDetails == null) return null
+
+  // Everything below is read from the connected chain. An execution sent from
+  // here stays mounted so that it can still be recorded.
+  if (isOnOtherChain(requestDetails, chain?.id) && sendingId !== requestDetails.id)
+    return <OtherChainRequest request={requestDetails} onDelete={() => setIsDeleted(true)} />
+
+  if (multiSigDetails == null) return null
+  const requestChainId = recordedChainId(requestDetails)
 
   // Rows stored before the API checked the call can lack parts of it. Such a
   // request is shown, but not offered for signing or running: what it does
@@ -183,6 +194,11 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
     return (
       <Fragment>
         <ShareRequestLink requestId={multiSigRequestId} />
+        {requestChainId == null && !requestDetails.isExecuted && (
+          <div className='mt-4'>
+            <RequestChainNotice requestChainId={requestChainId} />
+          </div>
+        )}
         {staleCallout != null && <div className='mt-4'>{staleCallout}</div>}
         {incompleteCallout != null && <div className='mt-4'>{incompleteCallout}</div>}
         <UserOpRequestCard
@@ -543,6 +559,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
         ) : (
           <Fragment>
             <div className='flex flex-col gap-6 border-t border-border p-5 md:p-6'>
+              {requestChainId == null && <RequestChainNotice requestChainId={requestChainId} />}
               {isExpired && !isSpent && !isSending && (
                 <Callout>
                   This request&apos;s signatures expired on {new Date(Number(validUntil) * 1000).toLocaleString()}. The
@@ -706,6 +723,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                         <ApproveRequest
                           multiSigAddress={requestDetails.multiSigAddress}
                           txHash={txHash}
+                          requestChainId={requestChainId}
                           onApproved={() => refetchApprovals()}
                         />
                       </ActionRow>
@@ -715,6 +733,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       <RevokeApproval
                         multiSigAddress={requestDetails.multiSigAddress}
                         txHash={txHash}
+                        requestChainId={requestChainId}
                         onRevoked={() => refetchApprovals()}
                       />
                     </ActionRow>

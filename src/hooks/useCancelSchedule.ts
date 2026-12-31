@@ -7,13 +7,19 @@ import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 import { MultiSigTransactionRequest } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
 import { addMultiSigRequest, listMultiSigRequests } from '../utils'
+import { isOtherChain } from '../utils/requestChain'
 
 const CANCEL_GAS = '100000'
 
 // cancelScheduled is onlyThis: an owner cannot call it from their own wallet.
 // It runs as a multisig request from the wallet to itself, so this queues one
 // (or finds the one already queued) for the owners to sign and execute.
-const useCancelSchedule = (multiSigAddress: `0x${string}`, scheduleHash: `0x${string}` | undefined) => {
+const useCancelSchedule = (
+  multiSigAddress: `0x${string}`,
+  scheduleHash: `0x${string}` | undefined,
+  // The chain the scheduled request records (see utils/requestChain).
+  requestChainId: number | undefined
+) => {
   const { address } = useAccount()
   const chainId = useChainId()
   const { addMultiSigTransactionRequest } = useMultiSigs()
@@ -22,7 +28,7 @@ const useCancelSchedule = (multiSigAddress: `0x${string}`, scheduleHash: `0x${st
   const [error, setError] = useState<string | null>(null)
 
   const queueCancellation = async () => {
-    if (!address || !scheduleHash) return
+    if (!address || !scheduleHash || isOtherChain(requestChainId, chainId)) return
     setPending(true)
     setError(null)
     try {

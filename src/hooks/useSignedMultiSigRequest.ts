@@ -12,6 +12,7 @@ import { buildTransactionTypedData } from '../utils/transactionTypedData'
 import { combineSignatures } from '../utils/signatureBlob'
 import { isUserRejection } from '../utils/walletError'
 import { REDACTED_SIGNATURES_MESSAGE } from '../utils/requestSignatures'
+import { isOnOtherChain } from '../utils/requestChain'
 
 export type RequestSaveState = 'idle' | 'saving' | 'saved' | 'failed'
 
@@ -76,7 +77,7 @@ const useSignedMultiSigRequest = (
     isExtended: walletType === 'extended'
   })
 
-  const { data, isError, isPending, isSuccess, error, signTypedData, reset } = useSignTypedData()
+  const { data, variables, isError, isPending, isSuccess, error, signTypedData, reset } = useSignTypedData()
 
   useEffect(() => {
     if (error) {
@@ -95,6 +96,8 @@ const useSignedMultiSigRequest = (
   // A copy loaded without its raw signatures cannot be appended to: the
   // stored signatures would be lost (the API refuses such a PATCH with 409).
   const signaturesRedacted = existingRequest?.signaturesRedacted === true
+
+  const otherChain = isOnOtherChain(existingRequest, chain?.id)
 
   const persist = async (record: MultiSigTransactionRequest) => {
     setSaveState('saving')
@@ -142,7 +145,8 @@ const useSignedMultiSigRequest = (
             request: {
               ...args,
               signatures: combined,
-              chainId: chain.id
+              // The chain that was signed for, should the app have moved since.
+              chainId: Number(variables?.domain?.chainId ?? chain.id)
             },
             description,
             submitter: address || '0x',
@@ -186,11 +190,11 @@ const useSignedMultiSigRequest = (
     error,
     walletTypeStatus,
     retryWalletType,
-    isReady: typedDataReady,
+    isReady: typedDataReady && !otherChain,
     // No-op until the wallet's version/type are known — signing the wrong
     // struct shape would produce a signature the wallet rejects.
     signTypedData: () => {
-      if (typedDataReady && !signaturesRedacted) signTypedData(typedData)
+      if (typedDataReady && !signaturesRedacted && !otherChain) signTypedData(typedData)
     },
     saveState,
     saveError,

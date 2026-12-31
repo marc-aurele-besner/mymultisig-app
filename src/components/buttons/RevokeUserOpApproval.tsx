@@ -6,6 +6,8 @@ import useRevokeUserOpHash from '../../hooks/useRevokeUserOpHash'
 interface RevokeUserOpApprovalProps {
   multiSigAddress: `0x${string}`
   userOpSigningHash: `0x${string}`
+  // The chain the request records (see utils/requestChain).
+  requestChainId: number | undefined
   onRevoked?: () => void
 }
 
@@ -15,9 +17,10 @@ interface RevokeUserOpApprovalProps {
 const RevokeUserOpApproval: React.FC<RevokeUserOpApprovalProps> = ({
   multiSigAddress,
   userOpSigningHash,
+  requestChainId,
   onRevoked
 }) => {
-  const { writeContract, isPending, isFinal } = useRevokeUserOpHash(multiSigAddress, userOpSigningHash)
+  const { writeContract, isPending, isFinal } = useRevokeUserOpHash(multiSigAddress, userOpSigningHash, requestChainId)
 
   useEffect(() => {
     if (isFinal && onRevoked) onRevoked()
