@@ -6,6 +6,10 @@ Telegram has no OAuth — the user creates the bot in `@BotFather`, pastes the
 token on `/settings/telegram`, and the server registers a webhook with a
 secret token, then stores both encrypted at rest.
 
+Only admins can register the bot: the signed-in wallet must be listed in
+`ADMIN_ADDRESSES`. Any other wallet gets `403` from
+`POST /api/telegram/installations`, and does not see the form.
+
 The "post a notification when a new request is created" loop is the next PR.
 This one only lands the install + command + webhook plumbing.
 
@@ -36,7 +40,12 @@ Append to your `.env.local` (or whatever your deployment reads):
 
 ```bash
 TELEGRAM_TOKEN_ENCRYPTION_KEY=$(openssl rand -base64 32)
+ADMIN_ADDRESSES=0xYourWallet
 ```
+
+`ADMIN_ADDRESSES` is a comma-separated list of the wallets that can
+register the bot (the same admins as `/admin`). When it is empty, nobody
+can register one.
 
 `TELEGRAM_TOKEN_ENCRYPTION_KEY` must decode to exactly 32 bytes. The
 encryption key is used for both the bot token and the per-install
@@ -63,7 +72,7 @@ installation" — a second `setWebhook` would override the first anyway.
 ## 4. Register the bot in the app
 
 1. `yarn dev` (or deploy the branch).
-2. Sign in with your wallet.
+2. Sign in with an admin wallet.
 3. Visit `/settings/telegram`, paste the bot token into the form, click
    **Install**.
 4. The server:
