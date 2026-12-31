@@ -6,6 +6,8 @@ import useApproveHash from '../../hooks/useApproveHash'
 interface ApproveRequestProps {
   multiSigAddress: `0x${string}`
   txHash: `0x${string}`
+  // The chain the request records (see utils/requestChain).
+  requestChainId: number | undefined
   onApproved?: () => void
 }
 
@@ -13,8 +15,8 @@ interface ApproveRequestProps {
 // hardware wallets or owners who prefer a transaction over an EIP-712
 // signature; approvals count toward the threshold alongside collected
 // signatures.
-const ApproveRequest: React.FC<ApproveRequestProps> = ({ multiSigAddress, txHash, onApproved }) => {
-  const { writeContract, isPending, isFinal } = useApproveHash(multiSigAddress, txHash)
+const ApproveRequest: React.FC<ApproveRequestProps> = ({ multiSigAddress, txHash, requestChainId, onApproved }) => {
+  const { writeContract, isPending, isFinal } = useApproveHash(multiSigAddress, txHash, requestChainId)
 
   useEffect(() => {
     if (isFinal && onApproved) onApproved()

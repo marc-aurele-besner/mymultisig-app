@@ -16,6 +16,7 @@ import {
 } from '../utils/bundler'
 import decodeContractError from '../utils/decodeContractError'
 import { PackedUserOp, packUserOpSignatures, unpackAccountGasLimits, userOpFromJson } from '../utils/userOp'
+import { chainNameOf, isOnOtherChain, recordedChainId } from '../utils/requestChain'
 import { toast } from 'sonner'
 
 // Sends a fully-signed UserOp to the bundler. The threshold must already be
@@ -129,6 +130,12 @@ const useSendUserOp = ({
   }
 
   const send = async () => {
+    // Before the paymaster or the bundler hears of it.
+    if (isOnOtherChain(request, chainId)) {
+      const name = chainNameOf(chains, recordedChainId(request)!)
+      setState({ status: 'failed', reason: `This request belongs to ${name}. Switch to it to send the UserOp.` })
+      return
+    }
     if (request.request.userOpJson == null || request.request.userOpHash == null) {
       setState({ status: 'failed', reason: 'Request is missing the UserOp payload; rebuild and re-sign it.' })
       return

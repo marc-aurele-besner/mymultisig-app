@@ -1,13 +1,16 @@
 // Run with `bun test src/hooks/useSendUserOp.test.tsx`. The bundler gets the op
 // the owners signed; estimates and paymaster settings only inform.
 import { act } from 'react'
+import { toPackedUserOperation } from 'viem/account-abstraction'
 
 import { answerUserOpHash, userOpHashOf } from '../test/entryPointHash'
 import { allText, installMockChain, mockSonner, mountHook, toasts, until, type MockChain } from '../test/mockChain'
 import { changedSignedField } from '../lib/api/signedFields'
 import { keepSignatureBlob } from '../lib/api/signatureAccess'
 import type { MultiSigTransactionRequest, PackedUserOpJson } from '../models/MultiSigs'
-import { DEFAULT_USEROP_GAS, buildPackedUserOp, userOpFromJson, userOpToJson } from '../utils/userOp'
+import { fromRpc } from '../test/fromRpc'
+import { DEFAULT_USEROP_GAS, buildPackedUserOp, userOpToJson } from '../utils/userOp'
+import type { RpcUserOp } from '../utils/userOpRpc'
 
 mockSonner()
 const { default: useSendUserOp, NO_PAYMASTER_MESSAGE } = await import('./useSendUserOp')
@@ -59,10 +62,10 @@ let unmount: () => Promise<void> = async () => {}
 let estimate: Record<string, string> | Error
 let sendError: string | undefined
 let saveStatus: number
-let sent: PackedUserOpJson[]
+let sent: RpcUserOp[]
 let patches: any[]
 let paymasterCalls: number
-let estimated: PackedUserOpJson | undefined
+let estimated: RpcUserOp | undefined
 // The op ran before this send, its result unsaved.
 let alreadyMined: boolean
 // Receipt polls answered "still pending" after the send.
@@ -144,7 +147,8 @@ const send = async (existing = request(), paymasterUrl?: string) => {
   return hook.result.current.state
 }
 
-const sentHash = () => userOpHashOf(userOpFromJson(sent[0]!), ENTRY_POINT)
+// Hashed as a bundler would: packed again from the unpacked fields.
+const sentHash = () => userOpHashOf(toPackedUserOperation(fromRpc(sent[0]!)), ENTRY_POINT)
 const reasonOf = (state: Awaited<ReturnType<typeof send>>) => (state.status === 'failed' ? state.reason : '')
 
 describe('sending a signed UserOp', () => {

@@ -6,6 +6,8 @@ import useApproveUserOpHash from '../../hooks/useApproveUserOpHash'
 interface ApproveUserOpRequestProps {
   multiSigAddress: `0x${string}`
   userOpSigningHash: `0x${string}`
+  // The chain the request records (see utils/requestChain).
+  requestChainId: number | undefined
   onApproved?: () => void
 }
 
@@ -16,9 +18,10 @@ interface ApproveUserOpRequestProps {
 const ApproveUserOpRequest: React.FC<ApproveUserOpRequestProps> = ({
   multiSigAddress,
   userOpSigningHash,
+  requestChainId,
   onApproved
 }) => {
-  const { writeContract, isPending, isFinal } = useApproveUserOpHash(multiSigAddress, userOpSigningHash)
+  const { writeContract, isPending, isFinal } = useApproveUserOpHash(multiSigAddress, userOpSigningHash, requestChainId)
 
   useEffect(() => {
     if (isFinal && onApproved) onApproved()

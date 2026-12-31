@@ -52,12 +52,16 @@ const Inbox: React.FC = () => {
   const { items, pendingByWallet, isLoading } = useInbox()
   const navigate = useNavigateOnChain()
 
-  const toSign = items.filter((i) => i.status === 'sign')
-  const toExecute = items.filter((i) => i.status === 'execute')
-  const waiting = items.filter((i) => i.status === 'waiting')
-  const timelocked = items.filter((i) => i.status === 'scheduled')
-  const outdated = items.filter((i) => i.status === 'outdated')
-  const needsYou = toSign.length + toExecute.length + outdated.length
+  // Requests of other networks sit apart: nothing is signed or run on them from
+  // the connected one. They still count as needing you.
+  const elsewhere = items.filter((i) => i.otherChainId != null)
+  const here = items.filter((i) => i.otherChainId == null)
+  const toSign = here.filter((i) => i.status === 'sign')
+  const toExecute = here.filter((i) => i.status === 'execute')
+  const waiting = here.filter((i) => i.status === 'waiting')
+  const timelocked = here.filter((i) => i.status === 'scheduled')
+  const outdated = here.filter((i) => i.status === 'outdated')
+  const needsYou = items.filter((i) => i.status === 'sign' || i.status === 'execute' || i.status === 'outdated').length
 
   if (wallets.length === 0) {
     return (
@@ -176,6 +180,7 @@ const Inbox: React.FC = () => {
                 items={waiting}
                 emptyText='Nothing is waiting on others.'
               />
+              {elsewhere.length > 0 && <InboxSection title='On other networks' items={elsewhere} emptyText='' />}
             </>
           )}
         </div>

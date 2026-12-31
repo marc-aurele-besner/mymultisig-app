@@ -11,6 +11,7 @@ import useRecordExecution from './useRecordExecution'
 import useRequestSchedule from './useRequestSchedule'
 import useMultiSigs from '../states/multiSigs'
 import { patchMultiSigRequest } from '../utils'
+import { isOnOtherChain } from '../utils/requestChain'
 import { transactionValidUntil } from '../utils/transactionTypedData'
 
 export type RequestSchedule = ReturnType<typeof useRequestSchedule>
@@ -34,6 +35,7 @@ const useScheduledTransaction = (
   const chain = chains.find((c) => c.id === chainId)
   const { notificationInfo, notificationError, notificationSuccess } = useNotification()
   const { updateMultiSigTransactionRequest } = useMultiSigs()
+  const otherChain = isOnOtherChain(request, chain?.id)
   const base = {
     chainId: chain?.id,
     address: multiSigAddress,
@@ -88,7 +90,8 @@ const useScheduledTransaction = (
     },
     notificationInfo,
     notificationSuccess,
-    notificationError
+    notificationError,
+    otherChain
   )
   const executeScheduled = useFinalizeTransaction(
     {
@@ -98,7 +101,8 @@ const useScheduledTransaction = (
     },
     notificationInfo,
     notificationSuccess,
-    notificationError
+    notificationError,
+    otherChain
   )
 
   // An identical call scheduled from another request shares its hash, so an
@@ -130,6 +134,7 @@ const useScheduledTransaction = (
   // cannot lose it. Readers check it against scheduledReadyAt, so a rejected
   // or reverted attempt leaves a harmless value behind.
   const sendSchedule = async () => {
+    if (otherChain) return
     // Someone else may have scheduled or executed since this page was read.
     const { data: freshNonce } = await scheduled.refetchNonce()
     if (freshNonce == null || BigInt(freshNonce as bigint) !== scheduled.currentNonce)

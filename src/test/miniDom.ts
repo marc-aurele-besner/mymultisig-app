@@ -105,6 +105,8 @@ export const installMiniDom = () => {
   document.createTextNode = (text: string) => new MiniText(text, document)
   document.createComment = (text: string) => new MiniText(text, document, 8)
   document.documentElement = document.createElement('html')
+  // next/router reads it when first imported.
+  document.documentElement.dataset = {}
   document.body = document.createElement('body')
   // sonner injects its stylesheet on import.
   document.head = document.createElement('head')

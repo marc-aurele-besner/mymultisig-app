@@ -355,7 +355,7 @@ describe('cancelling a schedule', () => {
     }) as typeof fetch
     const hash = hashAt(transfer('1'), 3n)
     const browser = await openBrowser({ nonce: 4n, readyAt: new Map() })
-    const cancellation = await browser.load(() => useCancelSchedule(WALLET, hash))
+    const cancellation = await browser.load(() => useCancelSchedule(WALLET, hash, undefined))
 
     await cancellation.queueCancellation()
     expect(posted).toHaveLength(1)

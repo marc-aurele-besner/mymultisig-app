@@ -20,6 +20,7 @@ import {
   packUserOpSignatures,
   userOpToJson
 } from '../utils/userOp'
+import { chainNameOf, isOnOtherChain, recordedChainId } from '../utils/requestChain'
 
 // UserOp signing: builds the PackedUserOperation from the request's
 // (to, value, data, gas) triple, reads the EntryPoint nonce, computes
@@ -141,6 +142,7 @@ const useUserOpSigning = ({
   // A copy loaded without its raw signatures cannot be appended to: the
   // stored signatures would be lost (the API refuses such a PATCH with 409).
   const signaturesRedacted = existingRequest?.signaturesRedacted === true
+  const otherChain = isOnOtherChain(existingRequest, chain?.id)
   // A signed request's hashes are fixed (the API refuses to change them with
   // 409), so a vote over other ones could not be saved next to the stored ones.
   const outdated =
@@ -156,7 +158,7 @@ const useUserOpSigning = ({
 
   useEffect(() => {
     const asked = askedRef.current
-    if (isSuccess && data && chain && !dataAdded && asked) {
+    if (isSuccess && data && chain && !dataAdded && asked && !otherChain) {
       setDataAdded(true)
       const allSigners = existingRequest ? [...existingRequest.ownerSigners, address || '0x'] : [address || '0x']
       const allSignatures = existingRequest ? [...existingRequest.signatures, data || '0x'] : [data || '0x']
@@ -234,8 +236,10 @@ const useUserOpSigning = ({
 
   return {
     isPrepareError:
-      !valueAndGasCheck || !ready || userOpHash == null || userOpSigningHash == null || signaturesRedacted || outdated,
-    prepareError: signaturesRedacted
+      !valueAndGasCheck || !ready || userOpHash == null || userOpSigningHash == null || signaturesRedacted || outdated || otherChain,
+    prepareError: otherChain
+      ? `This request belongs to ${chainNameOf(chains, recordedChainId(existingRequest)!)}. Switch to it to sign.`
+      : signaturesRedacted
       ? REDACTED_SIGNATURES_MESSAGE
       : outdated
         ? OUTDATED_USEROP_MESSAGE
@@ -257,7 +261,8 @@ const useUserOpSigning = ({
       // EIP-191 wrap of that digest, so the resulting signature is over
       // exactly `userOpSigningHash` — which is what `_checkSignatures` in
       // `validateUserOp` recovers from.
-      if (userOp == null || userOpHash == null || userOpSigningHash == null || signaturesRedacted || outdated) return
+      if (userOp == null || userOpHash == null || userOpSigningHash == null) return
+      if (signaturesRedacted || outdated || otherChain) return
       askedRef.current = {
         userOp,
         userOpHash: userOpHash as `0x${string}`,

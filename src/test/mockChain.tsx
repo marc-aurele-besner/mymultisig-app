@@ -228,16 +228,19 @@ export const until = async (condition: () => boolean, what = 'condition', ms = 4
 
 export const settle = (ms = 150) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 
-// Mounts `element` under wagmi (connected as OWNER) and react-query.
-export const mount = async (element: () => React.ReactNode, chain: Chain = sepolia) => {
+// Mounts `element` under wagmi (connected as OWNER) and react-query. `others`
+// are further chains the app knows, answered by the same mock.
+export const mount = async (element: () => React.ReactNode, chain: Chain = sepolia, others: Chain[] = []) => {
   const restoreDom = installMiniDom()
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   const { createRoot } = await import('react-dom/client')
-  const testChain: Chain = { ...chain, rpcUrls: { default: { http: ['http://mock.chain'] } } }
+  const mocked = (c: Chain): Chain => ({ ...c, rpcUrls: { default: { http: ['http://mock.chain'] } } })
+  const testChain = mocked(chain)
+  const testChains: [Chain, ...Chain[]] = [testChain, ...others.map(mocked)]
   const config = createConfig({
-    chains: [testChain],
+    chains: testChains,
     connectors: [mock({ accounts: [OWNER], features: { reconnect: true } })],
-    transports: { [testChain.id]: http('http://mock.chain', { retryCount: 0 }) },
+    transports: Object.fromEntries(testChains.map((c) => [c.id, http('http://mock.chain', { retryCount: 0 })])),
     pollingInterval: 10
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

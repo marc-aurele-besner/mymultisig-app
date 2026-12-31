@@ -26,6 +26,7 @@ import { walletHref } from '../shell/navigation'
 import { isOutdated, signatureCheckOf, validSignatureCount } from '../../utils/requestSignatures'
 import { isScheduleReady, scheduleLabel } from '../../utils/scheduleLabel'
 import type { FoundSchedule } from '../../utils/scheduleLookup'
+import { CHAIN_NOT_RECORDED_LABEL, chainNameOf, isOnOtherChain, recordedChainId } from '../../utils/requestChain'
 
 interface MultiSigOverviewProps {
   multiSigAddress: `0x${string}`
@@ -84,6 +85,8 @@ const NextUp: React.FC<{
   schedules: Record<string, FoundSchedule>
   now: bigint
 }> = ({ multiSigAddress, requests, isError, threshold, isOwner, account, schedules, now }) => {
+  const chainId = useChainId()
+  const chains = useChains()
   if (isError)
     return (
       <div className='rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground'>
@@ -100,7 +103,21 @@ const NextUp: React.FC<{
       </div>
     )
 
-  const live = requests.filter(isLive)
+  // The connected chain's queue. Requests of other networks are listed apart.
+  const live = requests.filter((r) => isLive(r) && !isOnOtherChain(r, chainId))
+  const elsewhere = requests.filter((r) => isLive(r) && isOnOtherChain(r, chainId))
+  const otherNetworks = elsewhere.length > 0 && (
+    <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
+      {elsewhere.map((r) => (
+        <li key={r.id}>
+          <Link href={`/request/${r.id}`} className='text-primary underline-offset-4 hover:underline'>
+            {r.description}
+          </Link>
+          {` — on ${chainNameOf(chains, recordedChainId(r)!)}`}
+        </li>
+      ))}
+    </ul>
+  )
   // Still in its delay, or already run through the timelock.
   const isWaiting = ({ id }: MultiSigTransactionRequest) => {
     const schedule = schedules[id]
@@ -115,7 +132,9 @@ const NextUp: React.FC<{
           <ListIcon className='h-5 w-5' />
         </span>
         <div>
-          <h3 className='text-base font-semibold text-foreground'>The queue is clear</h3>
+          <h3 className='text-base font-semibold text-foreground'>
+            {elsewhere.length > 0 ? `The queue is clear on ${chainNameOf(chains, chainId)}` : 'The queue is clear'}
+          </h3>
           <p className='mt-1 max-w-md text-sm leading-relaxed text-muted-foreground'>
             Nothing is waiting for signatures. Propose a transfer or a contract call and it will show up here.
           </p>
@@ -126,6 +145,7 @@ const NextUp: React.FC<{
             Build a request
           </Link>
         </Button>
+        {otherNetworks}
       </div>
     )
 
@@ -175,6 +195,9 @@ const NextUp: React.FC<{
           <p className='mt-1 text-sm font-semibold text-foreground'>{scheduleLabel(schedule, now)}</p>
         )}
         <p className='mt-1 text-sm text-muted-foreground'>{message}</p>
+        {recordedChainId(next) == null && (
+          <p className='mt-1 text-sm text-muted-foreground'>{CHAIN_NOT_RECORDED_LABEL}.</p>
+        )}
         {check?.status === 'unknown' && (
           <p className='mt-1 text-sm text-muted-foreground'>Could not tell if its signatures still verify.</p>
         )}
@@ -198,9 +221,10 @@ const NextUp: React.FC<{
           </Link>
         </Button>
         <Button asChild variant='outline'>
-          <Link href={walletHref(multiSigAddress, 'requests')}>Whole queue ({live.length})</Link>
+          <Link href={walletHref(multiSigAddress, 'requests')}>Whole queue ({live.length + elsewhere.length})</Link>
         </Button>
       </div>
+      {otherNetworks}
     </div>
   )
 }
@@ -226,7 +250,13 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
   const [fundModalOpen, setFundModalOpen] = React.useState(false)
   useAdminEventSync(multiSigAddress, refetchOwners)
   const queues = React.useMemo(
-    () => [{ chainId, address: multiSigAddress, rows: (requests ?? []).filter(isLive) }],
+    () => [
+      {
+        chainId,
+        address: multiSigAddress,
+        rows: (requests ?? []).filter((r) => isLive(r) && !isOnOtherChain(r, chainId))
+      }
+    ],
     [chainId, multiSigAddress, requests]
   )
   const { schedules, now } = useQueueSchedules(queues)
@@ -249,7 +279,9 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
   const nearEndOfLife = nonceRaw >= EOL_NONCE_THRESHOLD
   const isOwner = data != null ? Boolean(data[5]) : false
   const recentEntries = entries.slice(0, RECENT_ACTIVITY_COUNT)
-  const pendingRequests = requests != null ? requests.filter(isLive).length : null
+  const pending = requests?.filter(isLive) ?? []
+  const pendingElsewhere = pending.filter((r) => isOnOtherChain(r, chainId)).length
+  const pendingRequests = requests != null ? pending.length - pendingElsewhere : null
 
   return (
     <div className='flex w-full flex-col gap-6'>
@@ -275,7 +307,13 @@ const MultiSigOverview: React.FC<MultiSigOverviewProps> = ({ multiSigAddress }) 
         <StatTile
           label='Pending requests'
           value={requestsError ? '—' : (pendingRequests ?? '...')}
-          hint={requestsError ? 'could not load' : `${multiSigDetails.nonce} executed so far`}
+          hint={
+            requestsError
+              ? 'could not load'
+              : pendingElsewhere > 0
+                ? `plus ${pendingElsewhere} on other networks`
+                : `${multiSigDetails.nonce} executed so far`
+          }
           href={`/multisig/${multiSigAddress}/requests`}
         />
         <StatTile
