@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { useAccount } from 'wagmi'
+import { useAccount, useChainId } from 'wagmi'
 
 import { MultiSig, MultiSigTransactionRequest, SignatureCheck } from '../models/MultiSigs'
 import useMultiSigs from '../states/multiSigs'
@@ -9,6 +9,7 @@ import useQueueSchedules, { useReloadOnSchedule } from './useQueueSchedules'
 import { isScheduleReady, scheduleLabel } from '../utils/scheduleLabel'
 import type { FoundSchedule } from '../utils/scheduleLookup'
 import { isOutdated, signatureCheckOf, signatureCount } from '../utils/requestSignatures'
+import { isOnOtherChain, recordedChainId } from '../utils/requestChain'
 
 // What a live request needs from the connected account.
 //   sign    - the account is an owner and has not signed yet
@@ -26,6 +27,11 @@ export interface InboxItem {
   // scheduleLabel() of `schedule`.
   scheduleText?: string
   signatureCheck?: SignatureCheck
+  // The request's chain, when it is not the connected one.
+  otherChainId?: number
+  // False when no saved wallet is on the request's chain: `wallet` then only
+  // names it, and its threshold and owners say nothing about this request.
+  walletOnChain: boolean
 }
 
 interface InboxValue {
@@ -83,6 +89,7 @@ export const classifyRequest = (
 // palette and the Inbox page.
 export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { address } = useAccount()
+  const chainId = useChainId()
   const { multiSigs, multiSigTransactionRequests } = useMultiSigs()
   const [byWallet, setByWallet] = useState<Record<string, MultiSigTransactionRequest[]>>({})
   const [isLoading, setIsLoading] = useState(false)
@@ -138,7 +145,10 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       multiSigs.map((m) => ({
         chainId: m.chainId,
         address: m.address,
-        rows: address == null ? [] : (byWallet[m.address.toLowerCase()] ?? []).filter(isLive)
+        rows:
+          address == null
+            ? []
+            : (byWallet[m.address.toLowerCase()] ?? []).filter((r) => isLive(r) && !isOnOtherChain(r, m.chainId))
       })),
     [address, byWallet, multiSigs]
   )
@@ -152,18 +162,26 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let hasAnyRequest = false
     let hasExecutedRequest = false
     for (const [walletAddress, requests] of Object.entries(byWallet)) {
-      const wallet = multiSigs.find((m) => m.address.toLowerCase() === walletAddress)
-      if (wallet == null) continue
+      // The same address can be saved on several chains, with other owners.
+      const saved = multiSigs.filter((m) => m.address.toLowerCase() === walletAddress)
+      if (saved.length === 0) continue
       if (requests.length > 0) hasAnyRequest = true
       if (requests.some((r) => r.isExecuted)) hasExecutedRequest = true
       const live = requests.filter(isLive)
       pendingByWallet[walletAddress] = live.length
       for (const request of live) {
+        const requestChain = recordedChainId(request)
+        const match = saved.find((m) => m.chainId === (requestChain ?? chainId))
+        const wallet = match ?? saved[0]!
+        const walletOnChain = match != null || requestChain == null
         const schedule = schedules[request.id]
         items.push({
           request,
           wallet,
-          status: classifyRequest(request, wallet, address, schedule, now),
+          walletOnChain,
+          otherChainId: isOnOtherChain(request, chainId) ? requestChain : undefined,
+          // What it needs cannot be told without the wallet of its chain.
+          status: walletOnChain ? classifyRequest(request, wallet, address, schedule, now) : 'waiting',
           schedule,
           scheduleText: schedule != null ? scheduleLabel(schedule, now) : undefined,
           signatureCheck: schedule?.confirmed ? undefined : signatureCheckOf(request)
@@ -171,7 +189,7 @@ export const InboxProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
     return { items, pendingByWallet, hasAnyRequest, hasExecutedRequest, isLoading, refetch: () => void load() }
-  }, [address, byWallet, multiSigs, schedules, now, isLoading, load])
+  }, [address, chainId, byWallet, multiSigs, schedules, now, isLoading, load])
 
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>
 }

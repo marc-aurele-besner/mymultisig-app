@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useAccount, useChainId } from 'wagmi'
+import { useAccount, useChainId, useChains } from 'wagmi'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -20,6 +20,7 @@ import {
   signatureCheckOf,
   validSignatureCount
 } from '../../utils/requestSignatures'
+import { CHAIN_NOT_RECORDED_LABEL, chainNameOf, isOnOtherChain, recordedChainId } from '../../utils/requestChain'
 
 interface MultiSigRequestListProps {
   multiSigAddress: `0x${string}`
@@ -43,8 +44,10 @@ const RequestRow: React.FC<{
   scheduleText?: string
   // A confirmed schedule already consumed its nonce: it is not next in line.
   inTimelock: boolean
+  // Set for a request of another network than the connected one.
+  otherChainName?: string
   onSelect: (id: string) => void
-}> = ({ request, index, threshold, requests, walletNonce, needsMe, signatureCheck, isOwner, scheduleText, inTimelock, onSelect }) => {
+}> = ({ request, index, threshold, requests, walletNonce, needsMe, signatureCheck, isOwner, scheduleText, inTimelock, otherChainName, onSelect }) => {
   const queue = useRequestQueue(requests, request.id, walletNonce)
   const collected = validSignatureCount(request, signatureCheck)
   const signaturesShown = Math.min(collected, threshold)
@@ -59,6 +62,16 @@ const RequestRow: React.FC<{
       <div className='flex min-w-0 flex-1 flex-col gap-1.5'>
         <div className='flex flex-wrap items-center gap-2'>
           <span className='truncate text-sm font-semibold text-foreground'>{request.description}</span>
+          {otherChainName != null && (
+            <span className='rounded-full border border-primary/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary'>
+              On {otherChainName}
+            </span>
+          )}
+          {recordedChainId(request) == null && !request.isExecuted && !request.isCancelled && (
+            <span className='rounded-full border border-border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground'>
+              {CHAIN_NOT_RECORDED_LABEL}
+            </span>
+          )}
           {queue.isNext && !inTimelock && (
             <span className='rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary-foreground'>
               Next
@@ -97,12 +110,14 @@ const RequestRow: React.FC<{
               : 'Executed — call failed, nothing sent'
             : request.isCancelled
               ? `Cancelled${formatRequestDate(request.dateCancelled) != null ? ` on ${formatRequestDate(request.dateCancelled)}` : ''}`
-              : `${collected} of ${threshold} signature${threshold === 1 ? '' : 's'} collected`}
+              : otherChainName != null
+                ? `${collected} signature${collected === 1 ? '' : 's'} collected`
+                : `${collected} of ${threshold} signature${threshold === 1 ? '' : 's'} collected`}
           {!request.isCancelled &&
             formatRequestDate(request.dateSubmitted) != null &&
             ` — submitted ${formatRequestDate(request.dateSubmitted)}`}
         </span>
-        {!request.isExecuted && !request.isCancelled && (
+        {!request.isExecuted && !request.isCancelled && otherChainName == null && (
           <div className='flex max-w-40 gap-1' aria-hidden>
             {Array.from({ length: threshold }, (_, i) => (
               <span
@@ -141,9 +156,12 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
   const { address } = useAccount()
   const [filter, setFilter] = useState<QueueFilter>('all')
   const chainId = useChainId()
+  const chains = useChains()
+  // The connected chain's queue: a request of another network has no place in it.
+  const local = useMemo(() => (requests ?? []).filter((r) => !isOnOtherChain(r, chainId)), [requests, chainId])
   const queues = useMemo(
-    () => [{ chainId, address: multiSigAddress, rows: (requests ?? []).filter(isLive) }],
-    [chainId, multiSigAddress, requests]
+    () => [{ chainId, address: multiSigAddress, rows: local.filter(isLive) }],
+    [chainId, multiSigAddress, local]
   )
   const { schedules, now } = useQueueSchedules(queues)
   useReloadOnSchedule(schedules, reload)
@@ -198,6 +216,7 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
   const needsMe = (request: MultiSigTransactionRequest) =>
     isOwner &&
     isLive(request) &&
+    !isOnOtherChain(request, chainId) &&
     // A confirmed schedule spent the signatures: there is nothing left to sign.
     !schedules[request.id]?.confirmed &&
     // Out of date: it is reset before anyone signs it.
@@ -255,11 +274,15 @@ const MultiSigRequestList: React.FC<MultiSigRequestListProps> = ({ multiSigAddre
             request={request}
             index={index}
             threshold={multiSigDetails.threshold}
-            requests={requests}
+            requests={local}
+            otherChainName={
+              isOnOtherChain(request, chainId) ? chainNameOf(chains, recordedChainId(request)!) : undefined
+            }
             walletNonce={walletNonce}
             needsMe={needsMe(request)}
             signatureCheck={checkOf(request)}
-            isOwner={isOwner}
+            // Nothing is offered on another network's request.
+            isOwner={isOwner && !isOnOtherChain(request, chainId)}
             inTimelock={Boolean(schedules[request.id]?.confirmed)}
             scheduleText={
               isLive(request) && schedules[request.id] != null ? scheduleLabel(schedules[request.id]!, now) : undefined

@@ -11,6 +11,7 @@ import useInbox from '../../hooks/useInbox'
 import useNavigateOnChain from '../../hooks/useNavigateOnChain'
 import useConnectModal from '../../states/connectModal'
 import useNetworkStatus from '../../hooks/useNetworkStatus'
+import { chainNameOf, recordedChainId } from '../../utils/requestChain'
 import truncateAddress from '../../utils/truncateAddress'
 import { WALLET_SECTIONS, walletHref } from './navigation'
 import { SEARCH_INDEX } from './searchIndex'
@@ -115,15 +116,19 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onOpenChange }) =
         onSelect: go(walletHref(item.address), item.chainId)
       })
     }
-    for (const { request, wallet: owner, status } of items) {
+    for (const { request, wallet: owner, status, otherChainId } of items) {
+      const network = otherChainId != null ? ` · on ${chainNameOf(chains, otherChainId)}` : ''
       list.push({
         id: `request:${request.id}`,
         group: 'Open requests',
         label: request.description,
-        hint: `${owner.name || 'Multisig'} · ${STATUS_HINT[status]}`,
+        hint: `${owner.name || 'Multisig'} · ${STATUS_HINT[status]}${network}`,
         keywords: [owner.name, request.id, 'request', 'queue', 'pending', STATUS_HINT[status]],
         icon: lucide(ListIcon),
-        onSelect: go(`/request/${request.id}`, owner.chainId)
+        onSelect: go(
+          `/request/${request.id}`,
+          chains.find((c) => c.id === (recordedChainId(request) ?? owner.chainId))?.id
+        )
       })
     }
     if (wallet != null) {
