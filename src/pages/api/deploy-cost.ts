@@ -18,7 +18,7 @@ const load = async (): Promise<DeployCostEntry[]> => {
       try {
         const coinUsd = prices[GAS_COIN_IDS[chain.id]]?.usd
         if (coinUsd == null) return null
-        const client = createPublicClient({ chain, transport: http(undefined, { timeout: 5000 }) })
+        const client = createPublicClient({ chain, ccipRead: false, transport: http(undefined, { timeout: 5000 }) })
         const gasPrice = await client.getGasPrice()
         return { chainId: chain.id, name: chain.name, usdPerGas: usdPerGas(gasPrice, coinUsd) }
       } catch {
