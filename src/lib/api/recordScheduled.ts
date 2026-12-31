@@ -24,7 +24,7 @@ import { getDb } from '../db/neon'
 import { multisigRequests } from '../db/schema'
 import { CLOCK_TOLERANCE_MS, recordedElsewhere } from './recordExecution'
 import { requestChainId } from './requestAccess'
-import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
+import type { BatchResult, MultiSigExecTransactionArgs } from '../../models/MultiSigs'
 import { readSchedules } from '../../utils/queueSchedules'
 import { SCHEDULE_EXECUTED_SENTINEL, signaturesApprove, type FoundSchedule } from '../../utils/scheduleLookup'
 
@@ -44,8 +44,9 @@ const MAX_CACHED = 1_000
 
 type Row = typeof multisigRequests.$inferSelect
 
-// The transaction that ran a schedule.
-type Execution = { txHash: Hex; success: boolean; time: bigint }
+// The transaction that ran a schedule. batchResults only for a best-effort
+// batch, the one call that can succeed with failed steps.
+type Execution = { txHash: Hex; success: boolean; time: bigint; batchResults?: BatchResult[] }
 
 const argsOf = (row: Row) => row.request as unknown as MultiSigExecTransactionArgs
 
@@ -95,21 +96,34 @@ const readExecution = async (
   const events = parseEventLogs({
     abi,
     logs: receipt.logs.filter((entry) => entry.address.toLowerCase() === wallet)
-  }) as unknown as { eventName: string; args: { txHash?: Hex; txnNonce?: bigint } }[]
+  }) as unknown as {
+    eventName: string
+    args: { txHash?: Hex; txnNonce?: bigint; successes?: boolean[]; returnData?: Hex[] }
+  }[]
   const ran = events.findIndex((e) => e.eventName === 'ScheduledTransactionExecuted' && e.args.txHash === hash)
   if (ran < 0) return null
   // executeScheduled logs how the call went just before. It stays run when the
   // call failed without revert data.
-  const outcome = events
-    .slice(0, ran)
-    .reverse()
-    .find((e) => ['TransactionExecuted', 'TxFailure'].includes(e.eventName) && e.args.txnNonce === nonce)
-  if (outcome == null) return null
+  const isOutcome = (e: { eventName: string }) => ['TransactionExecuted', 'TxFailure'].includes(e.eventName)
+  const before = events.slice(0, ran).reverse()
+  const at = before.findIndex((e) => isOutcome(e) && e.args.txnNonce === nonce)
+  if (at < 0) return null
+  const outcome = before[at]!
+  // A batch logs its steps inside the call, under the wallet's nonce of that
+  // moment rather than the schedule's. An earlier execution's outcome ends the
+  // search.
+  const inside = before.slice(at + 1)
+  const end = inside.findIndex((e) => isOutcome(e) || e.eventName === 'ScheduledTransactionExecuted')
+  const batch = (end < 0 ? inside : inside.slice(0, end)).find((e) => e.eventName === 'MultiRequestExecuted')
   const block = await withDeadline(client.getBlock({ blockNumber: receipt.blockNumber }))
   return {
     txHash: log.transactionHash,
     success: outcome.eventName === 'TransactionExecuted',
-    time: block.timestamp
+    time: block.timestamp,
+    batchResults: batch?.args.successes?.map((success, i) => ({
+      success,
+      returnData: batch.args.returnData?.[i] ?? '0x'
+    }))
   }
 }
 
@@ -161,7 +175,13 @@ const record = async (row: Row, execution: Execution): Promise<Row | null> => {
   // A request made after the run is not the one that ran.
   if (row.createdAt != null && Number(execution.time) * 1000 < row.createdAt.getTime() - CLOCK_TOLERANCE_MS) return null
   if (await recordedElsewhere(execution.txHash, row)) return null
-  const result = { executionTxHash: execution.txHash }
+  // As the request page records it: an atomic batch logs no steps, and ran
+  // them all or nothing.
+  const { batchSteps, strictBatch } = argsOf(row)
+  const batchResults =
+    execution.batchResults ??
+    (strictBatch ? batchSteps?.map(() => ({ success: true, returnData: '0x' as const })) : undefined)
+  const result = { executionTxHash: execution.txHash, ...(batchResults != null ? { batchResults } : {}) }
   const dateExecuted = new Date(Number(execution.time) * 1000).toISOString()
   // Only a row still open is written, so recording twice does nothing.
   const written = await getDb()

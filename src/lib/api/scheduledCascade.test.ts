@@ -135,6 +135,10 @@ type Chain = {
   narrowLogs?: boolean
   // The inner call failed without revert data: TxFailure instead of success.
   silentFailure?: boolean
+  // The steps of a best-effort batch the run made, and those of an execution
+  // earlier in the same transaction.
+  batch?: boolean[]
+  earlierBatch?: boolean[]
   // The block of the execution transaction, and its time.
   ranAt?: bigint
   ranTime?: bigint
@@ -220,6 +224,14 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
         0
       )
     ]
+    const batch = (successes: boolean[]) =>
+      log('MultiRequestExecuted', { txNonce: 9n }, { successes, returnData: successes.map(() => '0x') }, 2)
+    if (chain.batch) logs.unshift(batch(chain.batch))
+    if (chain.earlierBatch)
+      logs.unshift(
+        batch(chain.earlierBatch),
+        log('TransactionExecuted', { sender: OWNER, to: WALLET, value: 0n }, { data: '0x', txnGas: 35000n, txnNonce: 1n }, 3)
+      )
     if (scheduled) logs.push(log('ScheduledTransactionExecuted', { txHash: scheduled, submitter: OWNER }, {}, 1))
     return {
       transactionHash: TX,
@@ -778,6 +790,33 @@ describe('a schedule executed outside the request page', () => {
     await read()
     expect(rows[0]!.isExecuted).toBe(true)
     expect(rows[0]!.request.executionTxHash).toBe(TX)
+  })
+
+  const steps = [1, 2].map((value) => ({ to: OWNER as Hex, value: String(value), data: '0x' as Hex, txnGas: '35000' }))
+  const results = (...successes: boolean[]) => successes.map((success) => ({ success, returnData: '0x' }))
+
+  it('keeps the outcome of each step of a best-effort batch', async () => {
+    rows[0]!.request.batchSteps = steps
+    run()
+    chain.batch = [true, false]
+    const content = await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, false))
+    expect(content.find((r) => r.id === 'ran')!.request.batchResults).toEqual(results(true, false))
+  })
+
+  it('records every step of an atomic batch as done', async () => {
+    Object.assign(rows[0]!.request, { batchSteps: steps, strictBatch: true })
+    run()
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('does not take the batch of an earlier execution in the same transaction', async () => {
+    run()
+    chain.earlierBatch = [false]
+    await read()
+    expect(rows[0]!.isExecuted).toBe(true)
+    expect(rows[0]!.request.batchResults).toBeUndefined()
   })
 
   it('is not recorded for anyone but an owner', async () => {
