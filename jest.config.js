@@ -1,16 +1,29 @@
-// Jest config for the mymultisig-app. The previous version declared a
-// `transform: { '\\.(js|jsx)?$': 'babel-jest' }` rule, which is what
-// pulled @babel/helper-compilation-targets into the test runner. That
-// package broke on Next.js 16's pinned lru-cache 9.x (`_lruCache is not
-// a constructor` at cache-key time), and the babel-jest transform
-// itself was unnecessary: ts-jest handles .ts files, and Node 20+ runs
-// modern .js files natively. See CLAUDE.md "Known Issues" for the
-// sibling lru-cache breakage that disabled next-pwa.
+// Jest runs the plain .test.ts files. Two kinds of test belong to other runners:
+// - *.test.tsx mount components and hooks and run with `bun test`: they use
+//   top-level await and ESM-only wagmi, which Jest's CommonJS runtime refuses.
+// - the files listed below import vitest (`yarn test:factory`, `yarn test:vault`).
+//
+// ts-jest only transpiles here; `yarn build` and `tsc --noEmit` do the type check.
+// Keep babel-jest out: it pulled a broken lru-cache into the runner.
 module.exports = {
-  preset: 'ts-jest',
-  testPathIgnorePatterns: ['/node_modules/', '/.next/', '/.storybook/', '/packages/'],
-  setupFilesAfterEnv: ['<rootDir>/src/setupTests.js'],
-  // Default transformIgnorePatterns skips node_modules, which is what we
-  // want: nothing in this project ships ESM that needs transpiling.
-  transformIgnorePatterns: ['/node_modules/', '\\.pnp\\.[^\\/]+$']
+  testMatch: ['<rootDir>/src/**/*.test.ts'],
+  testPathIgnorePatterns: [
+    '<rootDir>/src/components/(landing|vault)/',
+    '<rootDir>/src/utils/(accountSync|factoryDeploy|factoryLookup)\\.test\\.ts$'
+  ],
+  transform: {
+    '^.+\\.tsx?$': [
+      'ts-jest',
+      {
+        diagnostics: false,
+        // tsconfig.json is written for Next: TypeScript 6 wants an explicit
+        // rootDir before it emits (TS5011), and Jest needs CommonJS.
+        tsconfig: { rootDir: '.', module: 'commonjs' }
+      }
+    ]
+  },
+  moduleNameMapper: {
+    '^@/(.*)$': '<rootDir>/src/$1',
+    '^@mymultisig/protocol$': '<rootDir>/packages/sdk/src/protocol/index.ts'
+  }
 }
