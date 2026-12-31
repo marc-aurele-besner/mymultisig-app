@@ -8,6 +8,7 @@ import { SCHEDULE_EXECUTED_SENTINEL } from '../../utils/scheduleLookup'
 import useWalletType from '../../hooks/useWalletType'
 import { transactionFailureMessage } from '../../hooks/useFinalizeTransaction'
 import WalletActionNotice from '../buttons/WalletActionNotice'
+import { recordedChainId } from '../../utils/requestChain'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 
 interface ScheduledExecutionPanelProps {
@@ -38,7 +39,7 @@ const ScheduledExecutionPanel: React.FC<ScheduledExecutionPanelProps> = ({
   const { walletType } = useWalletType(multiSigAddress)
   const { timelockEnabled, timelockDelay, looksSensitive, ready, schedule, sendSchedule, executeScheduled } =
     useScheduledTransaction(multiSigAddress, request, scheduled, walletType === 'extended')
-  const cancellation = useCancelSchedule(multiSigAddress, scheduled.hash)
+  const cancellation = useCancelSchedule(multiSigAddress, scheduled.hash, recordedChainId(request))
 
   const { status, readyAt } = scheduled
   const isUnconfirmed = status === 'unconfirmed'

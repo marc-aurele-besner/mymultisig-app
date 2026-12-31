@@ -35,8 +35,9 @@ export type SignatureCheck = {
   recovered?: Address
 }
 
-// The server stores signatures as the client sent them and never recovers
-// them, so agents verify locally before combining or executing.
+// The server does not check every stored signature (contract signers, UserOps
+// and requests without a chain are stored as sent), so agents verify locally
+// before combining or executing.
 export const verifyRequestSignatures = async (
   typedData: TransactionTypedData,
   ownerSigners: string[],

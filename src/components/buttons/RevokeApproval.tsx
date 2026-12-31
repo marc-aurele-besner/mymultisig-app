@@ -6,14 +6,16 @@ import useRevokeApproval from '../../hooks/useRevokeApproval'
 interface RevokeApprovalProps {
   multiSigAddress: `0x${string}`
   txHash: `0x${string}`
+  // The chain the request records (see utils/requestChain).
+  requestChainId: number | undefined
   onRevoked?: () => void
 }
 
 // Withdraws the connected owner's on-chain approval of a request (0.5.0
 // wallets). The counterpart to ApproveRequest — it frees the owner's vote
 // without burning the whole nonce.
-const RevokeApproval: React.FC<RevokeApprovalProps> = ({ multiSigAddress, txHash, onRevoked }) => {
-  const { writeContract, isPending, isFinal } = useRevokeApproval(multiSigAddress, txHash)
+const RevokeApproval: React.FC<RevokeApprovalProps> = ({ multiSigAddress, txHash, requestChainId, onRevoked }) => {
+  const { writeContract, isPending, isFinal } = useRevokeApproval(multiSigAddress, txHash, requestChainId)
 
   useEffect(() => {
     if (isFinal && onRevoked) onRevoked()

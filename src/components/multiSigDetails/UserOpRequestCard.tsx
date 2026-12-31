@@ -20,6 +20,7 @@ import useBundlerConfig from '../../states/bundlerConfig'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { formatRequestDate } from '../../utils/requestDate'
 import { useAddressLabels } from '../../states/addressBook'
+import { recordedChainId } from '../../utils/requestChain'
 import { isCallComplete, isMissing, isMissingValue } from '../../utils/incompleteCall'
 
 interface UserOpRequestCardProps {
@@ -244,6 +245,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
                 <ApproveUserOpRequest
                   multiSigAddress={request.multiSigAddress}
                   userOpSigningHash={userOpSigningHash}
+                  requestChainId={recordedChainId(request)}
                   onApproved={() => refetchApprovals()}
                 />
               </div>
@@ -254,6 +256,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
                 <RevokeUserOpApproval
                   multiSigAddress={request.multiSigAddress}
                   userOpSigningHash={userOpSigningHash}
+                  requestChainId={recordedChainId(request)}
                   onRevoked={() => refetchApprovals()}
                 />
               </div>

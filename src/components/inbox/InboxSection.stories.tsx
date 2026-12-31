@@ -24,6 +24,7 @@ Basic.args = {
   items: [
     {
       status: 'sign',
+      walletOnChain: true,
       wallet: {
         chainId: 11155111,
         chainName: 'Sepolia',

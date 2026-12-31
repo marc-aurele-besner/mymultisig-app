@@ -41,7 +41,7 @@ if (status.readyToExecute) await client.executeRequest(11155111, id)
   - `buildExecTransactionCall` (exact overload selection);
   - `buildCreateMultiSigCall`, `buildPredictMultiSigAddressCall`;
   - `resolveOwnerCalls`, `checkOwnerCalls`, `takeOverOwnershipArgs` (wallets at 0.5.3 or later name the previous owner in the on-chain list on `removeOwner`, `replaceOwner` and `takeOverOwnership`; `proposeTransaction` adds it for you).
-- **`verifyRequestSignatures`** recovers every stored signature against the owner set. The server stores signatures as the client sends them, so always verify before you sign on top of them or execute.
+- **`verifyRequestSignatures`** recovers every stored signature against the owner set. The server does not check every stored signature (contract signers, UserOps and requests without a `chainId` are stored as sent), so always verify before you sign on top of them or execute.
 - **`describeCall`** decodes a request offline (native transfers, ERC-20 calls, wallet admin self-calls) and returns risk warnings.
 
 The MIT license applies. The MCP server is in [`mymultisig-mcp`](https://www.npmjs.com/package/mymultisig-mcp) and the CLI is in [`mymultisig-cli`](https://www.npmjs.com/package/mymultisig-cli).

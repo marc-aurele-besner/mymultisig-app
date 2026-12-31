@@ -31,7 +31,10 @@ const useFinalizeTransaction = <TFunctionName extends string>(
   },
   notificationInfo: () => void,
   notificationSuccess: () => void,
-  notificationError: () => void
+  notificationError: () => void,
+  // The call belongs to another chain than the connected one: nothing is asked
+  // of the wallet, not even to switch.
+  refused = false
 ) => {
   const { data, error, isPending, isSuccess, isError, writeContract: writeContractFn, writeContractAsync, reset, status } = useWriteContract()
   const { chainId: walletChainId } = useAccount()
@@ -133,11 +136,13 @@ const useFinalizeTransaction = <TFunctionName extends string>(
     isPending,
     isSuccess,
     writeContract: () => {
+      if (refused) return
       ensureWalletChain().then((ok) => {
         if (ok) writeContractFn(config)
       })
     },
     writeContractAsync: async () => {
+      if (refused) throw new Error('This request belongs to another network.')
       if (!(await ensureWalletChain())) throw new Error('The wallet is not on the selected network.')
       return writeContractAsync(config)
     },

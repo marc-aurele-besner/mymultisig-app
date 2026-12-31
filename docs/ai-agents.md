@@ -142,7 +142,7 @@ mcp-publisher publish
 
 ## Known gaps and follow-ups
 
-- **Signatures aren't recovered server-side.** The server still doesn't recover signatures on `POST`/`PATCH /api/multisig-requests`. The SDK verifies them locally (`verifyRequestSignatures`) before it signs on top of them or executes. Server-side recovery would protect every client.
+- **Server-side signature recovery is partial.** On `POST`/`PATCH /api/multisig-requests`, an added ECDSA signature on a request with a `chainId` must recover to its named signer on that chain: 400 otherwise, and 503 `retryable` when the chain cannot be read. Contract signers, UserOps and requests without a chain are not checked, so keep verifying locally: the SDK does (`verifyRequestSignatures`) before it signs on top of stored signatures or executes.
 - **Some write routes only need a session.** `POST`/`PATCH /api/multisig-wallets` and `/cascade` require a session but no owner check. API keys need the `manage` scope there.
 - **The wallet allowlist only covers writes.** List endpoints return everything the key owner can see.
 - **Requests with `mode: 'userop'` aren't supported.** They are signed over the EntryPoint hash and sent through a bundler from the app. The SDK refuses to approve or execute them.

@@ -9,6 +9,7 @@ import { useNotification } from './notifications'
 import useFinalizeTransaction from './useFinalizeTransaction'
 import useWalletType from './useWalletType'
 import useRecordExecution from './useRecordExecution'
+import { isOnOtherChain } from '../utils/requestChain'
 
 const useExecTransaction = (
   args: MultiSigExecTransactionArgs,
@@ -44,6 +45,7 @@ const useExecTransaction = (
   // been read; block execution until then rather than sending a call the
   // wallet would reject.
   const overloadReady = versionData != null && walletType != null
+  const otherChain = isOnOtherChain(existingRequest, chain?.id)
   const preparationError = null
   const preparationIsError = false
   const {
@@ -60,7 +62,7 @@ const useExecTransaction = (
     isFinal,
     failure,
     receiptUnread
-  } = useFinalizeTransaction(config, notificationInfo, notificationSuccess, notificationError)
+  } = useFinalizeTransaction(config, notificationInfo, notificationSuccess, notificationError, otherChain)
 
   useRecordExecution(multiSigAddress, existingRequest, existingRequestId, isFinal, dataFinal)
 
@@ -81,7 +83,7 @@ const useExecTransaction = (
     },
     walletTypeStatus,
     retryWalletType,
-    isReady: overloadReady,
+    isReady: overloadReady && !otherChain,
     reset,
     status,
     dataFinal,

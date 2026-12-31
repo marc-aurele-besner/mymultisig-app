@@ -25,6 +25,11 @@ import { trackTransactionCreated } from '../../../lib/channlize/events'
 import { pinnedNonceNumeric } from '../../../lib/api/cascade'
 import { isPinnedNonce, storedCallError } from '../../../lib/api/storedCall'
 import { txnNonceColumn } from '../../../lib/api/requestWrite'
+import {
+  checkAddedSignatures,
+  UNCHECKED_SIGNATURE_MESSAGE,
+  WRONG_CHAIN_SIGNATURE_MESSAGE
+} from '../../../lib/api/signatureChain'
 
 // Dedicated endpoints for multisig transaction requests:
 //   POST /api/multisig-requests         addMultiSigRequest
@@ -101,6 +106,19 @@ const createHandler = withVerifiedAs(
       if (verdict !== 'owner') {
         return res.status(403).json({ message: 'This wallet only accepts requests from its owners' })
       }
+    }
+
+    if (Array.isArray(doc.signatures)) {
+      const signers = Array.isArray(doc.ownerSigners) ? (doc.ownerSigners as unknown[]) : []
+      const checked = await checkAddedSignatures(
+        String(doc.multiSigAddress),
+        args,
+        txnNonceColumn(args),
+        doc.signatures.map((signature, i) => ({ signature, signer: signers[i] }))
+      )
+      if (checked === 'mismatch') return res.status(400).json({ message: WRONG_CHAIN_SIGNATURE_MESSAGE })
+      if (checked === 'unknown')
+        return res.status(503).json({ message: UNCHECKED_SIGNATURE_MESSAGE, retryable: true })
     }
 
     const submitterUserId = await ensureUserId(callerAddress)
