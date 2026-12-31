@@ -48,8 +48,10 @@ const useScheduledTransaction = (
   // Sensitivity preview: self-calls check their selector registration; any
   // call checks the wei threshold. Best effort — the wallet remains the
   // authority (it reverts NotSensitive / SensitiveCallRequiresDelay).
-  const isSelfCall = request.request.to.toLowerCase() === multiSigAddress.toLowerCase()
-  const selector = request.request.data.length >= 10 ? (request.request.data.slice(0, 10) as `0x${string}`) : null
+  // Rows stored before the API checked the call can lack `to` or `data`.
+  const isSelfCall = request.request.to?.toLowerCase() === multiSigAddress.toLowerCase()
+  const selector =
+    (request.request.data?.length ?? 0) >= 10 ? (request.request.data.slice(0, 10) as `0x${string}`) : null
   const { data: sensitiveSelector } = useReadContract({
     ...base,
     functionName: 'isSensitiveSelector',
@@ -130,7 +132,9 @@ const useScheduledTransaction = (
     // Someone else may have scheduled or executed since this page was read.
     const { data: freshNonce } = await scheduled.refetchNonce()
     if (freshNonce == null || BigInt(freshNonce as bigint) !== scheduled.currentNonce)
-      return void toast('Not scheduled', { description: 'The wallet nonce could not be confirmed. Check and try again.' })
+      return void toast('Not scheduled', {
+        description: 'The wallet nonce could not be confirmed. Check and try again.'
+      })
     if (!pinned) {
       // Only the field that changes: this page's copy of the signature blob may
       // be one another owner has since reset.

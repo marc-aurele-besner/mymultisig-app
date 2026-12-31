@@ -11,12 +11,7 @@ import { useAddressLabels } from '../../states/addressBook'
 import SignRequest from '../buttons/SignRequest'
 import ExecuteRequest from '../buttons/ExecuteRequest'
 import SignaturesLockedNotice from './SignaturesLockedNotice'
-import {
-  isOutdated,
-  signatureCheckOf,
-  unpairedSignatures,
-  validSignatureCount
-} from '../../utils/requestSignatures'
+import { isOutdated, signatureCheckOf, unpairedSignatures, validSignatureCount } from '../../utils/requestSignatures'
 import ApproveRequest from '../buttons/ApproveRequest'
 import RevokeApproval from '../buttons/RevokeApproval'
 import CancelRequestButton from './CancelRequestButton'
@@ -27,6 +22,7 @@ import ShareRequestLink from './ShareRequestLink'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
 import { decodeBatchSessionKeyGrants, signedBatchMode } from '../../utils/batchSessionKeyGrant'
+import { isCallComplete, isMissing } from '../../utils/incompleteCall'
 import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
 import { isModernWallet } from '../../utils/contractVersions'
@@ -78,6 +74,11 @@ const Callout: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className='rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm font-medium text-destructive'>
     {children}
   </div>
+)
+
+// Stands where a stored call lacks a field: nothing is filled in for it.
+const Missing: React.FC<{ children?: React.ReactNode }> = ({ children = 'Missing' }) => (
+  <span className='font-semibold text-destructive'>{children}</span>
 )
 
 const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, multiSigRequestId }) => {
@@ -134,10 +135,24 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
 
   if (requestDetails == null || multiSigDetails == null) return null
 
+  // Rows stored before the API checked the call can lack parts of it. Such a
+  // request is shown, but not offered for signing or running: what it does
+  // cannot be shown in full.
+  const callComplete = isCallComplete(requestDetails.request)
+  const incomplete =
+    !callComplete || (requestDetails.request.batchSteps?.some((step) => !isCallComplete(step)) ?? false)
+  const incompleteCallout =
+    !incomplete || requestDetails.isExecuted ? null : (
+      <Callout>
+        Part of this request&apos;s stored call is missing, so what it does cannot be shown in full. It cannot be
+        signed, approved, executed or scheduled from here. Cancel or delete it and build a new one.
+      </Callout>
+    )
+
   // 0.5.3 wallets: removeOwner / replaceOwner name a neighbour in the owner
   // list, so a queued request stops matching once the owners change.
   const staleOwners =
-    requestDetails.isExecuted || requestDetails.isCancelled
+    requestDetails.isExecuted || requestDetails.isCancelled || isMissing(requestDetails.request.to)
       ? null
       : checkOwnerCalls({
           version: multiSigDetails.version,
@@ -160,12 +175,14 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       <Fragment>
         <ShareRequestLink requestId={multiSigRequestId} />
         {staleCallout != null && <div className='mt-4'>{staleCallout}</div>}
+        {incompleteCallout != null && <div className='mt-4'>{incompleteCallout}</div>}
         <UserOpRequestCard
           request={requestDetails}
           threshold={multiSigDetails.threshold}
           onDelete={() => setIsDeleted(true)}
           onReset={() => setIsReset(true)}
           blocked={staleOwners?.blocking}
+          incomplete={incomplete}
         />
       </Fragment>
     )
@@ -189,9 +206,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
         : []
     ).map((s) => s.toLowerCase())
   )
-  const signerSet = new Set(
-    requestDetails.ownerSigners.map((s) => s.toLowerCase()).filter((s) => !staleSigners.has(s))
-  )
+  const signerSet = new Set(requestDetails.ownerSigners.map((s) => s.toLowerCase()).filter((s) => !staleSigners.has(s)))
   const approverSet = new Set(approvedOwners.map((s) => s.toLowerCase()))
   const combined = new Set([...signerSet, ...approverSet])
   const hasSigned = signerSet.has(address.toLowerCase())
@@ -230,11 +245,14 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
 
   // Address-book label for an address, or "This multisig" for self-calls.
   const nameFor = (addr: string): string | undefined =>
-    labelFor(addr) ??
-    (addr.toLowerCase() === requestDetails.multiSigAddress.toLowerCase() ? 'This multisig' : undefined)
+    isMissing(addr)
+      ? undefined
+      : (labelFor(addr) ??
+        (addr.toLowerCase() === requestDetails.multiSigAddress.toLowerCase() ? 'This multisig' : undefined))
   const targetName = nameFor(requestDetails.request.to)
-  const targetLabel =
-    targetName != null
+  const targetLabel = isMissing(requestDetails.request.to)
+    ? 'a missing target'
+    : targetName != null
       ? `${targetName} (${truncateAddress(requestDetails.request.to)})`
       : truncateAddress(requestDetails.request.to)
 
@@ -247,7 +265,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
     : failedSteps > 0
       ? 'partial'
       : 'success'
-  const grant = decodeSessionKeyGrant(requestDetails.request)
+  // A grant is read against the call's value too, so an incomplete call stays raw.
+  const grant = callComplete ? decodeSessionKeyGrant(requestDetails.request) : null
   const batchGrants = decodeBatchSessionKeyGrants(requestDetails)
   const batchMode = signedBatchMode(requestDetails)
   const grantDetails = (stepGrant: (typeof batchGrants)[number]) => (
@@ -259,7 +278,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
       executed={requestDetails.isExecuted}
     />
   )
-  const hasValue = requestDetails.request.value !== '' && requestDetails.request.value !== '0'
+  const hasValue = !isMissing(requestDetails.request.value) && requestDetails.request.value !== '0'
   const submittedOn = formatRequestDate(requestDetails.dateSubmitted)
 
   // The chain has the schedule: nothing left to sign or to execute directly,
@@ -293,17 +312,19 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           ? 'Cancelled'
           : isUnconfirmed
             ? unconfirmedLabel
-          : isExpired
-            ? 'Expired'
-            : staleOwners?.blocking
-              ? 'Out of date'
-              : outdated && !thresholdReached
-                ? signatureCheck?.status === 'spent'
-                  ? 'Nonce already used'
-                  : 'Needs signing again'
-                : thresholdReached
-              ? 'Ready to execute'
-              : 'Collecting signatures'
+            : isExpired
+              ? 'Expired'
+              : staleOwners?.blocking
+                ? 'Out of date'
+                : incomplete
+                  ? 'Incomplete'
+                  : outdated && !thresholdReached
+                    ? signatureCheck?.status === 'spent'
+                      ? 'Nonce already used'
+                      : 'Needs signing again'
+                    : thresholdReached
+                      ? 'Ready to execute'
+                      : 'Collecting signatures'
   const statusClass =
     requestDetails.isExecuted && executionOutcome === 'failed'
       ? 'bg-destructive/15 text-destructive'
@@ -311,7 +332,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
         ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
         : requestDetails.isExecuted ||
             isSpent ||
-            (thresholdReached && !isExpired && !requestDetails.isCancelled && !staleOwners?.blocking)
+            (thresholdReached && !isExpired && !requestDetails.isCancelled && !staleOwners?.blocking && !incomplete)
           ? 'bg-primary text-primary-foreground'
           : isExpired
             ? 'bg-destructive/15 text-destructive'
@@ -363,14 +384,18 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           <Detail label='Target'>
             {targetName != null && <span className='block font-semibold'>{targetName}</span>}
             <span className={cn('block font-mono', targetName != null && 'mt-0.5 text-xs text-muted-foreground')}>
-              {requestDetails.request.to}
+              {isMissing(requestDetails.request.to) ? <Missing /> : requestDetails.request.to}
             </span>
           </Detail>
           <Detail label='Value' mono={showRawAmount}>
             <span className='block'>
-              {showRawAmount
-                ? `${requestDetails.request.value} wei`
-                : formatNativeAmount(requestDetails.request.value, nativeSymbol)}
+              {isMissing(requestDetails.request.value) ? (
+                <Missing />
+              ) : showRawAmount ? (
+                `${requestDetails.request.value} wei`
+              ) : (
+                formatNativeAmount(requestDetails.request.value, nativeSymbol)
+              )}
             </span>
             <button
               type='button'
@@ -409,7 +434,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           {grant == null && (
             <Detail label='Data' mono wide>
               <span className='block max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3'>
-                {requestDetails.request.data}
+                {isMissing(requestDetails.request.data) ? <Missing /> : requestDetails.request.data}
               </span>
             </Detail>
           )}
@@ -438,7 +463,10 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
               </p>
             )}
             <ol className='mt-3 flex flex-col gap-2'>
-              {batchSteps.map((step, i) => {
+              {batchSteps.map((stored, i) => {
+                // A stored step can be empty altogether.
+                const step = stored ?? ({} as Partial<typeof stored>)
+                const name = isMissing(step.to) ? undefined : nameFor(step.to!)
                 const result = batchResults?.[i]
                 const stepGrant = batchGrants.find((g) => g.listed && g.index === i)
                 return (
@@ -447,13 +475,20 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                     className='flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-sm'
                   >
                     <span className='font-mono text-muted-foreground'>#{i + 1}</span>
-                    {nameFor(step.to) != null && (
-                      <span className='font-semibold text-foreground'>{nameFor(step.to)}</span>
+                    {name != null && <span className='font-semibold text-foreground'>{name}</span>}
+                    {isMissing(step.to) ? (
+                      <Missing>Target missing</Missing>
+                    ) : (
+                      <span className='break-all font-mono text-foreground'>{step.to}</span>
                     )}
-                    <span className='break-all font-mono text-foreground'>{step.to}</span>
-                    <span className='text-muted-foreground'>
-                      value {showRawAmount ? `${step.value} wei` : formatNativeAmount(step.value, nativeSymbol)}
-                    </span>
+                    {isMissing(step.value) ? (
+                      <Missing>value missing</Missing>
+                    ) : (
+                      <span className='text-muted-foreground'>
+                        value {showRawAmount ? `${step.value} wei` : formatNativeAmount(step.value!, nativeSymbol)}
+                      </span>
+                    )}
+                    {isMissing(step.data) && <Missing>data missing</Missing>}
                     {result != null && (
                       <span className={cn('font-semibold', result.success ? 'text-primary' : 'text-destructive')}>
                         {result.success
@@ -504,16 +539,23 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                 <Callout>
                   This request&apos;s signatures expired on {new Date(Number(validUntil) * 1000).toLocaleString()}. The
                   wallet refuses them (SignatureExpired).
-                  {!scheduleUnknown && !isUnconfirmed && ' Reset the signatures and collect them again with a new deadline.'}
+                  {!scheduleUnknown &&
+                    !isUnconfirmed &&
+                    !incomplete &&
+                    ' Reset the signatures and collect them again with a new deadline.'}
                 </Callout>
               )}
               {!isSending && staleCallout}
+              {!isSending && incompleteCallout}
               {!isSending && signatureCheck?.status === 'stale' && (
                 <Callout>
                   The wallet nonce has moved since this request was signed, for example because another request was
                   scheduled. The wallet no longer accepts {staleSigners.size === 1 ? 'a signature' : 'signatures'}{' '}
                   collected here: it needs signing again.
-                  {!scheduleUnknown && !isUnconfirmed && ' Reset the signatures, then collect them again.'}
+                  {!scheduleUnknown &&
+                    !isUnconfirmed &&
+                    !incomplete &&
+                    ' Reset the signatures, then collect them again.'}
                 </Callout>
               )}
               {!isSending && signatureCheck?.status === 'spent' && (
@@ -539,7 +581,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   !isExpired &&
                   !isSpent &&
                   scheduled.status !== 'checking' &&
-                  !staleOwners?.blocking)) && (
+                  !staleOwners?.blocking &&
+                  !incomplete)) && (
                 <ActionRow
                   title='Execute this request'
                   hint={preflightBlocked || isSending ? undefined : 'Enough approvals are collected.'}
@@ -596,7 +639,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   thresholdReached={thresholdReached && !signaturesRedacted}
                   // Stale signatures (another schedule or execution took their nonce)
                   // cannot be scheduled either. A scheduled request's own are spent.
-                  blocked={staleOwners?.blocking || (!isSpent && !isUnconfirmed && preflightBlocked)}
+                  // A call already scheduled can still be run or cancelled.
+                  blocked={staleOwners?.blocking || (!isSpent && !isUnconfirmed && (preflightBlocked || incomplete))}
                 />
               )}
               {!isSpent && (
@@ -604,7 +648,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   <ActionRow
                     title='Sign this request'
                     hint={
-                      hasSigned || hasApproved || outdated
+                      hasSigned || hasApproved || outdated || incomplete
                         ? undefined
                         : 'Off-chain signature, no gas. Saved for the other owners.'
                     }
@@ -615,6 +659,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       <span className='text-sm text-muted-foreground'>
                         You approved on-chain; a signature would be a duplicate vote
                       </span>
+                    ) : incomplete ? (
+                      <span className='text-sm text-muted-foreground'>Part of its stored call is missing</span>
                     ) : outdated ? (
                       // A new signature would be stored beside the refused ones.
                       <span className='text-sm text-muted-foreground'>
@@ -639,15 +685,23 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       />
                     )}
                   </ActionRow>
-                  {supportsHybrid && txHash != null && !hasApproved && !hasSigned && signatureCheck?.status !== 'spent' && (
-                    <ActionRow title='Or approve on-chain' hint='Sends a transaction from your wallet, so it costs gas.'>
-                      <ApproveRequest
-                        multiSigAddress={requestDetails.multiSigAddress}
-                        txHash={txHash}
-                        onApproved={() => refetchApprovals()}
-                      />
-                    </ActionRow>
-                  )}
+                  {supportsHybrid &&
+                    txHash != null &&
+                    !incomplete &&
+                    !hasApproved &&
+                    !hasSigned &&
+                    signatureCheck?.status !== 'spent' && (
+                      <ActionRow
+                        title='Or approve on-chain'
+                        hint='Sends a transaction from your wallet, so it costs gas.'
+                      >
+                        <ApproveRequest
+                          multiSigAddress={requestDetails.multiSigAddress}
+                          txHash={txHash}
+                          onApproved={() => refetchApprovals()}
+                        />
+                      </ActionRow>
+                    )}
                   {modern && txHash != null && hasApproved && (
                     <ActionRow title='Withdraw your approval'>
                       <RevokeApproval
