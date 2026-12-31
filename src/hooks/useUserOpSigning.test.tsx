@@ -2,10 +2,12 @@
 // only once the vote is stored, and is not asked for one that cannot be.
 import { act, useState } from 'react'
 import type { Abi } from 'viem'
+import { toPackedUserOperation } from 'viem/account-abstraction'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { EntryPointAbi } from '../constants/abi/entryPoint'
 import { answerUserOpHash, userOpHashOf } from '../test/entryPointHash'
+import { fromRpc } from '../test/fromRpc'
 import {
   allText,
   answer,
@@ -290,6 +292,6 @@ describe('the stored op and hash of a UserOp', () => {
     )
     unmount = sender.unmount
     await act(async () => void (await sender.result.current.send()))
-    expect(userOpHashOf(userOpFromJson(sent), ENTRY_POINT)).toBe(signedAgain.request.userOpHash!)
+    expect(userOpHashOf(toPackedUserOperation(fromRpc(sent)), ENTRY_POINT)).toBe(signedAgain.request.userOpHash!)
   })
 })

@@ -1,5 +1,6 @@
 import { PackedUserOpJson } from '../models/MultiSigs'
-import { PackedUserOp, userOpToJson } from './userOp'
+import { PackedUserOp } from './userOp'
+import { toRpcUserOp } from './userOpRpc'
 
 // Thin JSON-RPC wrapper around the ERC-4337 bundler methods. The app
 // intentionally avoids pulling in `viem/account-abstraction` so the codec
@@ -28,7 +29,8 @@ export type UserOpGasEstimation = {
   callGasLimit: string
   verificationGasLimit: string
   preVerificationGas: string
-  paymasterAndData?: `0x${string}`
+  // Only for an op that names a paymaster.
+  paymasterVerificationGasLimit?: string
 }
 
 export class BundlerRpcError extends Error {
@@ -69,7 +71,7 @@ export const sendUserOperation = async (
   bundlerUrl: string,
   op: PackedUserOp,
   entryPoint: `0x${string}`
-): Promise<`0x${string}`> => rpcCall<`0x${string}`>(bundlerUrl, 'eth_sendUserOperation', [userOpToJson(op), entryPoint])
+): Promise<`0x${string}`> => rpcCall<`0x${string}`>(bundlerUrl, 'eth_sendUserOperation', [toRpcUserOp(op), entryPoint])
 
 export const estimateUserOperationGas = async (
   bundlerUrl: string,
@@ -78,7 +80,7 @@ export const estimateUserOperationGas = async (
 ): Promise<UserOpGasEstimation> =>
   rpcCall<UserOpGasEstimation>(bundlerUrl, 'eth_estimateUserOperationGas', [
     // With the signature: verification and pre-verification gas depend on it.
-    userOpToJson(op),
+    toRpcUserOp(op),
     entryPoint
   ])
 
