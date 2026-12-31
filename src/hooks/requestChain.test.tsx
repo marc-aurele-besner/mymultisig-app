@@ -165,8 +165,9 @@ const cases: [string, (chainId: number | undefined) => Promise<void>][] = [
       const hook = await mount(() =>
         useSendUserOp({ request: row, entryPoint: ENTRY_POINT, bundlerUrl: BUNDLER, walletVersion: '0.5.3' })
       )
-      // A bundler that answers nothing useful: the send is not waited for.
-      await act(async () => void hook.current.send())
+      // Waited for, so that none of its bundler calls reach the next case. The
+      // bundler answers nothing useful, so the send ends in a failure.
+      await act(async () => hook.current.send())
     }
   ],
   [
