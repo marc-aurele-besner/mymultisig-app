@@ -1,10 +1,11 @@
 // Run with `bun test src/hooks/`. An owner signing a UserOp is told it is signed
 // only once the vote is stored, and is not asked for one that cannot be.
-import { act } from 'react'
+import { act, useState } from 'react'
 import type { Abi } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { EntryPointAbi } from '../constants/abi/entryPoint'
+import { answerUserOpHash, userOpHashOf } from '../test/entryPointHash'
 import {
   allText,
   answer,
@@ -18,9 +19,11 @@ import {
   type MockChain
 } from '../test/mockChain'
 import type { MultiSigTransactionRequest } from '../models/MultiSigs'
+import { userOpFromJson } from '../utils/userOp'
 
 mockSonner()
 const { default: useUserOpSigning, OUTDATED_USEROP_MESSAGE } = await import('./useUserOpSigning')
+const { default: useSendUserOp } = await import('./useSendUserOp')
 
 const WALLET = '0x1111111111111111111111111111111111111111' as const
 const ENTRY_POINT = '0x3333333333333333333333333333333333333333' as const
@@ -179,5 +182,112 @@ describe('adding a signature to a UserOp', () => {
     expect(allText()).toContain('Reset the request first')
     expect(successes()).toEqual([])
     expect(hook.current.isSuccess).toBe(false)
+  })
+})
+
+// The hashes here are the EntryPoint's own function of the op, unlike above.
+describe('the stored op and hash of a UserOp', () => {
+  const hashOfStored = () => userOpHashOf(userOpFromJson(saved!.request.userOpJson!), ENTRY_POINT)
+
+  // Signs `existing` as the page would, at an EntryPoint nonce that can move.
+  const page = async (existing: MultiSigTransactionRequest) => {
+    let move: (nonce: bigint) => void = () => {}
+    const hook = await mountHook(() => {
+      const [nonce, setNonce] = useState(1n)
+      move = setNonce
+      return useUserOpSigning({
+        wallet: WALLET,
+        entryPoint: ENTRY_POINT,
+        args: existing.request,
+        description: existing.description,
+        existingRequest: existing,
+        existingRequestId: existing.id,
+        nonce
+      })
+    })
+    unmount = hook.unmount
+    await until(() => hook.result.current.userOpSigningHash != null, 'the hashes')
+    return {
+      hook: hook.result,
+      moveNonce: async (nonce: bigint) => {
+        await act(async () => move(nonce))
+        await settle()
+      }
+    }
+  }
+
+  beforeEach(() => answerUserOpHash(chain, ENTRY_POINT))
+
+  it('are those of the op the owner was asked to sign, if the nonce moves meanwhile', async () => {
+    let answerWallet: () => void = () => {}
+    const held = new Promise<void>((resolve) => (answerWallet = resolve))
+    const inner = globalThis.fetch
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      if (/"(eth_sign|personal_sign)"/.test(String(init?.body))) await held
+      return inner(input as string, init)
+    }) as typeof fetch
+    const { hook, moveNonce } = await page(request(OTHER, []))
+    const askedFor = hook.current.userOpHash
+    await act(async () => hook.current.signMessage())
+    await moveNonce(2n)
+    await until(() => hook.current.userOpHash != null && hook.current.userOpHash !== askedFor, 'the new hash')
+    await act(async () => answerWallet())
+    await until(() => saved != null, 'the save')
+    expect(saved!.request.userOpHash).toBe(askedFor!)
+    expect(saved!.request.userOpJson!.nonce).toBe('0x1')
+    expect(saved!.request.userOpNonce).toBe('0x1')
+    expect(hashOfStored()).toBe(askedFor!)
+  })
+
+  it('stay together through sign, a moved nonce, reset, sign again and send', async () => {
+    const first = await page(request(OTHER, []))
+    await sign(first.hook)
+    await until(() => saved != null, 'the first save')
+    const signedOnce = saved!
+    expect(hashOfStored()).toBe(signedOnce.request.userOpHash!)
+    await unmount()
+
+    const later = await page(signedOnce)
+    await later.moveNonce(2n)
+    await until(() => later.hook.current.prepareError === OUTDATED_USEROP_MESSAGE, 'the reset notice')
+    await unmount()
+
+    // A reset drops the signatures and leaves the old op and hashes behind.
+    saved = undefined
+    const reset = await page({ ...signedOnce, signatures: [], ownerSigners: [] })
+    await reset.moveNonce(2n)
+    await until(() => reset.hook.current.userOp?.nonce === 2n && reset.hook.current.userOpSigningHash != null, 'op 2')
+    await sign(reset.hook)
+    await until(() => saved != null, 'the second save')
+    const signedAgain = saved!
+    expect(signedAgain.request.userOpNonce).toBe('0x2')
+    expect(hashOfStored()).toBe(signedAgain.request.userOpHash!)
+    await unmount()
+
+    let sent: any
+    const inner = globalThis.fetch
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      if (!String(input).startsWith('http://mock.bundler')) return inner(input as string, init)
+      const { method, params } = JSON.parse(String(init?.body))
+      if (method === 'eth_sendUserOperation') sent = params[0]
+      const result =
+        method === 'eth_estimateUserOperationGas'
+          ? { callGasLimit: '1', verificationGasLimit: '1', preVerificationGas: '1' }
+          : method === 'eth_sendUserOperation'
+            ? signedAgain.request.userOpHash
+            : { success: true, userOpHash: signedAgain.request.userOpHash, receipt: {} }
+      return new Response(JSON.stringify({ result }))
+    }) as typeof fetch
+    const sender = await mountHook(() =>
+      useSendUserOp({
+        request: signedAgain,
+        entryPoint: ENTRY_POINT,
+        bundlerUrl: 'http://mock.bundler',
+        walletVersion: '0.5.0'
+      })
+    )
+    unmount = sender.unmount
+    await act(async () => void (await sender.result.current.send()))
+    expect(userOpHashOf(userOpFromJson(sent), ENTRY_POINT)).toBe(signedAgain.request.userOpHash!)
   })
 })
