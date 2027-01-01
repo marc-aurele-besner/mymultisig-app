@@ -12,7 +12,7 @@ Signing is a security decision. This skill makes the review explicit and never s
 The tools come from the `mymultisig-mcp` server. The `mymultisig` plugin bundles it. With the skills-only plugin, the user adds the server once, from their own terminal:
 
 ```
-claude mcp add mymultisig -- npx -y mymultisig-mcp@0.1.3
+claude mcp add mymultisig -- npx -y mymultisig-mcp@0.2.0
 ```
 
 Don't run this yourself. Show it to the user and point them to https://mymultisig.app/docs/ai-agents for the optional API key, agent key and read-only setting.

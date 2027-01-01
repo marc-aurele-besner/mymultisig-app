@@ -1,6 +1,6 @@
 {
   "name": "mymultisig-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript SDK for mymultisig.app: create, propose, sign and execute MyMultiSig wallet transactions from scripts and AI agents",
   "type": "module",
   "main": "./dist/index.js",

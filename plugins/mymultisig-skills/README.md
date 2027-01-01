@@ -25,7 +25,7 @@ That needs the marketplace first: `/plugin marketplace add marc-aurele-besner/my
 Add the MyMultiSig MCP server once, from your terminal:
 
 ```
-claude mcp add mymultisig -- npx -y mymultisig-mcp@0.1.3
+claude mcp add mymultisig -- npx -y mymultisig-mcp@0.2.0
 ```
 
 All of these settings are optional; set them as environment variables on the server (`claude mcp add … -e NAME=value`):
