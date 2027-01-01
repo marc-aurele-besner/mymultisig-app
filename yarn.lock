@@ -18943,9 +18943,9 @@ verkit@^0.5.0:
   integrity sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g==
 
 viem@>=2.45.0, viem@^2.1.1, viem@^2.31.7, viem@^2.43.3, viem@^2.47.0:
-  version "2.58.16"
-  resolved "https://registry.yarnpkg.com/viem/-/viem-2.58.16.tgz#499072c5d5b6aee67525e9043569eddadf793dc6"
-  integrity sha512-Fitjo4F1+8wCfT7N/Qd8tx9dPCXmaWJbGdN3vbdMnRgNhNZ4bhkypj5RtfsNfsAjByzr9ZvebOs24aXU+XqdAg==
+  version "2.58.18"
+  resolved "https://registry.yarnpkg.com/viem/-/viem-2.58.18.tgz#c675d11eefcc4d0d44dbb2c8ef39e2aadee34f8a"
+  integrity sha512-/vx1/laIZc9BIiO3846inv0odvmCOCPDblNSL0/aRR7cR5DN0GadRoRN36e9nG1RRwPGz/xFk/ewMDjqDYrW9w==
   dependencies:
     "@noble/curves" "1.9.1"
     "@noble/hashes" "1.8.0"
