@@ -4,6 +4,7 @@ import type { MultiSigTransactionRequest, SignatureCheck } from '../../models/Mu
 import { Caller, callerMayActOn, OwnerAccess, resolveCaller } from './middleware'
 import { readBearerToken } from '../auth/apiKey'
 import type { Verdict } from './requestAccess'
+import { listOf } from './signatureArrays'
 
 // Raw off-chain signatures are bearer credentials: anyone holding a
 // threshold of them can submit the transaction on-chain, and on Extended
@@ -69,7 +70,9 @@ type StoredSignatures = {
   request: unknown
 }
 
-const sameEntry = (a: unknown, b: string) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase()
+// A stored entry that is not a string is kept only as it is.
+const sameEntry = (a: unknown, b: unknown) =>
+  a === b || (typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase())
 
 const keepsPrefix = (stored: readonly string[], next: readonly unknown[]) =>
   stored.every((value, i) => sameEntry(next[i], value))
@@ -85,7 +88,7 @@ export const checkSignaturesPatch = (existing: StoredSignatures, patch: Record<s
     const next = patch[field]
     if (next === undefined) continue
     if (!Array.isArray(next)) return `${field} must be an array`
-    if (next.length > 0 && !keepsPrefix(existing[field] ?? [], next)) return SIGNATURES_CONFLICT
+    if (next.length > 0 && !keepsPrefix(listOf(existing[field]), next)) return SIGNATURES_CONFLICT
   }
   return null
 }

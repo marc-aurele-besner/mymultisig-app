@@ -43,6 +43,7 @@ import {
   UNCHECKED_SIGNATURE_MESSAGE,
   WRONG_CHAIN_SIGNATURE_MESSAGE
 } from '../../../lib/api/signatureChain'
+import { listOf, signatureArraysError } from '../../../lib/api/signatureArrays'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
 //   GET    getMultiSigRequestById     (public read; returns {content: [row]},
@@ -79,7 +80,8 @@ const getHandler = async (req: NextApiRequest, res: NextApiResponse) => {
     const chainId = requestChainId(row.request)
     const current = await recordScheduledExecutions(
       row.multiSigAddress,
-      queued.filter((entry) => requestChainId(entry.request) === chainId)
+      queued.filter((entry) => requestChainId(entry.request) === chainId),
+      id
     )
     row = current.find((entry) => entry.id === id) ?? row
   }
@@ -113,6 +115,9 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   ) {
     return res.status(409).json({ message: 'The chain of a request cannot be changed' })
   }
+
+  const signatureError = signatureArraysError(patch, existing)
+  if (signatureError != null) return res.status(400).json({ message: signatureError })
 
   // State-machine guards. Once a request is cancelled or executed, those
   // flags are terminal — letting callers flip them off lets a stale
@@ -152,10 +157,13 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   const callError = changesStoredCall(existing.request, nextRequest) ? storedCallError(nextRequest) : null
   if (callError != null) return res.status(400).json({ message: callError })
 
+  // A row can hold something else than an array: it holds no signature.
+  const storedSignatures = listOf(existing.signatures)
+
   // Signatures appended by this patch have to be made for the request's chain.
   if (Array.isArray(patch.signatures)) {
-    const signers = ((patch.ownerSigners as unknown[]) ?? existing.ownerSigners ?? []) as unknown[]
-    const stored = existing.signatures?.length ?? 0
+    const signers = listOf<unknown>(patch.ownerSigners ?? existing.ownerSigners)
+    const stored = storedSignatures.length
     const added = (patch.signatures as unknown[])
       .slice(stored)
       .map((signature, i) => ({ signature, signer: signers[stored + i] }))
@@ -172,9 +180,9 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
 
   const execFlipped = nextExecuted && !existing.isExecuted
   const signaturesReset =
-    Array.isArray(patch.signatures) && (patch.signatures as unknown[]).length === 0 && existing.signatures.length > 0
+    Array.isArray(patch.signatures) && (patch.signatures as unknown[]).length === 0 && storedSignatures.length > 0
   const newSignatureCount = Array.isArray(patch.signatures) ? (patch.signatures as unknown[]).length : null
-  const signatureAdded = newSignatureCount != null && newSignatureCount > existing.signatures.length
+  const signatureAdded = newSignatureCount != null && newSignatureCount > storedSignatures.length
   // A reset of signatures the chain no longer accepts invalidates nothing else.
   let outdated = false
   if (signaturesReset && !execFlipped) {
@@ -283,9 +291,9 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
     await trackTransactionReset({
       requestId: id,
       multiSigAddress: existing.multiSigAddress,
-      previousSignatureCount: existing.signatures.length
+      previousSignatureCount: storedSignatures.length
     })
-  } else if (newSignatureCount != null && newSignatureCount > existing.signatures.length) {
+  } else if (newSignatureCount != null && newSignatureCount > storedSignatures.length) {
     await trackTransactionSigned({
       requestId: id,
       multiSigAddress: existing.multiSigAddress,
@@ -296,9 +304,9 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   // "Ready to execute" email: only on the signature update that crosses the
   // wallet threshold, so later signatures don't re-send it. Best-effort; the
   // wallet lookup is one indexed read and the sends run detached.
-  if (!execFlipped && !signaturesReset && newSignatureCount != null && newSignatureCount > existing.signatures.length) {
+  if (!execFlipped && !signaturesReset && newSignatureCount != null && newSignatureCount > storedSignatures.length) {
     const wallet = await findWalletRow(existing.multiSigAddress, access.chainId)
-    if (wallet != null && existing.signatures.length < wallet.threshold && newSignatureCount >= wallet.threshold) {
+    if (wallet != null && storedSignatures.length < wallet.threshold && newSignatureCount >= wallet.threshold) {
       void notifyThresholdReached(
         {
           multiSigAddress: existing.multiSigAddress,
