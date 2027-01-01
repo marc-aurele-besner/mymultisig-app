@@ -30,6 +30,7 @@ import {
   UNCHECKED_SIGNATURE_MESSAGE,
   WRONG_CHAIN_SIGNATURE_MESSAGE
 } from '../../../lib/api/signatureChain'
+import { signatureArraysError } from '../../../lib/api/signatureArrays'
 
 // Dedicated endpoints for multisig transaction requests:
 //   POST /api/multisig-requests         addMultiSigRequest
@@ -72,6 +73,12 @@ const createHandler = withVerifiedAs(
     if (!isPinnedNonce(doc.txnNonce)) {
       return res.status(400).json({ message: 'txnNonce must be a uint96 as a decimal string' })
     }
+    // null is stored as absent: an empty list.
+    const signatureError = signatureArraysError({
+      signatures: doc.signatures ?? undefined,
+      ownerSigners: doc.ownerSigners ?? undefined
+    })
+    if (signatureError != null) return res.status(400).json({ message: signatureError })
     const callError = storedCallError(doc.request)
     if (callError != null) return res.status(400).json({ message: callError })
 
