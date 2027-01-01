@@ -11,6 +11,7 @@ import { isAddress, isAddressEqual, isHex, recoverAddress, type Address, type He
 import { SERVER_CHAINS, serverClient } from '../chain/rpc'
 import { filterOwners, hasCode, isValidContractSignature, readWalletFields } from '../chain/walletChain'
 import { requestChainId } from './requestAccess'
+import { listOf } from './signatureArrays'
 import type { MultiSigExecTransactionArgs, SignatureCheck } from '../../models/MultiSigs'
 import { isModernWallet } from '../../utils/contractVersions'
 import { readSchedules, scheduleHashAt } from '../../utils/queueSchedules'
@@ -29,10 +30,17 @@ export const SIGNATURES_UNCHECKED_MESSAGE =
   'Could not tell whether these signatures still verify on chain. Nothing was changed; try again in a moment.'
 
 const argsOf = (row: CheckedRow) => row.request as MultiSigExecTransactionArgs
+const signaturesOf = (row: CheckedRow) => listOf(row.signatures)
+const signersOf = (row: CheckedRow) => listOf(row.ownerSigners)
 
 // Open requests that hold wallet signatures. UserOps use the EntryPoint nonce.
 export const hasSignaturesToCheck = (row: CheckedRow): boolean =>
-  !row.isExecuted && !row.isCancelled && argsOf(row).mode !== 'userop' && (row.signatures ?? []).length > 0
+  !row.isExecuted &&
+  !row.isCancelled &&
+  typeof row.request === 'object' &&
+  row.request != null &&
+  argsOf(row).mode !== 'userop' &&
+  signaturesOf(row).length > 0
 
 // What one chain says about one row. 'holds' also stands for "not judged here".
 type Answer = 'holds' | SignatureCheck
@@ -90,23 +98,31 @@ const checkOnChain = async (chainId: number, wallet: Address, rows: CheckedRow[]
   if (!isModernWallet(String(version)) || allowOnlyOwnerRequest == null) return answers
 
   const unpinned: { row: CheckedRow; hash: Hex; votes: (Vote | null)[]; recovered: boolean[] }[] = []
+  // A row that cannot be judged says so for itself only.
   await Promise.all(
     rows.map(async (row) => {
-      const args = argsOf(row)
-      const pinned = row.txnNonce || args.txnNonce
-      if (pinned) {
-        if (/^\d+$/.test(pinned) && BigInt(pinned) < BigInt(nonce)) answers.set(row.id, { status: 'spent' })
-        return
-      }
-      let hash: Hex
       try {
-        hash = scheduleHashAt({ chainId, wallet, name: String(name), version: String(version), args })(BigInt(nonce))
+        const args = argsOf(row)
+        const pinned = row.txnNonce || args.txnNonce
+        if (pinned) {
+          if (/^\d+$/.test(pinned) && BigInt(pinned) < BigInt(nonce)) answers.set(row.id, { status: 'spent' })
+          return
+        }
+        let hash: Hex
+        try {
+          hash = scheduleHashAt({ chainId, wallet, name: String(name), version: String(version), args })(BigInt(nonce))
+        } catch {
+          return
+        }
+        const signers = signersOf(row)
+        const votes = signaturesOf(row)
+          .slice(0, MAX_CHECKED)
+          .map((signature, i) => voteOf(signature, signers[i]))
+        const recovered = await Promise.all(votes.map(async (vote) => vote != null && recovers(hash, vote)))
+        unpinned.push({ row, hash, votes, recovered })
       } catch {
-        return
+        answers.set(row.id, { status: 'unknown' })
       }
-      const votes = row.signatures.slice(0, MAX_CHECKED).map((signature, i) => voteOf(signature, row.ownerSigners?.[i]))
-      const recovered = await Promise.all(votes.map(async (vote) => vote != null && recovers(hash, vote)))
-      unpinned.push({ row, hash, votes, recovered })
     })
   )
 
@@ -129,7 +145,7 @@ const checkOnChain = async (chainId: number, wallet: Address, rows: CheckedRow[]
         )
         if (!valid.includes(false)) return
         // A signature with no signer beside it has none to name here.
-        const staleSigners = (row.ownerSigners ?? []).filter((_, i) => valid[i] === false)
+        const staleSigners = signersOf(row).filter((_, i) => valid[i] === false)
         answers.set(row.id, { status: 'stale', staleSigners })
       } catch {
         answers.set(row.id, { status: 'unknown' })
@@ -151,9 +167,10 @@ const checkOnChain = async (chainId: number, wallet: Address, rows: CheckedRow[]
         outdated.map((row) => ({
           id: row.id,
           request: argsOf(row),
-          signatures: row.signatures.slice(0, MAX_CHECKED),
-          ownerSigners: row.ownerSigners as Address[]
-        }))
+          signatures: signaturesOf(row).slice(0, MAX_CHECKED),
+          ownerSigners: signersOf(row) as Address[]
+        })),
+        { onRowError: (id) => answers.set(id, { status: 'unknown' }) }
       )
       for (const [id, schedule] of Object.entries(schedules)) if (schedule.confirmed) answers.set(id, 'holds')
     } catch {

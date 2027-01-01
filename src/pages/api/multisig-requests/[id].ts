@@ -80,7 +80,8 @@ const getHandler = async (req: NextApiRequest, res: NextApiResponse) => {
     const chainId = requestChainId(row.request)
     const current = await recordScheduledExecutions(
       row.multiSigAddress,
-      queued.filter((entry) => requestChainId(entry.request) === chainId)
+      queued.filter((entry) => requestChainId(entry.request) === chainId),
+      id
     )
     row = current.find((entry) => entry.id === id) ?? row
   }
