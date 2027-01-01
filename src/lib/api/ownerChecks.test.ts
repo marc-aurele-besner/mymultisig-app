@@ -9,13 +9,18 @@ import {
   createPublicClient,
   custom,
   decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionData,
   encodeFunctionResult,
   getAddress,
-  parseAbi
+  parseAbi,
+  type Abi,
+  type AbiEvent
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { mainnet, polygon, sepolia } from 'viem/chains'
+import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { buildTransactionTypedData } from '../../../packages/sdk/src/protocol'
 import { multisigRequests, multisigWallets } from '../db/schema'
@@ -30,7 +35,8 @@ const chains = new Map<number, Map<string, FakeContract>>()
 const downChains = new Set<number>()
 // Chains whose contract calls fail while the rest of the RPC still answers.
 const callsDown = new Set<number>()
-const transactions = new Map<string, { from: string; to: string; input: string; success: boolean }>()
+type FakeLog = { address: string; topics: string[]; data: string }
+const transactions = new Map<string, { from: string; to: string; input: string; success: boolean; logs: FakeLog[] }>()
 let rpcCalls = 0
 // When the block holding every transaction was mined, in milliseconds.
 let minedAt = 0
@@ -108,7 +114,16 @@ const rpc = (chainId: number) => async ({ method, params }: { method: string; pa
   if (method === 'eth_getTransactionByHash')
     return tx ? { ...base, hash: params[0], input: tx.input, type: '0x0', nonce: '0x0', value: '0x0' } : null
   if (method === 'eth_getTransactionReceipt')
-    return tx ? { ...base, transactionHash: params[0], status: tx.success ? '0x1' : '0x0', logs: [] } : null
+    {
+    const logs = tx?.logs.map((log, i) => ({
+      ...log,
+      ...base,
+      transactionHash: params[0],
+      logIndex: `0x${i.toString(16)}`,
+      removed: false
+    }))
+    return tx ? { ...base, transactionHash: params[0], status: tx.success ? '0x1' : '0x0', logs } : null
+  }
   throw new Error(`unexpected ${method}`)
 }
 
@@ -141,6 +156,20 @@ const matches = (row: Row, { sql, params }: { sql: string; params: unknown[] }) 
   const all = (pattern: string) => Array.from(sql.matchAll(new RegExp(column + pattern, 'g')))
   const param = (i: string) => params[Number(i) - 1] as string
   const same = (a: unknown, i: string) => isDeepStrictEqual(a, JSON.parse(param(i)))
+  const unrecorded =
+    /not exists .*?other\.multi_sig_address\) = lower\(\$(\d+)\).*?executionTxHash'\) = lower\(\$(\d+)\).*?other\.id <> \$(\d+)/s.exec(
+      sql
+    )
+  if (
+    unrecorded &&
+    tables.multisig_requests.some(
+      (other) =>
+        other.id !== param(unrecorded[3]!) &&
+        other.multiSigAddress.toLowerCase() === param(unrecorded[1]!).toLowerCase() &&
+        String(other.request.executionTxHash).toLowerCase() === param(unrecorded[2]!).toLowerCase()
+    )
+  )
+    return false
   if (sql.includes("'[]'::jsonb") && !(row.signatures.length === 0 && ['', '0x', undefined].includes(row.request.signatures)))
     return false
   return (
@@ -151,9 +180,21 @@ const matches = (row: Row, { sql, params }: { sql: string; params: unknown[] }) 
   )
 }
 
+// Not structuredClone: under Jest it builds objects in another realm, which
+// isDeepStrictEqual tells apart from the request's own.
+const clone = (value: any): any => {
+  if (Array.isArray(value)) return value.map(clone)
+  if (value instanceof Date) return new Date(value.getTime())
+  if (value == null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, clone(v)]))
+}
+
 // Rows are returned in insertion order. Only a wallet's chain filter is applied:
 // each test stores only the other rows the query under test is meant to meet.
 const fakeDb = {
+  // The advisory lock that goes with a guarded write; queries already ran.
+  execute: () => Promise.resolve(),
+  batch: (queries: Promise<unknown>[]) => Promise.all(queries),
   select: (columns?: Record<string, any>) => ({
     from: (table: any) => {
       let joined: any
@@ -172,7 +213,7 @@ const fakeDb = {
           .map((row) => {
           const other = joined ? tables[getTableName(joined)]?.[0] : undefined
           const rowOf = (t: any) => (getTableName(t) === getTableName(table) ? row : other)
-          if (columns == null) return structuredClone(row)
+          if (columns == null) return clone(row)
           return Object.fromEntries(
             Object.entries(columns).map(([key, value]) => {
               if (value.table) return [key, rowOf(value.table)?.[keyOf(value)] ?? null]
@@ -215,7 +256,7 @@ const fakeDb = {
         beforeWrite = undefined
         let written: Row[] = []
         // The cascade is the only multi-row update; its effect is not modelled.
-        if (!query.sql.includes('<>')) {
+        if (!query.sql.includes('<>') || query.sql.includes('not exists')) {
           const plain = Object.fromEntries(Object.entries(patch).filter(([, v]) => !v?.queryChunks))
           written = tables[getTableName(table)].filter((row) => matches(row, query))
           // `request || $1::jsonb` merges the changed keys into the stored object.
@@ -270,6 +311,34 @@ const signOn = (chainId: number, signer = alice, nonce = 0) =>
       isExtended: false
     }) as any
   )
+
+const walletLog = (eventName: string, args: Record<string, unknown> = {}, address: string = WALLET): FakeLog => {
+  const event = (MyMultiSigExtended as Abi).find(
+    (item) => item.type === 'event' && item.name === eventName
+  ) as AbiEvent
+  const values: Record<string, unknown> = {
+    sender: mallory.address,
+    to: TARGET,
+    value: 1n,
+    data: '0x',
+    txnGas: 50000n,
+    txnNonce: 0n,
+    reason: '0x',
+    txHash: `0x${'5'.repeat(64)}`,
+    submitter: mallory.address,
+    ...args
+  }
+  const rest = event.inputs.filter((input) => !input.indexed)
+  return {
+    address,
+    topics: encodeEventTopics({ abi: [event], eventName, args: values }) as string[],
+    data: encodeAbiParameters(
+      rest,
+      rest.map((input) => values[input.name!])
+    )
+  }
+}
+const ranFine = () => [walletLog('TransactionExecuted')]
 
 const storedRequest = (overrides: { chainId?: number; signatures?: string[] } = {}): Row => ({
   id: ID,
@@ -532,6 +601,22 @@ describe('a request stored without a chain', () => {
     expect(shares(await read(mallory.address))).toBe(false)
   })
 
+  it('reads no signatures for an account that owns the wallet on no chain', async () => {
+    tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id)] })]
+    for (let attempt = 0; attempt < 2; attempt++) {
+      rpcCalls = 0
+      expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(403)
+      // Whether each chain has the address, and who owns it where it does.
+      expect(rpcCalls).toBeLessThanOrEqual(CHAINS.length + 1)
+    }
+  })
+
+  it('cannot tell, rather than says no, when the only chain does not answer', async () => {
+    tables.multisig_requests = [storedRequest({ signatures: [await signOn(sepolia.id)] })]
+    callsDown.add(sepolia.id)
+    expect((await patch(mallory.address, { isCancelled: true })).statusCode).toBe(503)
+  })
+
   it('checks the chains once for a whole list', async () => {
     tables.multisig_requests = Array.from({ length: 20 }, (_, i) => ({ ...storedRequest(), id: `r${i}` }))
     const res = await list(alice.address)
@@ -624,6 +709,10 @@ describe('the chain of a request', () => {
 })
 
 describe('owners changed on chain', () => {
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
   it('cuts access once the cached answer expires', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
     expect(shares(await read(bob.address))).toBe(true)
@@ -633,10 +722,23 @@ describe('owners changed on chain', () => {
     now.mockRestore()
   })
 
+  it('does not keep an answer built from a cached one for longer', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    // The chain's answer is cached here, then reused for an older request.
+    expect(shares(await read(bob.address))).toBe(true)
+    tables.multisig_requests = [storedRequest()]
+    now.mockReturnValue(1_000_000 + 29_000)
+    expect(shares(await read(bob.address))).toBe(true)
+    deploy(sepolia.id, { owners: [alice.address] })
+    now.mockReturnValue(1_000_000 + 45_000)
+    expect(shares(await read(bob.address))).toBe(false)
+  })
+
   const hash = `0x${'e'.repeat(64)}`
   const record = { request: { executionTxHash: hash }, isExecuted: true, isSuccessful: true }
   const executed = (from: string, value: bigint, success = true, signatures: `0x${string}` = '0xb10b') =>
     transactions.set(hash, {
+      logs: success ? ranFine() : [],
       from: lower(from),
       to: lower(WALLET),
       input: encodeFunctionData({
@@ -680,10 +782,13 @@ describe('owners changed on chain', () => {
 describe('recording an execution after losing ownership', () => {
   const hash = `0x${'d'.repeat(64)}`
   const record = { request: { executionTxHash: hash }, isExecuted: true, isSuccessful: true }
-  const send = (input: `0x${string}`) =>
-    transactions.set(hash, { from: lower(mallory.address), to: lower(WALLET), input, success: true })
-  const direct = (signatures: `0x${string}` = '0xb10b') =>
-    send(encodeFunctionData({ abi: walletAbi, functionName: 'execTransaction', args: [TARGET, 1n, '0x', 50000n, signatures] }))
+  const send = (input: `0x${string}`, logs: FakeLog[] = ranFine()) =>
+    transactions.set(hash, { from: lower(mallory.address), to: lower(WALLET), input, success: true, logs })
+  const direct = (signatures: `0x${string}` = '0xb10b', logs?: FakeLog[]) =>
+    send(
+      encodeFunctionData({ abi: walletAbi, functionName: 'execTransaction', args: [TARGET, 1n, '0x', 50000n, signatures] }),
+      logs
+    )
   const scheduled = (change: { value?: bigint; txnGas?: bigint; nonce?: bigint; validUntil?: bigint } = {}) =>
     send(
       encodeFunctionData({
@@ -694,7 +799,7 @@ describe('recording an execution after losing ownership', () => {
     )
   // The cascade's chain filter, as the values it was given.
   const cascadeChain = () => {
-    const cascade = statements.find((s) => s.sql.includes('<>'))!
+    const cascade = statements.find((s) => s.sql.includes('<>') && !s.sql.includes('not exists'))!
     return {
       chain: cascade.sql.includes("->>'chainId') = ") ? cascade.params.includes(String(sepolia.id)) : null,
       untagged: cascade.sql.includes("->>'chainId') is null")
@@ -808,6 +913,87 @@ describe('recording an execution after losing ownership', () => {
     })
   })
 
+  describe('takes the result from the logs of the transaction', () => {
+    const failed = () => [walletLog('TxFailure')]
+    const claim = (isSuccessful: boolean, batchResults?: unknown) => ({
+      ...record,
+      request: { executionTxHash: hash, ...(batchResults ? { batchResults } : {}) },
+      isSuccessful
+    })
+    const owns = () => deploy(sepolia.id, { owners: [mallory.address] })
+
+    it.each([
+      ['a failed call claimed as successful', failed, true, false],
+      ['a successful call claimed as failed', ranFine, false, true]
+    ])('records %s as it ran', async (_, logs, claimed, ran) => {
+      direct('0xb10b', logs())
+      expect((await patch(mallory.address, claim(claimed))).statusCode).toBe(200)
+      expect(stored()).toMatchObject({ isExecuted: true, isSuccessful: ran })
+    })
+
+    it('does so for a scheduled call', async () => {
+      stored().request.scheduledNonce = '3'
+      send(
+        encodeFunctionData({
+          abi: walletAbi,
+          functionName: 'executeScheduled',
+          args: [TARGET, 1n, '0x', 50000n, 3n, 0n]
+        }),
+        [walletLog('TxFailure', { txnNonce: 3n }), walletLog('ScheduledTransactionExecuted')]
+      )
+      expect((await patch(mallory.address, claim(true))).statusCode).toBe(200)
+      expect(stored().isSuccessful).toBe(false)
+    })
+
+    it('does so while the account still counts as an owner', async () => {
+      owns()
+      direct('0xb10b', failed())
+      expect((await patch(mallory.address, claim(true))).statusCode).toBe(200)
+      expect(stored().isSuccessful).toBe(false)
+    })
+
+    it('takes the outcome of each batch step from them', async () => {
+      direct('0xb10b', [
+        walletLog('MultiRequestExecuted', { txNonce: 0n, successes: [true, false], returnData: ['0x', '0x01'] }),
+        walletLog('TransactionExecuted')
+      ])
+      const lie = [{ success: true, returnData: '0x' }]
+      expect((await patch(mallory.address, claim(true, lie))).statusCode).toBe(200)
+      expect(stored().request.batchResults).toEqual([
+        { success: true, returnData: '0x' },
+        { success: false, returnData: '0x01' }
+      ])
+    })
+
+    it('drops step outcomes the logs do not hold', async () => {
+      direct()
+      expect((await patch(mallory.address, claim(true, [{ success: false, returnData: '0x' }]))).statusCode).toBe(200)
+      expect(stored().request.batchResults).toBeUndefined()
+    })
+
+    it.each([
+      ['no outcome', []],
+      ['only an outcome from another contract', [walletLog('TransactionExecuted', {}, TARGET)]]
+    ])('records nothing for a non-owner from a receipt with %s', async (_, logs) => {
+      direct('0xb10b', logs)
+      expect((await patch(mallory.address, claim(true))).statusCode).toBe(403)
+      expect(stored().isExecuted).toBe(false)
+    })
+  })
+
+  it('records an execution on one request only, even when another is saved at the same moment', async () => {
+    direct()
+    beforeWrite = () =>
+      tables.multisig_requests.push({
+        ...storedRequest({ chainId: sepolia.id }),
+        id: 'another',
+        isExecuted: true,
+        request: { ...call, executionTxHash: hash }
+      })
+    expect((await patch(mallory.address, record)).statusCode).toBe(409)
+    expect(stored().isExecuted).toBe(false)
+  })
+
   it('records a call run on on-chain approvals alone', async () => {
     stored().request.signatures = ''
     direct('0x')
@@ -894,7 +1080,7 @@ describe('the stored call of a new request', () => {
     tables.multisig_requests = []
   })
 
-  it.each(accepted)('accepts %s', async (_, request, extra) => {
+  it.each(accepted)('accepts %s', async (_, request, extra = undefined) => {
     const res = await propose({ ...request }, extra)
     expect(res.statusCode).toBe(200)
     expect(tables.multisig_requests).toHaveLength(1)
@@ -961,7 +1147,7 @@ describe('the stored call of an existing request', () => {
     // JSON cannot send undefined: a field is blanked with null.
     const request = Object.fromEntries(Object.entries(change).map(([k, v]) => [k, v === undefined ? null : v]))
     if (field === 'request.txnNonce' && request.txnNonce === null) return
-    const before = structuredClone(stored())
+    const before = clone(stored())
     const res = await patch(alice.address, { request })
     expect(res.statusCode).toBe(400)
     expect(res.body.message.startsWith(`${field} `)).toBe(true)
@@ -1048,7 +1234,7 @@ describe('the signed fields of a request with signatures', () => {
     signatures: '0xb10b',
     chainId: sepolia.id
   }
-  const resent = (change: Row = {}) => ({ ...structuredClone(stored().request), ...change })
+  const resent = (change: Row = {}) => ({ ...clone(stored().request), ...change })
   const appended = (change: Row = {}) => ({
     request: resent({ signatures: '0xb10bb10b', ...change }),
     signatures: [...stored().signatures, '0x5678'],
@@ -1056,7 +1242,7 @@ describe('the signed fields of a request with signatures', () => {
   })
 
   beforeEach(() => {
-    stored().request = structuredClone(signed)
+    stored().request = clone(signed)
   })
 
   const changes: [string, unknown][] = [
@@ -1079,7 +1265,7 @@ describe('the signed fields of a request with signatures', () => {
   ]
 
   it.each(changes)('keeps request.%s (%p)', async (field, value) => {
-    const before = structuredClone(stored())
+    const before = clone(stored())
     for (const body of [{ request: { [field]: value } }, appended({ [field]: value })]) {
       const res = await patch(alice.address, body)
       expect(res.statusCode).toBe(409)
@@ -1093,7 +1279,7 @@ describe('the signed fields of a request with signatures', () => {
     ['the array alone', { request: { ...signed, signatures: '' } }],
     ['the combined blob alone', { signatures: [], ownerSigners: [] }]
   ])('counts signatures stored as %s', async (_, row) => {
-    Object.assign(stored(), structuredClone(row))
+    Object.assign(stored(), clone(row))
     expect((await patch(alice.address, { request: { value: '2' } })).statusCode).toBe(409)
   })
 
@@ -1212,7 +1398,7 @@ describe('a write that lands while a request is being patched', () => {
       request: { ...stored().request, signatures: '0xb10b9999' }
     })
   }
-  const resent = (change: Row = {}) => ({ ...structuredClone(stored().request), ...change })
+  const resent = (change: Row = {}) => ({ ...clone(stored().request), ...change })
   const appended = () => ({
     request: resent({ signatures: '0xb10b5678' }),
     signatures: [...stored().signatures, '0x5678'],

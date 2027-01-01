@@ -22,10 +22,10 @@ import { filterOwners, withDeadline } from '../chain/walletChain'
 import { trackTransactionExecuted } from '../channlize/events'
 import { getDb } from '../db/neon'
 import { multisigRequests } from '../db/schema'
-import { CLOCK_TOLERANCE_MS, recordedElsewhere } from './recordExecution'
+import { loggedResult, recordedResult, type ExecutionResult, type WalletEvent } from './executionResult'
+import { CLOCK_TOLERANCE_MS, recordedElsewhere, writeExecutionRecord } from './recordExecution'
 import { requestChainId } from './requestAccess'
-import type { BatchResult, MultiSigExecTransactionArgs } from '../../models/MultiSigs'
-import { signedBatchMode } from '../../utils/batchSessionKeyGrant'
+import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
 import { readSchedules } from '../../utils/queueSchedules'
 import { SCHEDULE_EXECUTED_SENTINEL, signaturesApprove, type FoundSchedule } from '../../utils/scheduleLookup'
 
@@ -45,9 +45,8 @@ const MAX_CACHED = 1_000
 
 type Row = typeof multisigRequests.$inferSelect
 
-// The transaction that ran a schedule. batchResults only for a best-effort
-// batch, the one call that can succeed with failed steps.
-type Execution = { txHash: Hex; success: boolean; time: bigint; batchResults?: BatchResult[] }
+// The transaction that ran a schedule.
+type Execution = ExecutionResult & { txHash: Hex; time: bigint }
 
 const argsOf = (row: Row) => row.request as unknown as MultiSigExecTransactionArgs
 
@@ -97,35 +96,15 @@ const readExecution = async (
   const events = parseEventLogs({
     abi,
     logs: receipt.logs.filter((entry) => entry.address.toLowerCase() === wallet)
-  }) as unknown as {
-    eventName: string
-    args: { txHash?: Hex; txnNonce?: bigint; successes?: boolean[]; returnData?: Hex[] }
-  }[]
+  }) as unknown as WalletEvent[]
   const ran = events.findIndex((e) => e.eventName === 'ScheduledTransactionExecuted' && e.args.txHash === hash)
   if (ran < 0) return null
   // executeScheduled logs how the call went just before. It stays run when the
   // call failed without revert data.
-  const isOutcome = (e: { eventName: string }) => ['TransactionExecuted', 'TxFailure'].includes(e.eventName)
-  const before = events.slice(0, ran).reverse()
-  const at = before.findIndex((e) => isOutcome(e) && e.args.txnNonce === nonce)
-  if (at < 0) return null
-  const outcome = before[at]!
-  // A batch logs its steps inside the call, under the wallet's nonce of that
-  // moment rather than the schedule's. An earlier execution's outcome ends the
-  // search.
-  const inside = before.slice(at + 1)
-  const end = inside.findIndex((e) => isOutcome(e) || e.eventName === 'ScheduledTransactionExecuted')
-  const batch = (end < 0 ? inside : inside.slice(0, end)).find((e) => e.eventName === 'MultiRequestExecuted')
+  const result = loggedResult(events.slice(0, ran), nonce)
+  if (result == null) return null
   const block = await withDeadline(client.getBlock({ blockNumber: receipt.blockNumber }))
-  return {
-    txHash: log.transactionHash,
-    success: outcome.eventName === 'TransactionExecuted',
-    time: block.timestamp,
-    batchResults: batch?.args.successes?.map((success, i) => ({
-      success,
-      returnData: batch.args.returnData?.[i] ?? '0x'
-    }))
-  }
+  return { ...result, txHash: log.transactionHash, time: block.timestamp }
 }
 
 const cache = new Map<string, { expires: number; execution: Execution | null }>()
@@ -176,32 +155,33 @@ const record = async (row: Row, execution: Execution): Promise<Row | null> => {
   // A request made after the run is not the one that ran.
   if (row.createdAt != null && Number(execution.time) * 1000 < row.createdAt.getTime() - CLOCK_TOLERANCE_MS) return null
   if (await recordedElsewhere(execution.txHash, row)) return null
-  // As the request page records it: an atomic batch logs no steps, and ran
-  // them all or nothing.
-  const request = argsOf(row)
-  const atomic = signedBatchMode({ multiSigAddress: row.multiSigAddress as Address, request }) === 'atomic'
-  const batchResults =
-    execution.batchResults ??
-    (atomic ? request.batchSteps?.map(() => ({ success: true, returnData: '0x' as const })) : undefined)
+  // As the request page records it.
+  const { batchResults } = recordedResult(
+    { multiSigAddress: row.multiSigAddress as Address, request: argsOf(row) },
+    execution
+  )
   const result = { executionTxHash: execution.txHash, ...(batchResults != null ? { batchResults } : {}) }
   const dateExecuted = new Date(Number(execution.time) * 1000).toISOString()
   // Only a row still open is written, so recording twice does nothing.
-  const written = await getDb()
-    .update(multisigRequests)
-    .set({
-      request: sql`${multisigRequests.request} || ${JSON.stringify(result)}::jsonb`,
-      isExecuted: true,
-      isSuccessful: true,
-      dateExecuted
-    })
-    .where(
-      and(
-        eq(multisigRequests.id, row.id),
-        eq(multisigRequests.isExecuted, false),
-        eq(multisigRequests.isCancelled, false)
+  const written = await writeExecutionRecord(execution.txHash, row, (unrecorded) =>
+    getDb()
+      .update(multisigRequests)
+      .set({
+        request: sql`${multisigRequests.request} || ${JSON.stringify(result)}::jsonb`,
+        isExecuted: true,
+        isSuccessful: true,
+        dateExecuted
+      })
+      .where(
+        and(
+          eq(multisigRequests.id, row.id),
+          eq(multisigRequests.isExecuted, false),
+          eq(multisigRequests.isCancelled, false),
+          unrecorded
+        )
       )
-    )
-    .returning({ id: multisigRequests.id })
+      .returning({ id: multisigRequests.id })
+  )
   if (written.length === 0) return null
   await trackTransactionExecuted({ requestId: row.id, multiSigAddress: row.multiSigAddress, isSuccessful: true })
   return {

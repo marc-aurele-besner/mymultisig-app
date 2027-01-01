@@ -39,6 +39,8 @@ yarn packages:build   # build sdk -> mcp -> cli
 yarn packages:test    # vitest in sdk, mcp, cli
 yarn test:factory     # vitest for the in-app factory deployment
 yarn test:vault       # vitest for the landing page: vault choreography, threshold demo
+npx jest              # the other *.test.ts files under src/
+bun test src/hooks/   # *.test.tsx run with Bun (also src/components/cards/, src/components/multiSigDetails/)
 yarn artifacts:factory <tag|commit>  # rebuild the factory bytecode from mymultisig-contract (Node 22+)
 ```
 
@@ -56,7 +58,7 @@ Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) ru
 6. `npx eslint <changed files>` — lint-staged runs `eslint --fix` on staged `src/**` files at commit time.
 7. `yarn workspace mymultisig-sdk typecheck` (or `mymultisig-mcp`, `mymultisig-cli`) — type check of one package.
 
-Known gaps: `yarn prettier` already reports unformatted files on `main`, and `npx jest` is not wired into CI (the only Jest-style test is `src/utils/formatNativeAmount.test.ts`). Do not reformat untouched files. Compare against `origin/main` before blaming your change for a failure there.
+Known gaps: `yarn prettier` already reports unformatted files on `main`, and neither `npx jest` nor the `bun test` files are wired into CI. Run `bun test` one directory at a time: its files share mocks. Do not reformat untouched files. Compare against `origin/main` before blaming your change for a failure there.
 
 ## Conventions
 
@@ -181,7 +183,7 @@ The `multisig_requests` table is the source of truth for queued requests. Mutati
 - **POST** `/api/multisig-requests` — `withVerifiedAs` (SIWE wallet matches body `submitter`); also enforces `allow_only_owner_request` when the saved row of the request's chain has it on, or, when there is no such row or no chain is named, when any saved row of the address does (the ownership check is still the request's own). A new row is always open: execution and cancellation state sent in the body is ignored.
 - **Stored call** (`src/lib/api/storedCall.ts`): `POST` refuses (400, naming the field) a `request` whose `to` is not an address, whose `value` / `txnGas` / `validUntil` / `userOpGas` are not decimal uint256 strings, whose `data` is not whole bytes of hex, whose `txnNonce` is past uint96, or whose `batchSteps` entries have a bad `to`, `value` or `data`. `PATCH` applies the same rules to the merged request, only when it changes one of those fields, so older rows can still be signed, recorded and cancelled. Readers must keep tolerating those rows. The request page shows an absent `to`, `value` or `data` (on the request or a batch step) as missing and offers no sign, approve, execute or schedule for it, though a call already scheduled can still be run (`src/utils/incompleteCall.ts`; a numeric `value` is not missing).
 - **What `PATCH` writes** (`src/lib/api/requestWrite.ts`): only what the patch changes (a value that matches the stored one is not written, in `request` or beside it), so a write that landed since the read is kept. The combined blob is only written together with a `signatures` array. A patch that sends `signatures` / `ownerSigners`, or changes a signed field, is applied only if the signatures and signed fields are still those it was checked against, else 409. The `txn_nonce` column follows `request.txnNonce` (blank is unpinned, so NULL), on create and whenever a patch changes it.
-- **PATCH / DELETE / POST .../reset / POST .../cancel** — `withVerifiedAsOwner` (the wallet contract must report the connected wallet as an owner on the request's chain, see `src/lib/api/requestAccess.ts`). A non-owner gets **403**; when the chain cannot be read the answer is **503** with `retryable: true`. One exception: `PATCH` lets the account that sent the transaction that ran a request record that execution after it removed itself (`src/lib/api/recordExecution.ts`): the transaction must be no older than the request and not recorded on another one.
+- **PATCH / DELETE / POST .../reset / POST .../cancel** — `withVerifiedAsOwner` (the wallet contract must report the connected wallet as an owner on the request's chain, see `src/lib/api/requestAccess.ts`). A non-owner gets **403**; when the chain cannot be read the answer is **503** with `retryable: true`. One exception: `PATCH` lets the account that sent the transaction that ran a request record that execution after it removed itself (`src/lib/api/recordExecution.ts`): the transaction must be no older than the request and not recorded on another one (checked again in the write, which takes an advisory lock on the hash, as does the server's recording of a scheduled run). Whoever records their own execution, owner or not, `isSuccessful` and `batchResults` come from the wallet's logs in its receipt (`src/lib/api/executionResult.ts`), not from the patch.
 - **POST .../cascade** — `withVerifiedAsOwner`; re-runs the cascade for a request that is already executed, cancelled or reset. The trigger is derived from the stored request (`triggerFromState`), never taken from the caller; a live request gets 409.
 
 ### Cascade invalidation

@@ -50,10 +50,9 @@ const notificationIntegrations: IntegrationInfo[] = [
     features: [
       'Slash commands: /balance, /address-book, /bind, /unbind, /propose, /sign',
       'HTML replies with chain name, balance, and inline "Open in app" button',
-      'Bind a chat with /bind <chain> <multisig>',
-      'One bot at a time: registering a new bot auto-disables the previous one'
+      'Bind a chat with /bind <chain> <multisig>'
     ],
-    note: 'The bot install, slash commands, and chat binding (/bind) are live. New-request notifications post into bound chats. See /settings/telegram to register your bot.',
+    note: 'The bot install, slash commands, and chat binding (/bind) are live. New-request notifications post into bound chats. Add the bot to a chat and run /bind there. MyMultiSig admins manage the bot.',
     cta: { label: 'Try the alpha', href: '/settings/telegram' }
   },
   {
