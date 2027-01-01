@@ -149,6 +149,8 @@ type Chain = {
   // earlier in the same transaction.
   batch?: boolean[]
   earlierBatch?: boolean[]
+  // Those of a batch run by one of its steps.
+  innerBatch?: boolean[]
   // The block of the execution transaction, and its time.
   ranAt?: bigint
   ranTime?: bigint
@@ -237,6 +239,7 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
     const batch = (successes: boolean[]) =>
       log('MultiRequestExecuted', { txNonce: 9n }, { successes, returnData: successes.map(() => '0x') }, 2)
     if (chain.batch) logs.unshift(batch(chain.batch))
+    if (chain.innerBatch) logs.unshift(batch(chain.innerBatch))
     if (chain.earlierBatch)
       logs.unshift(
         batch(chain.earlierBatch),
@@ -830,12 +833,17 @@ describe('a schedule executed outside the request page', () => {
     expect(content.find((r) => r.id === 'ran')!.request.batchResults).toEqual(results(true, false))
   })
 
-  const signedBatch = async (functionName: 'multiRequest' | 'multiRequestStrict', strictBatch?: boolean) => {
-    const data = encodeFunctionData({
+  const signedBatch = async (
+    functionName: 'multiRequest' | 'multiRequestStrict',
+    strictBatch?: boolean,
+    trailing = ''
+  ) => {
+    const encoded = encodeFunctionData({
       abi,
       functionName,
       args: [steps.map((s) => s.to), steps.map((s) => BigInt(s.value)), ['0x', '0x'], [35000n, 35000n]]
     })
+    const data: Hex = `${encoded}${trailing}`
     rows[0] = await signedAt('ran', args(WALLET, { value: '0', data, batchSteps: steps, strictBatch }), 3n)
   }
 
@@ -845,6 +853,43 @@ describe('a schedule executed outside the request page', () => {
     await read()
     expect(rows[0]!.request.batchResults).toEqual(results(true, true))
   })
+
+  it('takes no results for an atomic batch from a batch run by one of its steps', async () => {
+    await signedBatch('multiRequestStrict')
+    run()
+    chain.batch = [true, false, true]
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('takes the results of a best-effort batch, not those of a batch run by one of its steps', async () => {
+    await signedBatch('multiRequest')
+    run()
+    chain.innerBatch = [false, true, true]
+    chain.batch = [true, true]
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it('records one result per signed step, whatever the stored list holds', async () => {
+    await signedBatch('multiRequestStrict')
+    rows[0]!.request.batchSteps = [steps[0]!]
+    run()
+    await read()
+    expect(rows[0]!.request.batchResults).toEqual(results(true, true))
+  })
+
+  it.each(['multiRequestStrict', 'multiRequest'] as const)(
+    'records success only for a %s call that is not canonically encoded',
+    async (functionName) => {
+      await signedBatch(functionName, undefined, '00')
+      run()
+      chain.batch = [true, false, true]
+      await read()
+      expect(rows[0]!.isSuccessful).toBe(true)
+      expect(rows[0]!.request.batchResults).toBeUndefined()
+    }
+  )
 
   it('does not take the stored flag for the steps of a best-effort batch', async () => {
     await signedBatch('multiRequest', true)

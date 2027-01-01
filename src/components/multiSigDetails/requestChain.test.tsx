@@ -2,7 +2,7 @@
 // chains: the queue, overview, Inbox and request page say which one a request
 // belongs to and offer to run it there only.
 import React, { act } from 'react'
-import type { Abi } from 'viem'
+import { encodeFunctionData, type Abi } from 'viem'
 import { getChainId } from 'wagmi/actions'
 import { RouterContext } from 'next/dist/shared/lib/router-context.shared-runtime'
 import { polygon, sepolia } from 'viem/chains'
@@ -221,4 +221,77 @@ it('says when a request records no chain, and keeps it usable', async () => {
   await until(() => textOf(page).includes('Sign transaction request'), 'the sign button')
   expect(textOf(page)).toContain('The network of this request is not recorded')
   await page.unmount()
+})
+
+describe('the steps of a batch on another network', () => {
+  const steps = [1, 2].map((value) => ({ to: OWNER, value: String(value), data: '0x' as const, txnGas: '35000' }))
+  const encode = (list: typeof steps) =>
+    encodeFunctionData({
+      abi,
+      functionName: 'multiRequest',
+      args: [list.map((s) => s.to), list.map((s) => BigInt(s.value)), list.map((s) => s.data), list.map(() => 35000n)]
+    })
+  const DIFFERS = 'The step list stored with this request does not match its signed calldata.'
+  const EMPTY = 'The signed batch contains no steps.'
+  const UNREADABLE = 'That calldata cannot be read as a batch, so no steps are listed.'
+
+  const textFor = async (args: Partial<MultiSigTransactionRequest['request']>) => {
+    const base = request('batch-request', polygon.id)
+    served = [{ ...base, request: { ...base.request, to: WALLET, value: '0', data: encode(steps), ...args } }]
+    const page = await detail('batch-request')
+    await until(() => textOf(page).includes('batch-request'), 'the request')
+    await settle()
+    const text = textOf(page)
+    const labels = buttons(page.container).map((b) => String(b.textContent))
+    await page.unmount()
+    for (const action of ['Sign', 'Execute', 'Approve', 'Schedule', 'Reset'])
+      expect(labels.filter((label) => label.startsWith(action))).toEqual([])
+    return text
+  }
+
+  it('are counted from the signed calldata when none are stored', async () => {
+    const text = await textFor({})
+    expect(text).toContain('Batch steps2')
+    expect(text).not.toContain(DIFFERS)
+  })
+
+  it('are counted from the signed calldata, with a warning, when the stored list differs', async () => {
+    const text = await textFor({ batchSteps: [steps[0]!] })
+    expect(text).toContain('Batch steps2')
+    expect(text).toContain(DIFFERS)
+    expect(text).toContain('The steps shown here are read from the signed calldata.')
+  })
+
+  it('are not counted when the calldata is not a batch', async () => {
+    const text = await textFor({ data: '0xdeadbeef', batchSteps: steps })
+    expect(text).not.toContain('Batch steps')
+    expect(text).toContain(DIFFERS)
+    expect(text).toContain(UNREADABLE)
+  })
+
+  it.each([
+    ['empty', []],
+    ['absent', undefined]
+  ])('are said to be unreadable for a batch call that is not canonical, stored list %s', async (_, batchSteps) => {
+    const text = await textFor({ data: `${encode(steps)}00`, batchSteps })
+    expect(text).toContain('cannot be read as a batch')
+    expect(text).not.toContain(DIFFERS)
+    expect(text).not.toContain('Batch steps')
+  })
+
+  it('say nothing about a call that is no batch', async () => {
+    const text = await textFor({ data: '0xdeadbeef' })
+    expect(text).not.toContain('cannot be read as a batch')
+    expect(text).not.toContain(DIFFERS)
+  })
+
+  it.each([
+    ['empty', []],
+    ['absent', undefined]
+  ])('are said to be none when the signed batch is empty and the stored list is %s', async (_, batchSteps) => {
+    const text = await textFor({ data: encode([]), batchSteps })
+    expect(text).toContain(EMPTY)
+    expect(text).not.toContain(DIFFERS)
+    expect(text).not.toContain('Batch steps')
+  })
 })

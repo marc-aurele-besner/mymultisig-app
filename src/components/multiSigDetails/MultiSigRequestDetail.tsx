@@ -21,7 +21,12 @@ import UserOpRequestCard from './UserOpRequestCard'
 import ShareRequestLink from './ShareRequestLink'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeSessionKeyGrant } from '../../utils/sessionKeys'
-import { decodeBatchSessionKeyGrants, signedBatchMode } from '../../utils/batchSessionKeyGrant'
+import {
+  batchStepsNotice,
+  decodeBatchSessionKeyGrants,
+  signedBatchCalls,
+  signedBatchMode
+} from '../../utils/batchSessionKeyGrant'
 import { isCallComplete, isMissing, isMissingValue } from '../../utils/incompleteCall'
 import WalletTypeNotice from '../common/WalletTypeNotice'
 import ExecutionOutcome, { ExecutionOutcomeKind } from './ExecutionOutcome'
@@ -152,7 +157,6 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   const callComplete = isCallComplete(requestDetails.request)
   // Older rows may hold something else than a list here.
   const storedSteps: unknown = requestDetails.request.batchSteps
-  const batchSteps = Array.isArray(storedSteps) ? requestDetails.request.batchSteps : undefined
   const incomplete =
     !callComplete ||
     (storedSteps != null && (!Array.isArray(storedSteps) || storedSteps.some((step) => !isCallComplete(step))))
@@ -293,15 +297,8 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
   const grant = callComplete ? decodeSessionKeyGrant(requestDetails.request) : null
   const batchGrants = decodeBatchSessionKeyGrants(requestDetails)
   const batchMode = signedBatchMode(requestDetails)
-  const grantDetails = (stepGrant: (typeof batchGrants)[number]) => (
-    <SessionKeyGrantDetails
-      grant={stepGrant.grant}
-      multiSigAddress={requestDetails.multiSigAddress}
-      value={stepGrant.value}
-      data={stepGrant.data}
-      executed={requestDetails.isExecuted}
-    />
-  )
+  const batchCalls = signedBatchCalls(requestDetails)
+  const stepsNotice = batchStepsNotice(requestDetails)
   const hasValue = !isMissingValue(requestDetails.request.value) && String(requestDetails.request.value) !== '0'
   const submittedOn = formatRequestDate(requestDetails.dateSubmitted)
 
@@ -450,7 +447,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
               DELEGATECALL (runs in the wallet’s own storage context)
             </Detail>
           )}
-          {batchSteps != null && batchSteps.length > 0 && batchMode === 'atomic' && (
+          {batchMode === 'atomic' && (
             <Detail label='Batch mode' wide>
               Atomic — the first failing step reverts every step
             </Detail>
@@ -476,23 +473,25 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
           </div>
         )}
 
-        {batchSteps != null && batchSteps.length > 0 && (
+        {stepsNotice != null && (
+          <div className='border-t border-border p-5 md:p-6'>
+            <Callout>{stepsNotice}</Callout>
+          </div>
+        )}
+
+        {batchCalls != null && batchCalls.length > 0 && (
           <div className='border-t border-border p-5 md:p-6'>
             <p className='text-sm font-semibold text-foreground'>Batch steps</p>
-            {batchMode != null && (
-              <p className='mt-0.5 text-sm text-muted-foreground'>
-                {batchMode === 'atomic'
-                  ? 'Steps run in order; a failed step reverts every step.'
-                  : 'Steps run in order; a failed step does not revert the others.'}
-              </p>
-            )}
+            <p className='mt-0.5 text-sm text-muted-foreground'>
+              {batchMode === 'atomic'
+                ? 'Steps run in order; a failed step reverts every step.'
+                : 'Steps run in order; a failed step does not revert the others.'}
+            </p>
             <ol className='mt-3 flex flex-col gap-2'>
-              {batchSteps.map((stored, i) => {
-                // A stored step can be empty altogether.
-                const step = stored ?? ({} as Partial<typeof stored>)
-                const name = isMissing(step.to) ? undefined : nameFor(step.to!)
+              {batchCalls.map((step, i) => {
+                const name = nameFor(step.to)
                 const result = batchResults?.[i]
-                const stepGrant = batchGrants.find((g) => g.listed && g.index === i)
+                const stepGrant = batchGrants.find((g) => g.index === i)
                 return (
                   <li
                     key={i}
@@ -500,19 +499,10 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                   >
                     <span className='font-mono text-muted-foreground'>#{i + 1}</span>
                     {name != null && <span className='font-semibold text-foreground'>{name}</span>}
-                    {isMissing(step.to) ? (
-                      <Missing>Target missing</Missing>
-                    ) : (
-                      <span className='break-all font-mono text-foreground'>{step.to}</span>
-                    )}
-                    {isMissingValue(step.value) ? (
-                      <Missing>value missing</Missing>
-                    ) : (
-                      <span className='text-muted-foreground'>
-                        value {showRawAmount ? `${step.value} wei` : formatNativeAmount(step.value!, nativeSymbol)}
-                      </span>
-                    )}
-                    {isMissing(step.data) && <Missing>data missing</Missing>}
+                    <span className='break-all font-mono text-foreground'>{step.to}</span>
+                    <span className='text-muted-foreground'>
+                      value {showRawAmount ? `${step.value} wei` : formatNativeAmount(step.value, nativeSymbol)}
+                    </span>
                     {result != null && (
                       <span className={cn('font-semibold', result.success ? 'text-primary' : 'text-destructive')}>
                         {result.success
@@ -521,7 +511,15 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
                       </span>
                     )}
                     {stepGrant != null && (
-                      <div className='mt-2 w-full border-t border-border pt-3'>{grantDetails(stepGrant)}</div>
+                      <div className='mt-2 w-full border-t border-border pt-3'>
+                        <SessionKeyGrantDetails
+                          grant={stepGrant.grant}
+                          multiSigAddress={requestDetails.multiSigAddress}
+                          value={stepGrant.value}
+                          data={stepGrant.data}
+                          executed={requestDetails.isExecuted}
+                        />
+                      </div>
                     )}
                   </li>
                 )
@@ -529,18 +527,6 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
             </ol>
           </div>
         )}
-
-        {/* Grants the step list does not show: the request stores no steps, or others than it signs. */}
-        {batchGrants
-          .filter((g) => !g.listed)
-          .map((g) => (
-            <div key={g.index} className='border-t border-border p-5 md:p-6'>
-              <p className='mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground'>
-                Batch step #{g.index + 1}, read from the signed calldata
-              </p>
-              {grantDetails(g)}
-            </div>
-          ))}
 
         {requestDetails.isExecuted ? (
           <div className='border-t border-border p-5 md:p-6'>
@@ -553,7 +539,7 @@ const MultiSigRequestDetail: React.FC<MultiSigRequestDetailProps> = ({ address, 
               executionTxHash={requestDetails.request.executionTxHash}
               explorerUrl={explorerUrl}
               failedSteps={failedSteps}
-              totalSteps={batchSteps?.length}
+              totalSteps={batchCalls?.length}
             />
           </div>
         ) : (

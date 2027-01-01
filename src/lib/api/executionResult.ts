@@ -4,7 +4,7 @@
 import type { Hex } from 'viem'
 
 import type { BatchResult, MultiSigTransactionRequest } from '../../models/MultiSigs'
-import { signedBatchMode } from '../../utils/batchSessionKeyGrant'
+import { signedBatchCalls, signedBatchMode, unreadableBatch } from '../../utils/batchSessionKeyGrant'
 
 export type WalletEvent = {
   eventName: string
@@ -39,15 +39,20 @@ export const loggedResult = (events: WalletEvent[], nonce?: bigint): ExecutionRe
   }
 }
 
-// The result to record for a request: an atomic batch logs no steps, and ran
-// them all or nothing.
+// The result to record for a request. An atomic batch logs no steps and ran
+// them all or nothing, so any logged with it are those of a batch a step ran.
+// A batch call that cannot be read gets no step results.
 export const recordedResult = (
   row: Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'request'>,
   logged: ExecutionResult
 ): ExecutionResult => {
-  const atomic = logged.success && signedBatchMode(row) === 'atomic'
-  const batchResults =
-    logged.batchResults ??
-    (atomic ? row.request.batchSteps?.map(() => ({ success: true, returnData: '0x' as const })) : undefined)
+  const atomic = signedBatchMode(row) === 'atomic'
+  const batchResults = unreadableBatch(row)
+    ? undefined
+    : !atomic
+      ? logged.batchResults
+      : logged.success
+        ? signedBatchCalls(row)?.map(() => ({ success: true, returnData: '0x' as const }))
+        : undefined
   return { success: logged.success, ...(batchResults != null ? { batchResults } : {}) }
 }

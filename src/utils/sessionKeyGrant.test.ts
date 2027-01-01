@@ -3,7 +3,7 @@ import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { SESSION_KEY_MODULE_ADDRESS } from '../constants/abi/sessionKeyModule'
 import { decodeSessionKeyGrant, encodeGrantSessionKey, grantBreadth, grantRejections } from './sessionKeys'
-import { decodeBatchSessionKeyGrants } from './batchSessionKeyGrant'
+import { batchStepsDiffer, batchStepsNotice, decodeBatchSessionKeyGrants } from './batchSessionKeyGrant'
 import { encodeUserOpCallData } from './userOp'
 import { decodeUserOpSessionKeyGrant } from './userOpSessionKeyGrant'
 
@@ -91,26 +91,58 @@ describe('decodeBatchSessionKeyGrants', () => {
   it('decodes only the steps that call the module', () => {
     for (const functionName of ['multiRequest', 'multiRequestStrict']) {
       const found = decode({ data: encode(functionName), batchSteps: steps })
-      expect(found.map((g) => [g.index, g.listed, g.grant.key])).toEqual([[1, true, KEY]])
+      expect(found.map((g) => [g.index, g.grant.key])).toEqual([[1, KEY]])
     }
   })
 
-  it('does not tie a grant to a stored step that differs from the signed one', () => {
-    for (const batchSteps of [undefined, [steps[1]], [steps[0], { ...steps[1], value: '1' }]]) {
-      expect(decode({ batchSteps }).map((g) => g.listed)).toEqual([false])
+  it('says when the stored steps are not the signed ones', () => {
+    const differ = (changes: object) =>
+      batchStepsDiffer({ multiSigAddress: WALLET, request: { ...request, ...changes } as never })
+
+    expect(differ({ batchSteps: steps })).toBe(false)
+    expect(differ({ batchSteps: undefined })).toBe(false)
+    // Older rows may hold an amount as a number.
+    expect(differ({ batchSteps: steps.map((s) => ({ ...s, value: 0, txnGas: 1 })) })).toBe(false)
+    // Amounts are stored as typed.
+    expect(differ({ batchSteps: steps.map((s) => ({ ...s, value: '00', txnGas: '01' })) })).toBe(false)
+    for (const txnGas of ['0x1', '1.0', ' 1', '', '02']) {
+      expect(differ({ batchSteps: [steps[0], { ...steps[1], txnGas }] })).toBe(true)
     }
+    // A stored step may leave the gas limit out.
+    expect(differ({ batchSteps: steps.map(({ txnGas, ...rest }) => rest) })).toBe(false)
+    expect(differ({ batchSteps: [steps[0], { ...steps[1], txnGas: null }] })).toBe(false)
+    for (const field of ['to', 'value', 'data']) {
+      expect(differ({ batchSteps: [steps[0], { ...steps[1], [field]: undefined }] })).toBe(true)
+    }
+    for (const batchSteps of [[steps[1]], [steps[0], null], {}, 'not a list']) {
+      expect(differ({ batchSteps })).toBe(true)
+    }
+    expect(differ({ to: undefined, batchSteps: steps })).toBe(true)
   })
 
-  it('tolerates a stored step or request with a missing field', () => {
-    for (const missing of ['to', 'value', 'data']) {
-      const partial = { ...steps[1], [missing]: undefined }
-      expect(decode({ batchSteps: [steps[0], partial] }).map((g) => g.listed)).toEqual([false])
+  it('says that a batch call it cannot read is not readable, whatever is stored', () => {
+    const notice = (changes: object) =>
+      batchStepsNotice({ multiSigAddress: WALLET, request: { ...request, ...changes } as never })
+
+    const unreadable = [`${request.data}00`, `${encode('multiRequestStrict')}00`, encode('multiRequest', [1n])]
+    for (const bad of [...unreadable, request.data.slice(0, 10)]) {
+      for (const batchSteps of [undefined, [], steps]) {
+        expect(notice({ data: bad, batchSteps })).toContain('cannot be read as a batch')
+      }
     }
-    expect(decode({ to: undefined, batchSteps: steps })).toEqual([])
+    // Not a batch call of the wallet at all.
+    for (const changes of [{ data: '0x' }, { data: '0xdeadbeef' }, { data: undefined }, { to: OTHER }]) {
+      for (const batchSteps of [undefined, []]) {
+        expect(notice({ data: `${request.data}00`, ...changes, batchSteps })).toBeNull()
+      }
+    }
+    expect(notice({ data: `${request.data}00`, operation: '1' })).toBeNull()
+    expect(notice({})).toBeNull()
   })
 
   it('claims nothing unless the wallet CALLs a well-formed batch on itself', () => {
     expect(decode({ to: OTHER, batchSteps: steps })).toEqual([])
+    expect(decode({ to: undefined, batchSteps: steps })).toEqual([])
     expect(decode({ operation: '1' })).toEqual([])
     expect(decode({ data: `${request.data}00` })).toEqual([])
     expect(decode({ data: encode('multiRequest', [1n]) })).toEqual([])

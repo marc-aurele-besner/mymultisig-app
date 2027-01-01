@@ -47,8 +47,21 @@ const batch = (functionName: 'multiRequest' | 'multiRequestStrict', strictBatch?
     }
   }) as unknown as MultiSigTransactionRequest
 
+const batchLog = (successes: boolean[]) => ({
+  address: WALLET,
+  topics: encodeEventTopics({ abi, eventName: 'MultiRequestExecuted', args: { txNonce: 0n } }),
+  data: encodeAbiParameters([{ type: 'bool[]' }, { type: 'bytes[]' }], [successes, successes.map(() => '0x' as const)])
+})
+
+// A best-effort batch also logs how each step went. A batch run by one of its
+// steps logs its own first, and the signed batch logs last.
+const withBatches = (...batches: boolean[][]) =>
+  ({ ...receipt, logs: [...batches.map(batchLog), ...receipt.logs] }) as unknown as TransactionReceipt
+
+const bestEffortReceipt = withBatches([true, false])
+
 // The PATCH bodies the hook sends once it has read the receipt.
-const recorded = async (request: MultiSigTransactionRequest) => {
+const recorded = async (request: MultiSigTransactionRequest, ran = receipt) => {
   const { restore } = installMockChain()
   const chainFetch = globalThis.fetch
   const patches: any[] = []
@@ -56,7 +69,7 @@ const recorded = async (request: MultiSigTransactionRequest) => {
     if (init?.method === 'PATCH') patches.push(JSON.parse(init.body as string))
     return chainFetch(input as string, init)
   }) as typeof fetch
-  const hook = await mountHook(() => useRecordExecution(WALLET, request, request.id, true, receipt))
+  const hook = await mountHook(() => useRecordExecution(WALLET, request, request.id, true, ran))
   await settle()
   await hook.unmount()
   restore()
@@ -71,7 +84,51 @@ describe('a batch that emitted TransactionExecuted', () => {
     expect(patches[0].request.batchResults).toEqual(steps.map(() => ({ success: true, returnData: '0x' })))
   })
 
-  it('signed as best-effort is left to MultiRequestExecuted, whatever the stored flag says', async () => {
-    expect(await recorded(batch('multiRequest', true))).toHaveLength(0)
+  it.each([true, false])('signed as best-effort records what each step did, with a stored list %s', async (stored) => {
+    const request = batch('multiRequest', true)
+    if (!stored) delete request.request.batchSteps
+    const patches = await recorded(request, bestEffortReceipt)
+    expect(patches).toHaveLength(1)
+    expect(patches[0].request.batchResults).toEqual([true, false].map((success) => ({ success, returnData: '0x' })))
+  })
+
+  it.each([
+    ['missing one', [steps[0]!]],
+    ['holding an extra one', [...steps, steps[0]!]],
+    ['absent', undefined]
+  ])('records one result per signed step when the stored list is %s', async (_, batchSteps) => {
+    const request = batch('multiRequestStrict')
+    request.request.batchSteps = batchSteps
+    const patches = await recorded(request)
+    expect(patches).toHaveLength(1)
+    expect(patches[0].request.batchResults).toEqual(steps.map(() => ({ success: true, returnData: '0x' })))
+  })
+
+  const asResults = (...successes: boolean[]) => successes.map((success) => ({ success, returnData: '0x' }))
+
+  it('signed as atomic takes no results from a batch run by one of its steps', async () => {
+    const patches = await recorded(batch('multiRequestStrict'), withBatches([true, false, true]))
+    expect(patches).toHaveLength(1)
+    expect(patches[0].request.batchResults).toEqual(asResults(true, true))
+  })
+
+  // The wallet still runs it, so the batch of one of its steps is all that is logged
+  // for certain: neither its steps nor their results are known.
+  it.each(['multiRequestStrict', 'multiRequest'] as const)(
+    'records success only for a %s call that is not canonically encoded',
+    async (functionName) => {
+      const request = batch(functionName)
+      request.request.data = `${request.request.data}00`
+      const patches = await recorded(request, withBatches([true, false, true]))
+      expect(patches).toHaveLength(1)
+      expect(patches[0].isSuccessful).toBe(true)
+      expect(patches[0].request.batchResults).toBeUndefined()
+    }
+  )
+
+  it('signed as best-effort records its own results once, not those of a batch run by one of its steps', async () => {
+    const patches = await recorded(batch('multiRequest'), withBatches([false, true, true], [true, true]))
+    expect(patches).toHaveLength(1)
+    expect(patches[0].request.batchResults).toEqual(asResults(true, true))
   })
 })

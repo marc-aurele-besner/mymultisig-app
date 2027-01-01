@@ -10,6 +10,7 @@ import { formatRequestDate } from '../../utils/requestDate'
 import { signatureCount } from '../../utils/requestSignatures'
 import { isMissing, isMissingValue } from '../../utils/incompleteCall'
 import { chainNameOf, recordedChainId } from '../../utils/requestChain'
+import { batchStepsNotice, signedBatchCalls } from '../../utils/batchSessionKeyGrant'
 
 interface OtherChainRequestProps {
   request: MultiSigTransactionRequest
@@ -27,7 +28,9 @@ const OtherChainRequest: React.FC<OtherChainRequestProps> = ({ request, onDelete
   const explorerUrl = chain?.blockExplorers?.default.url
   const submittedOn = formatRequestDate(request.dateSubmitted)
   const collected = signatureCount(request)
-  const steps = Array.isArray(request.request.batchSteps) ? request.request.batchSteps.length : 0
+  // From the signed calldata, as on the request page: nothing is read from a chain.
+  const steps = signedBatchCalls(request)?.length ?? 0
+  const stepsNotice = batchStepsNotice(request)
 
   const rows: [string, React.ReactNode][] = [
     ['Network', chainNameOf(chains, requestChainId)],
@@ -73,6 +76,11 @@ const OtherChainRequest: React.FC<OtherChainRequestProps> = ({ request, onDelete
             </div>
           ))}
         </dl>
+        {stepsNotice != null && (
+          <p className='mt-4 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm font-medium text-destructive'>
+            {stepsNotice}
+          </p>
+        )}
         {executionTxHash != null && explorerUrl != null && (
           <a
             href={`${explorerUrl}/tx/${executionTxHash}`}
