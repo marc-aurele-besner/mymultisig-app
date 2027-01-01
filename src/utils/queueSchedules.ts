@@ -15,7 +15,7 @@ const abi = MyMultiSigExtended as Abi
 
 // How far back a schedule nobody recorded is looked for. Recorded and pinned
 // nonces are read however old they are.
-const WALK_DEPTH = 100n
+export const WALK_DEPTH = 100n
 
 export type ScheduleRow = Pick<MultiSigTransactionRequest, 'id' | 'request' | 'signatures' | 'ownerSigners'>
 

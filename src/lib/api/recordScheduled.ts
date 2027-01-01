@@ -4,12 +4,14 @@
 // ran it is found, and its logs show the call succeeded. Nothing a client says
 // about the run is believed, and what cannot be read changes nothing.
 
+import { createHash } from 'crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import {
   decodeFunctionResult,
   encodeFunctionData,
   isAddress,
   parseEventLogs,
+  recoverAddress,
   type Abi,
   type AbiEvent,
   type Address,
@@ -18,7 +20,7 @@ import {
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { serverClient } from '../chain/rpc'
-import { filterOwners, withDeadline } from '../chain/walletChain'
+import { hasCode, readWalletFields, withDeadline } from '../chain/walletChain'
 import { trackTransactionExecuted } from '../channlize/events'
 import { getDb } from '../db/neon'
 import { multisigRequests } from '../db/schema'
@@ -27,8 +29,9 @@ import { CLOCK_TOLERANCE_MS, recordedElsewhere, writeExecutionRecord } from './r
 import { requestChainId } from './requestAccess'
 import { listOf } from './signatureArrays'
 import type { MultiSigExecTransactionArgs } from '../../models/MultiSigs'
-import { readSchedules, scheduleHashAt, scheduleReader, type ScheduleReader } from '../../utils/queueSchedules'
-import { SCHEDULE_EXECUTED_SENTINEL, signaturesApprove, type FoundSchedule } from '../../utils/scheduleLookup'
+import { isModernWallet } from '../../utils/contractVersions'
+import { scheduleHashAt, scheduleReader, WALK_DEPTH, type ScheduleReader } from '../../utils/queueSchedules'
+import { SCHEDULE_EXECUTED_SENTINEL, type FoundSchedule } from '../../utils/scheduleLookup'
 
 const abi = MyMultiSigExtended as Abi
 const executedEvent = abi.find(
@@ -36,16 +39,24 @@ const executedEvent = abi.find(
 ) as AbiEvent
 
 // Anyone may be able to add a request, so the work one read asks for is
-// bounded. Identical requests are always taken together: a group that does not
-// fit in MAX_ROWS is never marked.
+// bounded, however many there are: identical requests make the same call, whose
+// schedules are read once, and what is known of their signatures is kept, so
+// that a later read goes on where this one stopped. A group is only decided once
+// all of it was looked at, or two of it have good evidence.
 const MAX_GROUPS = 100
-const MAX_ROWS = 200
 const GROUPS_PER_WAVE = 10
 const MAX_SIGNATURES = 100
 // RPC requests for one read. A lookup of one execution on an RPC that refuses
 // wide log ranges takes about half of them.
 const RPC_BUDGET = 60
-const OWNERS_PER_READ = 1_000
+// Signature recoveries for one read, about 1 ms of CPU each.
+const RECOVERIES_PER_READ = 2_000
+// Nonces named by requests (pinned or recorded) that one read looks up. One
+// without a schedule is not looked up again for a while.
+const NAMED_PER_READ = 1_000
+const REMEMBER_MS = 10 * 60_000
+const MAX_UNSCHEDULED = 100_000
+const MAX_SCANS = 100_000
 // How long the answer about one execution is reused, so that one which cannot
 // be recorded (the call failed, the logs are not served) is not searched for on
 // every read.
@@ -59,6 +70,20 @@ type Row = typeof multisigRequests.$inferSelect
 type Execution = ExecutionResult & { txHash: Hex; time: bigint }
 
 const argsOf = (row: Row) => row.request as unknown as MultiSigExecTransactionArgs
+
+// A stored signature that can be recovered, beside the signer it claims.
+type Pair = { signature: Hex; signer: string } | null
+
+// A request with what could tie a run to it.
+type Candidate = {
+  row: Row
+  pinned?: bigint
+  // The nonce recorded when it was scheduled.
+  recorded?: string
+  pairs: Pair[]
+  // Of the pairs: rows that hold the same ones share what is known of them.
+  digest: string
+}
 
 class BudgetSpent extends Error {}
 
@@ -159,6 +184,8 @@ export const clearExecutionCache = () => {
   cache.clear()
   lookedAt.clear()
   apart.clear()
+  scans.clear()
+  unscheduled.clear()
 }
 
 const cacheKey = (chainId: number, wallet: Address, hash: Hex) => `${chainId}:${wallet}:${hash}`
@@ -185,51 +212,241 @@ const findExecution = async (chainId: number, wallet: Address, schedule: FoundSc
   return execution
 }
 
-// The signers, lowercased, of the row's stored signatures that are for this hash.
-const signersFor = async (row: Row, hash: Hex): Promise<string[]> => {
-  const signatures = listOf<unknown>(row.signatures).slice(0, MAX_SIGNATURES)
-  const signers = listOf<unknown>(row.ownerSigners)
-  const found = await Promise.all(
-    signatures.map(async (signature, i) => {
-      const signer = signers[i]
-      if (typeof signer !== 'string' || !isAddress(signer, { strict: false })) return null
-      const lower = signer.toLowerCase()
-      return (await signaturesApprove(hash, [signature as string], [lower])) ? lower : null
-    })
+// Which of a set of signatures were found, or found not, to be for a hash: one
+// bit each. This never goes out of date.
+const scans = new Map<string, { matched: bigint; failed: bigint }>()
+// Used nonces that had no schedule for a group's call, and until when to say so.
+const unscheduled = new Map<string, number>()
+
+// Drops the oldest entry of a full map.
+const keep = <V>(map: Map<string, V>, max: number, key: string, value: V) => {
+  if (!map.has(key) && map.size >= max) map.delete(map.keys().next().value!)
+  map.set(key, value)
+}
+
+// What one read may still spend, for all its groups, and what it has read of the
+// wallet on each chain, once for all of them.
+type Work = {
+  recoveries: number
+  named: number
+  owners: Map<number, Promise<Set<string>>>
+  code: Map<number, Promise<boolean>>
+}
+
+// One RPC request for each chain in a read, its failure included.
+const onceOn = <T>(kept: Map<number, Promise<T>>, chainId: number, spend: Spend, read: () => Promise<T>) => {
+  let found = kept.get(chainId)
+  if (found == null) {
+    found = (async () => {
+      spend()
+      return read()
+    })()
+    kept.set(chainId, found)
+  }
+  return found
+}
+
+// The wallet's owners, lowercased, as the chain lists them now.
+const ownersOf = (chainId: number, wallet: Address, work: Work, spend: Spend) =>
+  onceOn(work.owners, chainId, spend, async () => {
+    const { getOwners } = await readWalletFields(chainId, wallet, ['getOwners'])
+    if (getOwners == null) throw new Error('the wallet did not list its owners')
+    return new Set((getOwners as string[]).map((owner) => owner.toLowerCase()))
+  })
+
+// Whether an owner's signature stored on the request is for this hash. undefined
+// when this read cannot tell yet.
+const signedBy = async (
+  chainId: number,
+  wallet: Address,
+  { pairs, digest }: Candidate,
+  hash: Hex,
+  work: Work,
+  spend: Spend
+): Promise<boolean | undefined> => {
+  if (pairs.every((pair) => pair == null)) return false
+  const owners = await ownersOf(chainId, wallet, work, spend)
+  const key = `${hash}:${digest}`
+  let { matched, failed } = scans.get(key) ?? { matched: 0n, failed: 0n }
+  let settled = true
+  for (let i = 0; i < pairs.length; i++) {
+    const pair = pairs[i]
+    if (pair == null || !owners.has(pair.signer)) continue
+    const bit = 1n << BigInt(i)
+    if (matched & bit) return true
+    if (failed & bit) continue
+    if (work.recoveries === 0) {
+      settled = false
+      break
+    }
+    work.recoveries--
+    let recovered: string | null = null
+    try {
+      recovered = (await recoverAddress({ hash, signature: pair.signature })).toLowerCase()
+    } catch {
+      // Not an ECDSA signature.
+    }
+    if (recovered === pair.signer) matched |= bit
+    else failed |= bit
+    keep(scans, MAX_SCANS, key, { matched, failed })
+    if (matched & bit) return true
+  }
+  return settled ? false : undefined
+}
+
+// Requests that make the same call on the same chain, whatever their nonce.
+type Group = { key: string; chainId: number; candidates: Candidate[] }
+
+// A nonce the wallet has used: only such a schedule can have run.
+const usedNonce = (value: unknown, current: bigint): bigint | undefined => {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return undefined
+  const nonce = BigInt(value)
+  return nonce < current ? nonce : undefined
+}
+
+// The schedules of a group's call.
+type Schedules = {
+  current: bigint
+  hashAt: (nonce: bigint) => Hex
+  // The nonces that have a schedule, live or run, newest first.
+  scheduled: { nonce: bigint; hash: Hex; run: boolean }[]
+  // Nonces from here on are looked at for every unpinned request.
+  floor: bigint
+}
+
+// Read once for the whole group. null when the wallet has no timelock. When not
+// all the nonces it names could be looked up, 'more' if some were and 'waiting'
+// if this read had none left for it.
+const readGroupSchedules = async (
+  { key, chainId, candidates }: Group,
+  wallet: Address,
+  reader: ScheduleReader,
+  work: Work,
+  spend: Spend
+): Promise<Schedules | null | 'more' | 'waiting'> => {
+  const [name, version, nonce, delay] = await reader.head()
+  if (nonce!.status !== 'success') {
+    if (!(await onceOn(work.code, chainId, spend, () => hasCode(chainId, wallet)))) return null
+    throw nonce!.error
+  }
+  if (name!.status !== 'success' || version!.status !== 'success' || delay!.status !== 'success') return null
+  if (!isModernWallet(String(version!.result))) return null
+
+  const current = BigInt(nonce!.result as bigint)
+  const hashes = new Map<bigint, Hex>()
+  const compute = scheduleHashAt({
+    chainId,
+    wallet,
+    name: String(name!.result),
+    version: String(version!.result),
+    args: argsOf(candidates[0]!.row)
+  })
+  const hashAt = (at: bigint) => {
+    let hash = hashes.get(at)
+    if (hash == null) hashes.set(at, (hash = compute(at)))
+    return hash
+  }
+  // With the timelock off, only the nonces the requests name are read.
+  let floor = current
+  if (BigInt(delay!.result as bigint) > 0n) floor = current > WALK_DEPTH ? current - WALK_DEPTH : 0n
+  const wanted = new Set<bigint>()
+  for (let at = current - 1n; at >= floor; at--) wanted.add(at)
+  let left = false
+  const allowed = work.named
+  for (const { pinned, recorded } of candidates) {
+    const named = pinned ?? usedNonce(recorded, current)
+    if (named == null || named >= current || wanted.has(named)) continue
+    if ((unscheduled.get(`${key}:${named}`) ?? 0) > Date.now()) continue
+    if (work.named === 0) left = true
+    else {
+      work.named--
+      wanted.add(named)
+    }
+  }
+  const took = allowed - work.named
+  const nonces = Array.from(wanted).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
+  const values = await reader.readyAt(nonces.map(hashAt))
+  nonces.forEach((at, i) => {
+    if (at < floor && values[i] === 0n) keep(unscheduled, MAX_UNSCHEDULED, `${key}:${at}`, Date.now() + REMEMBER_MS)
+  })
+  // Not all of the group's schedules are known: nothing is decided yet.
+  if (left) return took > 0 ? 'more' : 'waiting'
+  const scheduled = nonces.flatMap((at, i) =>
+    values[i]! > 0n ? [{ nonce: at, hash: hashAt(at), run: values[i] === SCHEDULE_EXECUTED_SENTINEL }] : []
   )
-  return found.filter((signer) => signer != null)
+  return { current, hashAt, scheduled, floor }
 }
 
 // Identical requests share a hash and one execution belongs to one of them: the
 // one recorded as scheduled at that nonce, else the one an owner signed for it.
-// null when that does not single one out.
+// null when that does not single one out, undefined when there is more of the
+// group to look at in a later read.
 const rowThatRan = async (
   chainId: number,
   wallet: Address,
-  rows: Row[],
-  { hash, nonce }: FoundSchedule,
+  candidates: Candidate[],
+  { current, hashAt, scheduled, floor }: Schedules,
+  { nonce, hash }: Schedules['scheduled'][number],
+  work: Work,
   spend: Spend
-) => {
-  let claims = rows.filter((row) => argsOf(row).scheduledNonce === String(nonce))
-  if (claims.length === 0) {
-    const signed = await Promise.all(
-      rows.map((row) =>
-        signersFor(row, hash).catch((e) => {
-          console.error('could not read stored signatures', (e as Error).message)
-          return [] as string[]
-        })
-      )
-    )
-    // Only signers of a good signature are asked about, all together.
-    const signers = Array.from(new Set(signed.flat()))
-    const owners = new Set<string>()
-    for (let i = 0; i < signers.length; i += OWNERS_PER_READ) {
-      spend()
-      for (const owner of await filterOwners(chainId, wallet, signers.slice(i, i + OWNERS_PER_READ))) owners.add(owner)
-    }
-    claims = rows.filter((_, i) => signed[i]!.some((signer) => owners.has(signer)))
+): Promise<Row | null | undefined> => {
+  const pinnedHere = ({ pinned }: Candidate) => pinned == null || pinned === nonce
+  const named = candidates.filter((c) => c.recorded === String(nonce) && pinnedHere(c))
+  const within = candidates.filter((c) => pinnedHere(c) && (c.pinned != null || nonce >= floor))
+  const signed = (candidate: Candidate, at: Hex) => signedBy(chainId, wallet, candidate, at, work, spend)
+
+  // A record is a hint: it is set aside when the signatures are not for its
+  // nonce and are for the current one, so signed after that schedule.
+  const recordHolds = async (candidate: Candidate, at: Hex) => {
+    const here = await signed(candidate, at)
+    if (here !== false) return here
+    const now = await signed(candidate, hashAt(current))
+    return now === undefined ? undefined : !now
   }
-  return claims.length === 1 ? claims[0]! : null
+
+  const claims: Row[] = []
+  let unsettled = false
+  for (const candidate of named) {
+    const holds = candidate.pinned != null || (await recordHolds(candidate, hash))
+    if (holds === undefined) unsettled = true
+    else if (holds) claims.push(candidate.row)
+    if (claims.length > 1) return null
+  }
+  if (unsettled) return undefined
+  if (claims.length === 1) return claims[0]!
+
+  // Whether the request belongs to another schedule of the same call: the one
+  // its record names, or a newer one it is signed for.
+  const boundElsewhere = async (candidate: Candidate): Promise<boolean | undefined> => {
+    if (candidate.pinned != null) return false
+    const recorded = usedNonce(candidate.recorded, current)
+    if (recorded != null && recorded !== nonce) {
+      const other = scheduled.find((entry) => entry.nonce === recorded)
+      if (other != null) {
+        const holds = await recordHolds(candidate, other.hash)
+        if (holds !== false) return holds
+      }
+    }
+    for (const newer of scheduled) {
+      if (newer.nonce <= nonce) break
+      if (newer.nonce < floor) continue
+      const there = await signed(candidate, newer.hash)
+      if (there !== false) return there
+    }
+    return false
+  }
+
+  for (const candidate of within) {
+    const here = await signed(candidate, hash)
+    if (here === false) continue
+    const elsewhere = here === undefined ? undefined : await boundElsewhere(candidate)
+    if (elsewhere === undefined) unsettled = true
+    else if (!elsewhere) claims.push(candidate.row)
+    // Two settle it, whatever the rest of the group holds.
+    if (claims.length > 1) return null
+  }
+  if (unsettled) return undefined
+  return claims[0] ?? null
 }
 
 const record = async (row: Row, execution: Execution): Promise<Row | null> => {
@@ -274,20 +491,33 @@ const record = async (row: Row, execution: Execution): Promise<Row | null> => {
   }
 }
 
-// Requests that make the same call on the same chain, whatever their nonce.
-type Group = { key: string; chainId: number; rows: Row[] }
-
-// Null for a row nothing ties a run to, or whose call cannot be scheduled.
-const callOf = (wallet: Address, row: Row): { key: string; chainId: number } | null => {
+// Null for a row nothing ties a run to, or whose call cannot be scheduled. No
+// chain read, so such a row takes no part in any limit.
+const callOf = (wallet: Address, row: Row): { key: string; chainId: number; candidate: Candidate } | null => {
   if (row.isExecuted || row.isCancelled) return null
   const chainId = requestChainId(row.request)
   if (chainId == null) return null
   const args = argsOf(row)
   if (args.mode === 'userop') return null
-  if (listOf(row.signatures).length === 0 && args.scheduledNonce == null) return null
+  const recorded = typeof args.scheduledNonce === 'string' ? args.scheduledNonce : undefined
+  const signers = listOf<unknown>(row.ownerSigners)
+  const pairs: Pair[] = listOf<unknown>(row.signatures)
+    .slice(0, MAX_SIGNATURES)
+    .map((signature, i) => {
+      const signer = signers[i]
+      // Shorter than 65 bytes cannot be recovered.
+      if (typeof signature !== 'string' || signature.length < 132) return null
+      if (typeof signer !== 'string' || !isAddress(signer, { strict: false })) return null
+      return { signature: signature as Hex, signer: signer.toLowerCase() }
+    })
+  if (recorded == null && pairs.every((pair) => pair == null)) return null
   try {
+    const pinned = args.txnNonce != null && args.txnNonce !== '' ? BigInt(args.txnNonce) : undefined
+    // No wallet has such a nonce.
+    if (pinned != null && pinned < 0n) return null
     const hash = scheduleHashAt({ chainId, wallet, name: '', version: '0.5.0', args })(0n)
-    return { key: `${chainId}:${wallet}:${hash}`, chainId }
+    const digest = createHash('sha256').update(JSON.stringify(pairs)).digest('base64')
+    return { key: `${chainId}:${wallet}:${hash}`, chainId, candidate: { row, pinned, recorded, pairs, digest } }
   } catch {
     return null
   }
@@ -301,26 +531,18 @@ const groupsToCheck = (wallet: Address, rows: Row[], askedFor?: string): Group[]
   for (const row of rows) {
     const call = callOf(wallet, row)
     if (call == null) continue
-    const group = groups.get(call.key) ?? { ...call, rows: [] }
-    group.rows.push(row)
+    const group = groups.get(call.key) ?? { key: call.key, chainId: call.chainId, candidates: [] }
+    group.candidates.push(call.candidate)
     groups.set(call.key, group)
   }
   const ranked = Array.from(groups.values(), (group) => ({
     group,
-    asked: group.rows.some((row) => row.id === askedFor),
+    asked: group.candidates.some(({ row }) => row.id === askedFor),
     looked: lookedAt.get(group.key) ?? 0,
     tie: Math.random()
   })).sort((a, b) => Number(b.asked) - Number(a.asked) || a.looked - b.looked || a.tie - b.tie)
 
-  const taken: Group[] = []
-  let room = MAX_ROWS
-  for (const { group } of ranked) {
-    if (taken.length === MAX_GROUPS) break
-    if (group.rows.length > room) continue
-    taken.push(group)
-    room -= group.rows.length
-  }
-  return taken
+  return ranked.slice(0, MAX_GROUPS).map(({ group }) => group)
 }
 
 const markLookedAt = (key: string) => {
@@ -352,35 +574,35 @@ const wavesOf = (groups: Group[]): Group[][] => {
 // Records the runs of one group's schedules, those waiting longest first. When
 // the budget runs out, the ones not reached keep their place. `first`: no other
 // group came before in this read, so the run it stopped at has had all a read
-// can give and goes behind the others.
+// can give and goes behind the others. False when there is more of the group to
+// look at.
 const recordGroup = async (
   wallet: Address,
-  { chainId, rows }: Group,
-  schedules: Record<string, FoundSchedule>,
+  { chainId, candidates }: Group,
+  schedules: Schedules,
   recorded: Map<string, Row>,
+  work: Work,
   spend: Spend,
   first: boolean
 ) => {
-  const byHash = new Map<Hex, { schedule: FoundSchedule; rows: Row[] }>()
-  for (const row of rows) {
-    const schedule = schedules[row.id]
-    if (schedule?.readyAt !== SCHEDULE_EXECUTED_SENTINEL) continue
-    const entry = byHash.get(schedule.hash) ?? { schedule, rows: [] }
-    entry.rows.push(row)
-    byHash.set(schedule.hash, entry)
-  }
+  let complete = true
   const runKey = (hash: Hex) => `run:${cacheKey(chainId, wallet, hash)}`
-  const runs = Array.from(byHash.values()).sort(
-    (a, b) => (lookedAt.get(runKey(a.schedule.hash)) ?? 0) - (lookedAt.get(runKey(b.schedule.hash)) ?? 0)
-  )
+  const runs = schedules.scheduled
+    .filter((entry) => entry.run)
+    .sort((a, b) => (lookedAt.get(runKey(a.hash)) ?? 0) - (lookedAt.get(runKey(b.hash)) ?? 0))
   // One at a time: each write is what the next duplicate check reads.
-  for (const [i, { schedule, rows: claimants }] of runs.entries()) {
+  for (const [i, schedule] of runs.entries()) {
+    const before = work.recoveries
+    let decided = true
     try {
       // Already searched for and not recordable: nothing to read again.
       const known = cachedExecution(chainId, wallet, schedule.hash)
       if (known == null || known.execution?.success === true) {
-        const row = await rowThatRan(chainId, wallet, claimants, schedule, spend)
-        const execution = row == null ? null : await findExecution(chainId, wallet, schedule, spend)
+        const open = candidates.filter(({ row }) => !recorded.has(row.id))
+        const row = await rowThatRan(chainId, wallet, open, schedules, schedule, work, spend)
+        decided = row !== undefined
+        const found = { ...schedule, readyAt: SCHEDULE_EXECUTED_SENTINEL, confirmed: true }
+        const execution = row == null ? null : await findExecution(chainId, wallet, found, spend)
         if (row != null && execution?.success === true) {
           const updated = await record(row, execution)
           if (updated != null) recorded.set(updated.id, updated)
@@ -393,8 +615,11 @@ const recordGroup = async (
       }
       console.error('could not record a scheduled execution', (e as Error).message)
     }
-    markLookedAt(runKey(schedule.hash))
+    if (!decided) complete = false
+    // One that had nothing left to work with keeps its place.
+    if (decided || work.recoveries < before) markLookedAt(runKey(schedule.hash))
   }
+  return complete
 }
 
 // The same rows, with those found to have run through the timelock recorded and
@@ -413,43 +638,30 @@ export const recordScheduledExecutions = async (
   const readers = new Map<number, ScheduleReader>()
   // Groups dealt with in this read.
   let handled = 0
+  const work: Work = {
+    recoveries: RECOVERIES_PER_READ,
+    named: NAMED_PER_READ,
+    owners: new Map(),
+    code: new Map()
+  }
   try {
     // A wave's schedules are read together.
     for (const wave of wavesOf(groupsToCheck(wallet, rows, askedFor))) {
       for (const chainId of Array.from(new Set(wave.map((group) => group.chainId)))) {
         const onChain = wave.filter((group) => group.chainId === chainId)
-        // Rows of a group that was not read in full are not compared.
-        const unread = new Set<string>()
-        let schedules: Record<string, FoundSchedule> = {}
-        try {
-          const client = serverClient(chainId)
-          if (!readers.has(chainId)) readers.set(chainId, scheduleReader(client, wallet, spend))
-          schedules = await readSchedules(
-            client,
-            chainId,
-            wallet,
-            onChain.flatMap((group) =>
-              group.rows.map((row) => ({
-                id: row.id,
-                request: argsOf(row),
-                signatures: listOf(row.signatures).slice(0, MAX_SIGNATURES),
-                ownerSigners: listOf(row.ownerSigners) as Address[]
-              }))
-            ),
-            {
-              reader: readers.get(chainId),
-              onRowError: (id, error, fromChain) => {
-                if (fromChain) unread.add(id)
-                // One refusal of the budget reaches every row waiting on it.
-                if (!(error instanceof BudgetSpent))
-                  console.error('could not read a schedule', (error as Error).message)
-              }
+        // A wallet or chain read that fails leaves its groups as they are.
+        const schedules = await Promise.all(
+          onChain.map(async (group) => {
+            try {
+              if (!readers.has(chainId)) readers.set(chainId, scheduleReader(serverClient(chainId), wallet, spend))
+              return await readGroupSchedules(group, wallet, readers.get(chainId)!, work, spend)
+            } catch (e) {
+              // One refusal of the budget reaches every group waiting on it.
+              if (!(e instanceof BudgetSpent)) console.error('could not read the schedules', (e as Error).message)
+              return null
             }
-          )
-        } catch (e) {
-          console.error('could not record the scheduled executions', (e as Error).message)
-          onChain.forEach((group) => group.rows.forEach((row) => unread.add(row.id)))
-        }
+          })
+        )
         // Out of budget: what is left stays open for a later read. Groups that
         // had the whole read and did not fit are read apart from then on, and
         // one that does not fit alone goes behind the others. Otherwise they
@@ -461,11 +673,14 @@ export const recordScheduledExecutions = async (
           }
           return rows.map((row) => recorded.get(row.id) ?? row)
         }
-        for (const group of onChain) {
+        for (const [i, group] of onChain.entries()) {
           const first = handled === 0
+          const before = work.recoveries
+          const read = schedules[i]
+          let complete = read !== 'waiting'
           try {
-            if (!group.rows.some((row) => unread.has(row.id)))
-              await recordGroup(wallet, group, schedules, recorded, spend, first)
+            if (typeof read === 'object' && read != null)
+              complete = await recordGroup(wallet, group, read, recorded, work, spend, first)
           } catch (e) {
             if (e instanceof BudgetSpent) {
               readApart(group.key)
@@ -473,7 +688,8 @@ export const recordScheduledExecutions = async (
             }
             throw e
           }
-          markLookedAt(group.key)
+          // One that had nothing left to work with goes first next time.
+          if (complete || work.recoveries < before) markLookedAt(group.key)
           handled++
         }
       }

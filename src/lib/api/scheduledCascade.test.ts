@@ -183,6 +183,7 @@ const read = (data: Hex): Hex => {
     timelockDelay: chain.timelockDelay,
     getApprovedOwners: [],
     allowOnlyOwnerRequest: false,
+    getOwners: chain.owners,
     isOwner: functionName === 'isOwner' && chain.owners.includes(String(args![0]).toLowerCase()),
     scheduledReadyAt: functionName === 'scheduledReadyAt' ? (chain.schedules.get(args![0] as Hex) ?? 0n) : 0n
   }
