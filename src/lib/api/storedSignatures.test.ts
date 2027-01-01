@@ -357,8 +357,10 @@ beforeEach(async () => {
   chain = { nonce: 5n, schedules: new Map(), calls: 0 }
   const { clearOwnerCache } = await import('../chain/walletChain')
   const { clearExecutionCache } = await import('./recordScheduled')
+  const { clearSignatureChecks } = await import('./signatureCheck')
   clearOwnerCache()
   clearExecutionCache()
+  clearSignatureChecks()
 })
 
 // --- what is stored ----------------------------------------------------------
@@ -794,4 +796,67 @@ describe('requests that ask more than one read can give', () => {
     }
     expect(executed()).toEqual(['second'])
   })
+})
+
+// --- the CPU of the signature check --------------------------------------------
+
+describe('a signature check with more to do than one read allows', () => {
+  // Well formed, by an owner, and for something else.
+  let elsewhere: Hex
+  beforeAll(async () => {
+    elsewhere = await signer.sign({ hash: `0x${'07'.repeat(32)}` })
+  })
+
+  const junk = (id: string, value: string, count = 100) =>
+    row(id, args(value), {
+      signatures: Array.from({ length: count }, () => elsewhere),
+      ownerSigners: Array.from({ length: count }, () => OWNER)
+    })
+
+  // The status of each row, 'holds' for one the check says nothing about.
+  const check = async (limits: { recoveries?: number; lookups?: number } = {}) => {
+    const { checkSignatures } = await import('./signatureCheck')
+    const checks = await checkSignatures(WALLET, rows as never, null, limits)
+    return Object.fromEntries(rows.map((r) => [r.id, checks[r.id]?.status ?? 'holds']))
+  }
+
+  it('says it could not check what it did not reach, and goes on from there', async () => {
+    rows = [junk('a', '1'), junk('b', '2'), junk('c', '3')]
+    expect(await check({ recoveries: 150 })).toEqual({ a: 'stale', b: 'unknown', c: 'unknown' })
+    expect(await check({ recoveries: 150 })).toEqual({ a: 'stale', b: 'stale', c: 'stale' })
+  })
+
+  it('checks the requests with few signatures first', async () => {
+    rows = [junk('many', '1'), await signed('one', args('2'))]
+    expect(await check({ recoveries: 1 })).toEqual({ many: 'unknown', one: 'stale' })
+  })
+
+  it('does not call a scheduled request stale when it cannot finish looking', async () => {
+    rows = [await signed('ran', args('1'))]
+    ran(args('1'))
+    // Enough for the current nonce, not for the one it was scheduled at.
+    expect(await check({ recoveries: 1 })).toEqual({ ran: 'unknown' })
+    expect(await check({ recoveries: 1 })).toEqual({ ran: 'holds' })
+  })
+
+  it('looks for a bounded number of calls in the timelock, and reaches them all', async () => {
+    rows = [
+      await signed('a', args('1')),
+      await signed('b', args('2')),
+      await signed('ran', args('3')),
+      // Pinned to a used nonce: costs no hashing, so it is not held back.
+      row('spent', args('4', { txnNonce: '1' }))
+    ]
+    ran(args('3'))
+    expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'unknown', ran: 'unknown', spent: 'spent' })
+    expect(await check({ lookups: 1 })).toMatchObject({ a: 'stale', b: 'stale', ran: 'unknown' })
+    expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'stale', ran: 'holds', spent: 'spent' })
+  })
+
+  it('is bounded through the list', async () => {
+    rows = Array.from({ length: 11 }, (_, i) => junk(`r${i}`, String(i + 1)))
+    const statuses = async () => ((await list()).json.content as Row[]).map((r) => r.signatureCheck?.status)
+    expect((await statuses()).filter((status) => status === 'unknown')).toHaveLength(1)
+    expect(await statuses()).toEqual(rows.map(() => 'stale'))
+  }, 60_000)
 })

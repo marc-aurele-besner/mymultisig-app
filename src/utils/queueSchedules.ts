@@ -154,6 +154,9 @@ type ReadOptions = {
   walkPast?: boolean
   // Shared by the calls of one read, when there are several.
   reader?: ScheduleReader
+  // Whether a row's own signatures are for a hash, for a caller that bounds the
+  // recoveries. signaturesApprove when not given.
+  approves?: (hash: `0x${string}`, row: ScheduleRow) => Promise<boolean>
   // Keeps one row's failure to itself: the row is left out and the others are
   // returned. `unread` when it was the chain that could not be read.
   onRowError?: (id: string, error: unknown, unread: boolean) => void
@@ -169,7 +172,12 @@ export const readSchedules = async (
   chainId: number,
   wallet: `0x${string}`,
   rows: readonly ScheduleRow[],
-  { walkPast = false, reader = scheduleReader(client, wallet), onRowError }: ReadOptions = {}
+  {
+    walkPast = false,
+    reader = scheduleReader(client, wallet),
+    approves = (hash, row) => signaturesApprove(hash, row.signatures, row.ownerSigners),
+    onRowError
+  }: ReadOptions = {}
 ): Promise<Record<string, FoundSchedule>> => {
   const open = rows.filter(
     ({ request }) => request.mode !== 'userop' && (request.chainId == null || request.chainId === chainId)
@@ -199,7 +207,7 @@ export const readSchedules = async (
   const entries = await Promise.all(
     open.map(async (row) => {
       try {
-        const { request: args, signatures, ownerSigners } = row
+        const { request: args } = row
         const computeHash = scheduleHashAt({
           chainId,
           wallet,
@@ -233,8 +241,7 @@ export const readSchedules = async (
           hashAt,
           readyAt: (wanted) => fromChain(reader.readyAt(wanted)),
           approves: async (hash) =>
-            (await signaturesApprove(hash, signatures, ownerSigners)) ||
-            (await fromChain(reader.approvedOwners(hash))).length > 0
+            (await approves(hash, row)) || (await fromChain(reader.approvedOwners(hash))).length > 0
         })
         if (found == null) return null
         const validUntil = transactionValidUntil(args)
