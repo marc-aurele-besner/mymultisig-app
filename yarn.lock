@@ -16966,9 +16966,9 @@ requires-port@^1.0.0:
   integrity sha512-KigOCHcocU3XODJxsu8i/j8T9tzT4adHiecwORRQ0ZZFcp7ahwXuRU1m+yuO90C5ZUyGeGfocHDI14M3L3yDAQ==
 
 resend@^6.17.2:
-  version "6.51.2"
-  resolved "https://registry.yarnpkg.com/resend/-/resend-6.51.2.tgz#4323fb029d7d187a13871d9590988fae043d9ceb"
-  integrity sha512-SG+QU7OrPSetQ+4IdL37cfn9wKC9XZeZvudV7cAcBopzZEvG1d/1lOigvcTyPuRROY4o7fqrXssi778D1+eu/w==
+  version "6.51.3"
+  resolved "https://registry.yarnpkg.com/resend/-/resend-6.51.3.tgz#35e91fcfdab6f2821b01318c3bac61cb212c7d2e"
+  integrity sha512-ct1Mn5Ze8I8fVi0QM06gpMmGl3QC00XtPDvrqtmxOJaJ0ezZwVR/a/aF+rVA9KejsXnvE/4YtazW1K9A8FHSIA==
   dependencies:
     postal-mime "2.7.6"
     standardwebhooks "1.1.1"
