@@ -20,7 +20,7 @@ import {
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { serverClient } from '../chain/rpc'
-import { filterOwners, withDeadline } from '../chain/walletChain'
+import { hasCode, readWalletFields, withDeadline } from '../chain/walletChain'
 import { trackTransactionExecuted } from '../channlize/events'
 import { getDb } from '../db/neon'
 import { multisigRequests } from '../db/schema'
@@ -51,15 +51,11 @@ const MAX_SIGNATURES = 100
 const RPC_BUDGET = 60
 // Signature recoveries for one read, about 1 ms of CPU each.
 const RECOVERIES_PER_READ = 2_000
-// Claimed signers asked about in one RPC request, and such requests in one read.
-const OWNERS_PER_READ = 1_000
-const OWNER_READS = 10
 // Nonces named by requests (pinned or recorded) that one read looks up. One
 // without a schedule is not looked up again for a while.
 const NAMED_PER_READ = 1_000
 const REMEMBER_MS = 10 * 60_000
 const MAX_UNSCHEDULED = 100_000
-const MAX_SIGNERS = 200_000
 const MAX_SCANS = 100_000
 // How long the answer about one execution is reused, so that one which cannot
 // be recorded (the call failed, the logs are not served) is not searched for on
@@ -189,7 +185,6 @@ export const clearExecutionCache = () => {
   lookedAt.clear()
   apart.clear()
   scans.clear()
-  owners.clear()
   unscheduled.clear()
 }
 
@@ -220,8 +215,6 @@ const findExecution = async (chainId: number, wallet: Address, schedule: FoundSc
 // Which of a set of signatures were found, or found not, to be for a hash: one
 // bit each. This never goes out of date.
 const scans = new Map<string, { matched: bigint; failed: bigint }>()
-// Whether a claimed signer is an owner of a wallet, for a while.
-const owners = new Map<string, { owner: boolean; expires: number }>()
 // Used nonces that had no schedule for a group's call, and until when to say so.
 const unscheduled = new Map<string, number>()
 
@@ -231,63 +224,56 @@ const keep = <V>(map: Map<string, V>, max: number, key: string, value: V) => {
   map.set(key, value)
 }
 
-// What one read may still spend, for all its groups.
-type Work = { recoveries: number; ownerReads: number; named: number; asked: Set<string> }
-
-const ownerKey = (chainId: number, wallet: Address, signer: string) => `${chainId}:${wallet}:${signer}`
-
-const ownerOf = (chainId: number, wallet: Address, signer: string) => {
-  const known = owners.get(ownerKey(chainId, wallet, signer))
-  return known != null && known.expires > Date.now() ? known.owner : undefined
+// What one read may still spend, for all its groups, and what it has read of the
+// wallet on each chain, once for all of them.
+type Work = {
+  recoveries: number
+  named: number
+  owners: Map<number, Promise<Set<string>>>
+  code: Map<number, Promise<boolean>>
 }
 
-const askOwners = async (chainId: number, wallet: Address, signers: string[], work: Work, spend: Spend) => {
-  spend()
-  const found = new Set(await filterOwners(chainId, wallet, signers))
-  for (const signer of signers) {
-    const key = ownerKey(chainId, wallet, signer)
-    work.asked.add(key)
-    keep(owners, MAX_SIGNERS, key, { owner: found.has(signer), expires: Date.now() + REMEMBER_MS })
+// One RPC request for each chain in a read, its failure included.
+const onceOn = <T>(kept: Map<number, Promise<T>>, chainId: number, spend: Spend, read: () => Promise<T>) => {
+  let found = kept.get(chainId)
+  if (found == null) {
+    found = (async () => {
+      spend()
+      return read()
+    })()
+    kept.set(chainId, found)
   }
+  return found
 }
 
-// Asks about the claimed signers not yet known, as far as this read goes.
-const learnOwners = async (chainId: number, wallet: Address, candidates: Candidate[], work: Work, spend: Spend) => {
-  const unknown = new Set<string>()
-  for (const { pairs } of candidates) {
-    for (const pair of pairs) {
-      if (pair != null && ownerOf(chainId, wallet, pair.signer) == null) unknown.add(pair.signer)
-    }
-  }
-  const signers = Array.from(unknown)
-  for (let i = 0; i < signers.length && work.ownerReads > 0; i += OWNERS_PER_READ) {
-    work.ownerReads--
-    await askOwners(chainId, wallet, signers.slice(i, i + OWNERS_PER_READ), work, spend)
-  }
-}
+// The wallet's owners, lowercased, as the chain lists them now.
+const ownersOf = (chainId: number, wallet: Address, work: Work, spend: Spend) =>
+  onceOn(work.owners, chainId, spend, async () => {
+    const { getOwners } = await readWalletFields(chainId, wallet, ['getOwners'])
+    if (getOwners == null) throw new Error('the wallet did not list its owners')
+    return new Set((getOwners as string[]).map((owner) => owner.toLowerCase()))
+  })
 
-// Whether an owner's signature stored on the request is for this hash, and whose.
-// undefined when this read cannot tell yet.
+// Whether an owner's signature stored on the request is for this hash. undefined
+// when this read cannot tell yet.
 const signedBy = async (
   chainId: number,
   wallet: Address,
   { pairs, digest }: Candidate,
   hash: Hex,
-  work: Work
-): Promise<string | null | undefined> => {
+  work: Work,
+  spend: Spend
+): Promise<boolean | undefined> => {
+  if (pairs.every((pair) => pair == null)) return false
+  const owners = await ownersOf(chainId, wallet, work, spend)
   const key = `${hash}:${digest}`
   let { matched, failed } = scans.get(key) ?? { matched: 0n, failed: 0n }
   let settled = true
   for (let i = 0; i < pairs.length; i++) {
     const pair = pairs[i]
-    if (pair == null) continue
-    const owner = ownerOf(chainId, wallet, pair.signer)
-    if (owner !== true) {
-      if (owner == null) settled = false
-      continue
-    }
+    if (pair == null || !owners.has(pair.signer)) continue
     const bit = 1n << BigInt(i)
-    if (matched & bit) return pair.signer
+    if (matched & bit) return true
     if (failed & bit) continue
     if (work.recoveries === 0) {
       settled = false
@@ -303,9 +289,9 @@ const signedBy = async (
     if (recovered === pair.signer) matched |= bit
     else failed |= bit
     keep(scans, MAX_SCANS, key, { matched, failed })
-    if (matched & bit) return pair.signer
+    if (matched & bit) return true
   }
-  return settled ? null : undefined
+  return settled ? false : undefined
 }
 
 // Requests that make the same call on the same chain, whatever their nonce.
@@ -335,12 +321,12 @@ const readGroupSchedules = async (
   { key, chainId, candidates }: Group,
   wallet: Address,
   reader: ScheduleReader,
-  work: Work
+  work: Work,
+  spend: Spend
 ): Promise<Schedules | null | 'more' | 'waiting'> => {
   const [name, version, nonce, delay] = await reader.head()
   if (nonce!.status !== 'success') {
-    const code = await serverClient(chainId).getCode({ address: wallet })
-    if (code == null || code === '0x') return null
+    if (!(await onceOn(work.code, chainId, spend, () => hasCode(chainId, wallet)))) return null
     throw nonce!.error
   }
   if (name!.status !== 'success' || version!.status !== 'success' || delay!.status !== 'success') return null
@@ -407,28 +393,27 @@ const rowThatRan = async (
   const pinnedHere = ({ pinned }: Candidate) => pinned == null || pinned === nonce
   const named = candidates.filter((c) => c.recorded === String(nonce) && pinnedHere(c))
   const within = candidates.filter((c) => pinnedHere(c) && (c.pinned != null || nonce >= floor))
-  await learnOwners(chainId, wallet, named, work, spend)
-  const signed = (candidate: Candidate, at: Hex) => signedBy(chainId, wallet, candidate, at, work)
+  const signed = (candidate: Candidate, at: Hex) => signedBy(chainId, wallet, candidate, at, work, spend)
 
   // A record is a hint: it is set aside when the signatures are not for its
   // nonce and are for the current one, so signed after that schedule.
   const recordHolds = async (candidate: Candidate, at: Hex) => {
     const here = await signed(candidate, at)
-    if (here !== null) return here === undefined ? undefined : true
+    if (here !== false) return here
     const now = await signed(candidate, hashAt(current))
-    return now === undefined ? undefined : now === null
+    return now === undefined ? undefined : !now
   }
 
-  const claims: { row: Row; signer?: string }[] = []
+  const claims: Row[] = []
   let unsettled = false
   for (const candidate of named) {
     const holds = candidate.pinned != null || (await recordHolds(candidate, hash))
     if (holds === undefined) unsettled = true
-    else if (holds) claims.push({ row: candidate.row })
+    else if (holds) claims.push(candidate.row)
     if (claims.length > 1) return null
   }
   if (unsettled) return undefined
-  if (claims.length === 1) return claims[0]!.row
+  if (claims.length === 1) return claims[0]!
 
   // Whether the request belongs to another schedule of the same call: the one
   // its record names, or a newer one it is signed for.
@@ -446,30 +431,22 @@ const rowThatRan = async (
       if (newer.nonce <= nonce) break
       if (newer.nonce < floor) continue
       const there = await signed(candidate, newer.hash)
-      if (there !== null) return there === undefined ? undefined : true
+      if (there !== false) return there
     }
     return false
   }
 
-  await learnOwners(chainId, wallet, within, work, spend)
   for (const candidate of within) {
-    const signer = await signed(candidate, hash)
-    if (signer === null) continue
-    const elsewhere = signer === undefined ? undefined : await boundElsewhere(candidate)
+    const here = await signed(candidate, hash)
+    if (here === false) continue
+    const elsewhere = here === undefined ? undefined : await boundElsewhere(candidate)
     if (elsewhere === undefined) unsettled = true
-    else if (!elsewhere) claims.push({ row: candidate.row, signer: signer! })
+    else if (!elsewhere) claims.push(candidate.row)
     // Two settle it, whatever the rest of the group holds.
     if (claims.length > 1) return null
   }
   if (unsettled) return undefined
-  const claim = claims[0]
-  if (claim == null) return null
-  // The signer may have been removed since an earlier read asked.
-  if (!work.asked.has(ownerKey(chainId, wallet, claim.signer!))) {
-    await askOwners(chainId, wallet, [claim.signer!], work, spend)
-    if (ownerOf(chainId, wallet, claim.signer!) !== true) return undefined
-  }
-  return claim.row
+  return claims[0] ?? null
 }
 
 const record = async (row: Row, execution: Execution): Promise<Row | null> => {
@@ -594,9 +571,6 @@ const wavesOf = (groups: Group[]): Group[][] => {
   return waves
 }
 
-// What is left of the work a read does on signatures.
-const workLeft = ({ recoveries, ownerReads }: Work) => recoveries + ownerReads
-
 // Records the runs of one group's schedules, those waiting longest first. When
 // the budget runs out, the ones not reached keep their place. `first`: no other
 // group came before in this read, so the run it stopped at has had all a read
@@ -618,7 +592,7 @@ const recordGroup = async (
     .sort((a, b) => (lookedAt.get(runKey(a.hash)) ?? 0) - (lookedAt.get(runKey(b.hash)) ?? 0))
   // One at a time: each write is what the next duplicate check reads.
   for (const [i, schedule] of runs.entries()) {
-    const before = workLeft(work)
+    const before = work.recoveries
     let decided = true
     try {
       // Already searched for and not recordable: nothing to read again.
@@ -643,7 +617,7 @@ const recordGroup = async (
     }
     if (!decided) complete = false
     // One that had nothing left to work with keeps its place.
-    if (decided || workLeft(work) < before) markLookedAt(runKey(schedule.hash))
+    if (decided || work.recoveries < before) markLookedAt(runKey(schedule.hash))
   }
   return complete
 }
@@ -666,9 +640,9 @@ export const recordScheduledExecutions = async (
   let handled = 0
   const work: Work = {
     recoveries: RECOVERIES_PER_READ,
-    ownerReads: OWNER_READS,
     named: NAMED_PER_READ,
-    asked: new Set()
+    owners: new Map(),
+    code: new Map()
   }
   try {
     // A wave's schedules are read together.
@@ -680,7 +654,7 @@ export const recordScheduledExecutions = async (
           onChain.map(async (group) => {
             try {
               if (!readers.has(chainId)) readers.set(chainId, scheduleReader(serverClient(chainId), wallet, spend))
-              return await readGroupSchedules(group, wallet, readers.get(chainId)!, work)
+              return await readGroupSchedules(group, wallet, readers.get(chainId)!, work, spend)
             } catch (e) {
               // One refusal of the budget reaches every group waiting on it.
               if (!(e instanceof BudgetSpent)) console.error('could not read the schedules', (e as Error).message)
@@ -701,7 +675,7 @@ export const recordScheduledExecutions = async (
         }
         for (const [i, group] of onChain.entries()) {
           const first = handled === 0
-          const before = workLeft(work)
+          const before = work.recoveries
           const read = schedules[i]
           let complete = read !== 'waiting'
           try {
@@ -715,7 +689,7 @@ export const recordScheduledExecutions = async (
             throw e
           }
           // One that had nothing left to work with goes first next time.
-          if (complete || workLeft(work) < before) markLookedAt(group.key)
+          if (complete || work.recoveries < before) markLookedAt(group.key)
           handled++
         }
       }

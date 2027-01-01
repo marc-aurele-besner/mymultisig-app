@@ -121,6 +121,8 @@ type Chain = {
   // How many eth_call and other reads were asked.
   calls: number
   approvalsDown?: boolean
+  // The wallet's nonce is not answered, the rest of the same call is.
+  nonceDown?: boolean
 }
 let chain: Chain
 
@@ -158,6 +160,7 @@ const read = (data: Hex): Hex => {
     nonce: chain.nonce,
     timelockDelay: 60n,
     getApprovedOwners: [],
+    getOwners: [OWNER, second.address],
     allowOnlyOwnerRequest: false,
     isOwner:
       functionName === 'isOwner' &&
@@ -226,7 +229,11 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
   return encodeFunctionResult({
     abi: multicall3Abi,
     functionName: 'aggregate3',
-    result: calls.map((c) => ({ success: true, returnData: read(c.callData) }))
+    result: calls.map((c) =>
+      chain.nonceDown && decodeFunctionData({ abi, data: c.callData }).functionName === 'nonce'
+        ? { success: false, returnData: '0x' as Hex }
+        : { success: true, returnData: read(c.callData) }
+    )
   })
 }
 
@@ -675,8 +682,8 @@ describe('the cost of one read', () => {
     expect(executed()).toEqual([])
   })
 
-  // Every claimed signer has to be asked about, and every nonce has a schedule.
-  it('stays within the budget with 1,000 identical requests of many signers', async () => {
+  // Every nonce has a schedule, and no two claimed signers are alike.
+  it('records in one read among 1,000 identical requests of many signers', async () => {
     const request = args('1')
     const signature = await signer.sign({ hash: `0x${'07'.repeat(32)}` })
     rows = Array.from({ length: 1_000 }, (_, i) =>
@@ -689,9 +696,18 @@ describe('the cost of one read', () => {
     chain.nonce = 100n
     chain.allScheduled = true
     ran(request)
-    for (let i = 0; i < 15 && executed().length === 0; i++) expect(await recordingCalls()).toBeLessThanOrEqual(BUDGET)
+    expect(await recordingCalls()).toBeLessThanOrEqual(BUDGET)
     expect(executed()).toEqual(['ran'])
   }, 120_000)
+
+  it('stays within the budget when many groups cannot read the nonce', async () => {
+    rows = Array.from({ length: 100 }, (_, i) =>
+      row(`other-${i}`, args(String(1_000 + i)), { signatures: [`0x${'ab'.repeat(65)}`] })
+    )
+    chain.nonceDown = true
+    expect(await recordingCalls()).toBeLessThanOrEqual(BUDGET)
+    expect(executed()).toEqual([])
+  })
 })
 
 describe('requests that ask more than one read can give', () => {
