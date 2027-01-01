@@ -180,6 +180,15 @@ const matches = (row: Row, { sql, params }: { sql: string; params: unknown[] }) 
   )
 }
 
+// Not structuredClone: under Jest it builds objects in another realm, which
+// isDeepStrictEqual tells apart from the request's own.
+const clone = (value: any): any => {
+  if (Array.isArray(value)) return value.map(clone)
+  if (value instanceof Date) return new Date(value.getTime())
+  if (value == null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, clone(v)]))
+}
+
 // Rows are returned in insertion order. Only a wallet's chain filter is applied:
 // each test stores only the other rows the query under test is meant to meet.
 const fakeDb = {
@@ -204,7 +213,7 @@ const fakeDb = {
           .map((row) => {
           const other = joined ? tables[getTableName(joined)]?.[0] : undefined
           const rowOf = (t: any) => (getTableName(t) === getTableName(table) ? row : other)
-          if (columns == null) return structuredClone(row)
+          if (columns == null) return clone(row)
           return Object.fromEntries(
             Object.entries(columns).map(([key, value]) => {
               if (value.table) return [key, rowOf(value.table)?.[keyOf(value)] ?? null]
@@ -1071,7 +1080,7 @@ describe('the stored call of a new request', () => {
     tables.multisig_requests = []
   })
 
-  it.each(accepted)('accepts %s', async (_, request, extra) => {
+  it.each(accepted)('accepts %s', async (_, request, extra = undefined) => {
     const res = await propose({ ...request }, extra)
     expect(res.statusCode).toBe(200)
     expect(tables.multisig_requests).toHaveLength(1)
@@ -1138,7 +1147,7 @@ describe('the stored call of an existing request', () => {
     // JSON cannot send undefined: a field is blanked with null.
     const request = Object.fromEntries(Object.entries(change).map(([k, v]) => [k, v === undefined ? null : v]))
     if (field === 'request.txnNonce' && request.txnNonce === null) return
-    const before = structuredClone(stored())
+    const before = clone(stored())
     const res = await patch(alice.address, { request })
     expect(res.statusCode).toBe(400)
     expect(res.body.message.startsWith(`${field} `)).toBe(true)
@@ -1225,7 +1234,7 @@ describe('the signed fields of a request with signatures', () => {
     signatures: '0xb10b',
     chainId: sepolia.id
   }
-  const resent = (change: Row = {}) => ({ ...structuredClone(stored().request), ...change })
+  const resent = (change: Row = {}) => ({ ...clone(stored().request), ...change })
   const appended = (change: Row = {}) => ({
     request: resent({ signatures: '0xb10bb10b', ...change }),
     signatures: [...stored().signatures, '0x5678'],
@@ -1233,7 +1242,7 @@ describe('the signed fields of a request with signatures', () => {
   })
 
   beforeEach(() => {
-    stored().request = structuredClone(signed)
+    stored().request = clone(signed)
   })
 
   const changes: [string, unknown][] = [
@@ -1256,7 +1265,7 @@ describe('the signed fields of a request with signatures', () => {
   ]
 
   it.each(changes)('keeps request.%s (%p)', async (field, value) => {
-    const before = structuredClone(stored())
+    const before = clone(stored())
     for (const body of [{ request: { [field]: value } }, appended({ [field]: value })]) {
       const res = await patch(alice.address, body)
       expect(res.statusCode).toBe(409)
@@ -1270,7 +1279,7 @@ describe('the signed fields of a request with signatures', () => {
     ['the array alone', { request: { ...signed, signatures: '' } }],
     ['the combined blob alone', { signatures: [], ownerSigners: [] }]
   ])('counts signatures stored as %s', async (_, row) => {
-    Object.assign(stored(), structuredClone(row))
+    Object.assign(stored(), clone(row))
     expect((await patch(alice.address, { request: { value: '2' } })).statusCode).toBe(409)
   })
 
@@ -1389,7 +1398,7 @@ describe('a write that lands while a request is being patched', () => {
       request: { ...stored().request, signatures: '0xb10b9999' }
     })
   }
-  const resent = (change: Row = {}) => ({ ...structuredClone(stored().request), ...change })
+  const resent = (change: Row = {}) => ({ ...clone(stored().request), ...change })
   const appended = () => ({
     request: resent({ signatures: '0xb10b5678' }),
     signatures: [...stored().signatures, '0x5678'],

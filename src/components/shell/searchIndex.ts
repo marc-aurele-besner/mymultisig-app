@@ -154,7 +154,7 @@ export const SEARCH_INDEX: SearchEntry[] = [
     href: '/settings/telegram',
     group: 'Settings',
     icon: SendIcon,
-    hint: 'Register a bot and bind a chat',
+    hint: 'Slash commands and chat bindings',
     keywords: ['integration', 'notifications', 'botfather', 'token', 'chat', 'group', 'bind', 'bot']
   },
   {

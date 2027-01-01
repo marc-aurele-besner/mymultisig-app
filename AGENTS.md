@@ -39,6 +39,8 @@ yarn packages:build   # build sdk -> mcp -> cli
 yarn packages:test    # vitest in sdk, mcp, cli
 yarn test:factory     # vitest for the in-app factory deployment
 yarn test:vault       # vitest for the landing page: vault choreography, threshold demo
+npx jest              # the other *.test.ts files under src/
+bun test src/hooks/   # *.test.tsx run with Bun (also src/components/cards/, src/components/multiSigDetails/)
 yarn artifacts:factory <tag|commit>  # rebuild the factory bytecode from mymultisig-contract (Node 22+)
 ```
 
@@ -56,7 +58,7 @@ Run what applies before opening a PR; CI (`.github/workflows/next-build.yml`) ru
 6. `npx eslint <changed files>` — lint-staged runs `eslint --fix` on staged `src/**` files at commit time.
 7. `yarn workspace mymultisig-sdk typecheck` (or `mymultisig-mcp`, `mymultisig-cli`) — type check of one package.
 
-Known gaps: `yarn prettier` already reports unformatted files on `main`, and `npx jest` is not wired into CI (the only Jest-style test is `src/utils/formatNativeAmount.test.ts`). Do not reformat untouched files. Compare against `origin/main` before blaming your change for a failure there.
+Known gaps: `yarn prettier` already reports unformatted files on `main`, and neither `npx jest` nor the `bun test` files are wired into CI. Run `bun test` one directory at a time: its files share mocks. Do not reformat untouched files. Compare against `origin/main` before blaming your change for a failure there.
 
 ## Conventions
 
