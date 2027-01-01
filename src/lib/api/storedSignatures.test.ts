@@ -110,13 +110,25 @@ type Chain = {
   // Every hash reads as scheduled.
   allScheduled?: boolean
   ran?: Hex
+  // Further runs by hash (the transaction hash too), with the nonce each used.
+  runs?: Map<Hex, bigint>
+  // Scheduled and run, but its logs are not served.
+  unlogged?: Set<Hex>
+  // eth_getLogs only answers for a single block, and the chain is this long.
+  blocks?: bigint
   // How many eth_call and other reads were asked.
   calls: number
   approvalsDown?: boolean
 }
 let chain: Chain
 
-const log = (eventName: string, args: Record<string, unknown>, values: Record<string, unknown>, logIndex: number) => {
+const log = (
+  eventName: string,
+  args: Record<string, unknown>,
+  values: Record<string, unknown>,
+  logIndex: number,
+  transactionHash: Hex = TX
+) => {
   const event = abi.find((item) => item.type === 'event' && item.name === eventName) as AbiEvent
   const inData = event.inputs.filter((input) => !input.indexed)
   return {
@@ -128,7 +140,7 @@ const log = (eventName: string, args: Record<string, unknown>, values: Record<st
     ),
     blockHash: `0x${'01'.repeat(32)}`,
     blockNumber: '0x1',
-    transactionHash: TX,
+    transactionHash,
     transactionIndex: '0x0',
     logIndex: `0x${logIndex}`,
     removed: false
@@ -157,15 +169,24 @@ const read = (data: Hex): Hex => {
 const request = async ({ method, params }: { method: string; params?: any }) => {
   chain.calls++
   if (method === 'eth_getCode') return String(params[0]).toLowerCase() === OWNER.toLowerCase() ? '0x' : '0x6000'
-  if (method === 'eth_blockNumber') return '0x3e8'
+  if (method === 'eth_blockNumber') return `0x${(chain.blocks ?? 1_000n).toString(16)}`
   if (method === 'eth_getBlockByNumber') return { number: params[0], timestamp: '0x77359400', transactions: [] }
-  if (method === 'eth_getLogs')
-    return chain.ran != null && params[0].topics.flat().includes(chain.ran)
-      ? [log('ScheduledTransactionExecuted', { txHash: chain.ran, submitter: OWNER }, {}, 1)]
-      : []
-  if (method === 'eth_getTransactionReceipt')
+  if (method === 'eth_getLogs') {
+    const { fromBlock, toBlock, topics } = params[0]
+    if (chain.blocks != null && fromBlock !== toBlock) throw new Error('block range too large')
+    const wanted = topics.flat() as Hex[]
+    return [chain.ran, ...Array.from(chain.runs?.keys() ?? [])]
+      .filter((hash): hash is Hex => hash != null && wanted.includes(hash) && !chain.unlogged?.has(hash))
+      .map((hash) =>
+        log('ScheduledTransactionExecuted', { txHash: hash, submitter: OWNER }, {}, 1, hash === chain.ran ? TX : hash)
+      )
+  }
+  if (method === 'eth_getTransactionReceipt') {
+    const transactionHash = params[0] as Hex
+    const hash = transactionHash === TX ? chain.ran! : transactionHash
+    const txnNonce = chain.runs?.get(hash) ?? 3n
     return {
-      transactionHash: TX,
+      transactionHash,
       blockHash: `0x${'01'.repeat(32)}`,
       blockNumber: '0x1',
       transactionIndex: '0x0',
@@ -182,12 +203,14 @@ const request = async ({ method, params }: { method: string; params?: any }) => 
         log(
           'TransactionExecuted',
           { sender: OWNER, to: OWNER, value: 1n },
-          { data: '0x', txnGas: 35000n, txnNonce: 3n, reason: '0x' },
-          0
+          { data: '0x', txnGas: 35000n, txnNonce, reason: '0x' },
+          0,
+          transactionHash
         ),
-        log('ScheduledTransactionExecuted', { txHash: chain.ran, submitter: OWNER }, {}, 1)
+        log('ScheduledTransactionExecuted', { txHash: hash, submitter: OWNER }, {}, 1, transactionHash)
       ]
     }
+  }
   if (method !== 'eth_call') throw new Error(`unexpected ${method}`)
   const data = params[0].data as Hex
   let calls: readonly { callData: Hex }[]
@@ -397,6 +420,26 @@ describe('signatures sent with a change', () => {
   })
 })
 
+describe('a signature added to a row stored with something else than an array', () => {
+  const stored: [string, unknown][] = [
+    ['an object with a length', { length: 1 }],
+    ['a number', 1]
+  ]
+  for (const [what, signatures] of stored) {
+    it(`is checked against the chain of the request: ${what}`, async () => {
+      rows = [row('a', args('1'), { signatures, ownerSigners: [] })]
+      // Signed, but not for this request.
+      const other = await signer.sign({ hash: hashAt(args('2'), chain.nonce) })
+      expect((await patch('a', { signatures: [other], ownerSigners: [OWNER] })).status).toBe(400)
+      expect(rows[0]!.signatures).toEqual(signatures)
+
+      const own = await signer.sign({ hash: hashAt(args('1'), chain.nonce) })
+      expect((await patch('a', { signatures: [own], ownerSigners: [OWNER] })).status).toBe(200)
+      expect(rows[0]!.signatures).toEqual([own])
+    })
+  }
+})
+
 // --- what was already stored -------------------------------------------------
 
 describe('a request stored with malformed signatures', () => {
@@ -507,5 +550,91 @@ describe('the cost of one read', () => {
     chain.approvalsDown = true
     expect((await list()).status).toBe(200)
     expect(executed()).toEqual([])
+  })
+})
+
+describe('requests that ask more than one read can give', () => {
+  const record = async (askedFor?: string, budget?: number) => {
+    const { recordScheduledExecutions } = await import('./recordScheduled')
+    await recordScheduledExecutions(WALLET, structuredClone(rows) as never, askedFor, budget)
+  }
+  // Later than any answer is reused.
+  let now = Date.now()
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockImplementation(() => now)
+  })
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  for (const count of [150, 180, 199]) {
+    it(`reads the hashes of ${count} identical requests once`, async () => {
+      const copies = Array.from({ length: count }, (_, i) => row(`copy-${i}`, args('2')))
+      rows = [...copies, await signed('ran', args('1'))]
+      chain.nonce = 100n
+      ran(args('1'))
+      await record()
+      expect(executed()).toEqual(['ran'])
+    })
+  }
+
+  // Ten groups read together cost more than this; each alone does not.
+  const SMALL = 8
+
+  it('reads them apart when they cost too much together', async () => {
+    rows = [...others(9), await signed('ran', args('1'))]
+    chain.nonce = 100n
+    chain.allScheduled = true
+    ran(args('1'))
+    for (let i = 0; i < 10 && executed().length === 0; i++) await record(undefined, SMALL)
+    expect(executed()).toEqual(['ran'])
+  }, 60_000)
+
+  it('reaches the request asked for that shared a refused read', async () => {
+    rows = [...others(9), await signed('ran', args('1'))]
+    chain.nonce = 100n
+    chain.allScheduled = true
+    ran(args('1'))
+    await record('ran', SMALL)
+    await record('ran', SMALL)
+    expect(executed()).toEqual(['ran'])
+  }, 60_000)
+
+  // One call, run twice, and each lookup takes more than half a read.
+  const twoRuns = async () => {
+    const pinned = async (id: string, nonce: bigint) => {
+      const request = args('7', { txnNonce: String(nonce) })
+      chain.runs!.set(hashAt(request, nonce), nonce)
+      chain.schedules.set(hashAt(request, nonce), EXECUTED)
+      return row(id, request, { signatures: [await signer.sign({ hash: hashAt(request, nonce) })] })
+    }
+    chain.blocks = 1n << 30n
+    chain.runs = new Map()
+    return [await pinned('first', 1n), await pinned('second', 2n)]
+  }
+
+  it('reaches the other requests, and the second run, when a group never fits in one read', async () => {
+    const later = await signed('later', args('1'))
+    // Looked at once before it ran, so the group of two goes ahead of it.
+    rows = [later]
+    await record()
+    rows = [...(await twoRuns()), later]
+    ran(args('1'))
+    chain.unlogged = new Set([hashAt(rows[0]!.request, 1n), hashAt(rows[1]!.request, 2n)])
+    for (let i = 0; i < 4; i++) {
+      now += 61_000
+      await record()
+    }
+    expect(executed()).toEqual(['later'])
+  })
+
+  it('reaches the second run of a group when the first is searched for again every time', async () => {
+    rows = await twoRuns()
+    chain.unlogged = new Set([hashAt(rows[0]!.request, 1n)])
+    for (let i = 0; i < 4; i++) {
+      now += 61_000
+      await record()
+    }
+    expect(executed()).toEqual(['second'])
   })
 })

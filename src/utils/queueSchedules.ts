@@ -61,6 +61,15 @@ const batched = <K, V>(run: (keys: K[]) => Promise<V[]>) => {
   }
 }
 
+// Keeps the answer for each hash: one that was asked for is not read again.
+const remember = <T>(kept: Map<`0x${string}`, Promise<T>>, hashes: `0x${string}`[], read: Promise<T[]>) =>
+  hashes.forEach((hash, i) => {
+    const answer = read.then((values) => values[i]!)
+    // Only those that are asked for have to hear that it failed.
+    answer.catch(() => {})
+    kept.set(hash, answer)
+  })
+
 // The chain reads of one wallet's schedules. `spend` is called before each RPC
 // request and may refuse it by throwing. What was read stays with the reader, so
 // rows and later calls that share a hash do not read it again.
@@ -86,13 +95,19 @@ export const scheduleReader = (client: PublicClient, wallet: `0x${string}`, spen
 
   // Hashes that read as scheduled: the ones whose approvals may be asked for.
   const scheduled = new Set<`0x${string}`>()
-  const readyAt = batched(async (hashes: `0x${string}`[]) => {
+  const readScheduled = batched(async (hashes: `0x${string}`[]) => {
     const values = await multicall<bigint>('scheduledReadyAt', hashes)
     hashes.forEach((hash, i) => {
       if (values[i]! > 0n) scheduled.add(hash)
     })
     return values
   })
+  const readyAts = new Map<`0x${string}`, Promise<bigint>>()
+  const readyAt = (hashes: `0x${string}`[]) => {
+    const unread = Array.from(new Set(hashes.filter((hash) => !readyAts.has(hash))))
+    if (unread.length > 0) remember(readyAts, unread, readScheduled(unread))
+    return Promise.all(hashes.map((hash) => readyAts.get(hash)!))
+  }
 
   const readApprovals = batched(async (hashes: `0x${string}`[]): Promise<(readonly string[])[]> => {
     if (client.chain?.contracts?.multicall3 != null) return multicall('getApprovedOwners', hashes)
@@ -113,13 +128,7 @@ export const scheduleReader = (client: PublicClient, wallet: `0x${string}`, spen
     if (!approvals.has(hash)) {
       // With it, every schedule seen so far that was not asked about.
       const wanted = [hash, ...Array.from(scheduled).filter((other) => other !== hash && !approvals.has(other))]
-      const read = readApprovals(wanted)
-      wanted.forEach((each, i) => {
-        const answer = read.then((values) => values[i]!)
-        // Only those that are asked for have to hear that it failed.
-        answer.catch(() => {})
-        approvals.set(each, answer)
-      })
+      remember(approvals, wanted, readApprovals(wanted))
     }
     return approvals.get(hash)!
   }

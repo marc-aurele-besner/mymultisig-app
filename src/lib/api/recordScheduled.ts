@@ -65,8 +65,8 @@ class BudgetSpent extends Error {}
 // Called before each RPC request of one read.
 type Spend = () => void
 
-const budget = () => {
-  let left = RPC_BUDGET
+const budget = (requests: number) => {
+  let left = requests
   const state = {
     refused: false,
     spend: () => {
@@ -152,10 +152,13 @@ const cache = new Map<string, { expires: number; execution: Execution | null }>(
 // longest go first, so that every one is reached over successive reads.
 const lookedAt = new Map<string, number>()
 let looks = 0
+// Groups that are read on their own, having not fitted in a read with others.
+const apart = new Set<string>()
 
 export const clearExecutionCache = () => {
   cache.clear()
   lookedAt.clear()
+  apart.clear()
 }
 
 const cacheKey = (chainId: number, wallet: Address, hash: Hex) => `${chainId}:${wallet}:${hash}`
@@ -325,13 +328,38 @@ const markLookedAt = (key: string) => {
   lookedAt.set(key, ++looks)
 }
 
-// Records the runs of one group's schedules.
+const readApart = (key: string) => {
+  if (apart.size >= MAX_REMEMBERED) apart.clear()
+  apart.add(key)
+}
+
+// The groups read together, in order. One that did not fit with others before is
+// read alone.
+const wavesOf = (groups: Group[]): Group[][] => {
+  const waves: Group[][] = []
+  let open: Group[] = []
+  for (const group of groups) {
+    if (apart.has(group.key)) {
+      waves.push([group])
+      continue
+    }
+    if (open.length === 0 || open.length === GROUPS_PER_WAVE) waves.push((open = []))
+    open.push(group)
+  }
+  return waves
+}
+
+// Records the runs of one group's schedules, those waiting longest first. When
+// the budget runs out, the ones not reached keep their place. `first`: no other
+// group came before in this read, so the run it stopped at has had all a read
+// can give and goes behind the others.
 const recordGroup = async (
   wallet: Address,
   { chainId, rows }: Group,
   schedules: Record<string, FoundSchedule>,
   recorded: Map<string, Row>,
-  spend: Spend
+  spend: Spend,
+  first: boolean
 ) => {
   const byHash = new Map<Hex, { schedule: FoundSchedule; rows: Row[] }>()
   for (const row of rows) {
@@ -341,22 +369,31 @@ const recordGroup = async (
     entry.rows.push(row)
     byHash.set(schedule.hash, entry)
   }
+  const runKey = (hash: Hex) => `run:${cacheKey(chainId, wallet, hash)}`
+  const runs = Array.from(byHash.values()).sort(
+    (a, b) => (lookedAt.get(runKey(a.schedule.hash)) ?? 0) - (lookedAt.get(runKey(b.schedule.hash)) ?? 0)
+  )
   // One at a time: each write is what the next duplicate check reads.
-  for (const { schedule, rows: claimants } of Array.from(byHash.values())) {
+  for (const [i, { schedule, rows: claimants }] of runs.entries()) {
     try {
       // Already searched for and not recordable: nothing to read again.
       const known = cachedExecution(chainId, wallet, schedule.hash)
-      if (known != null && known.execution?.success !== true) continue
-      const row = await rowThatRan(chainId, wallet, claimants, schedule, spend)
-      if (row == null) continue
-      const execution = await findExecution(chainId, wallet, schedule, spend)
-      if (execution?.success !== true) continue
-      const updated = await record(row, execution)
-      if (updated != null) recorded.set(updated.id, updated)
+      if (known == null || known.execution?.success === true) {
+        const row = await rowThatRan(chainId, wallet, claimants, schedule, spend)
+        const execution = row == null ? null : await findExecution(chainId, wallet, schedule, spend)
+        if (row != null && execution?.success === true) {
+          const updated = await record(row, execution)
+          if (updated != null) recorded.set(updated.id, updated)
+        }
+      }
     } catch (e) {
-      if (e instanceof BudgetSpent) throw e
+      if (e instanceof BudgetSpent) {
+        if (first && i === 0) markLookedAt(runKey(schedule.hash))
+        throw e
+      }
       console.error('could not record a scheduled execution', (e as Error).message)
     }
+    markLookedAt(runKey(schedule.hash))
   }
 }
 
@@ -366,18 +403,19 @@ const recordGroup = async (
 export const recordScheduledExecutions = async (
   multiSigAddress: string,
   rows: Row[],
-  askedFor?: string
+  askedFor?: string,
+  rpcBudget = RPC_BUDGET
 ): Promise<Row[]> => {
   const wallet = multiSigAddress.toLowerCase() as Address
   const recorded = new Map<string, Row>()
-  const budgetState = budget()
+  const budgetState = budget(rpcBudget)
   const { spend } = budgetState
   const readers = new Map<number, ScheduleReader>()
+  // Groups dealt with in this read.
+  let handled = 0
   try {
-    const groups = groupsToCheck(wallet, rows, askedFor)
     // A wave's schedules are read together.
-    for (let start = 0; start < groups.length; start += GROUPS_PER_WAVE) {
-      const wave = groups.slice(start, start + GROUPS_PER_WAVE)
+    for (const wave of wavesOf(groupsToCheck(wallet, rows, askedFor))) {
       for (const chainId of Array.from(new Set(wave.map((group) => group.chainId)))) {
         const onChain = wave.filter((group) => group.chainId === chainId)
         // Rows of a group that was not read in full are not compared.
@@ -403,7 +441,8 @@ export const recordScheduledExecutions = async (
               onRowError: (id, error, fromChain) => {
                 if (fromChain) unread.add(id)
                 // One refusal of the budget reaches every row waiting on it.
-                if (!(error instanceof BudgetSpent)) console.error('could not read a schedule', (error as Error).message)
+                if (!(error instanceof BudgetSpent))
+                  console.error('could not read a schedule', (error as Error).message)
               }
             }
           )
@@ -411,12 +450,31 @@ export const recordScheduledExecutions = async (
           console.error('could not record the scheduled executions', (e as Error).message)
           onChain.forEach((group) => group.rows.forEach((row) => unread.add(row.id)))
         }
-        // Out of budget: what is left stays open, and goes first next time.
-        if (budgetState.refused) return rows.map((row) => recorded.get(row.id) ?? row)
+        // Out of budget: what is left stays open for a later read. Groups that
+        // had the whole read and did not fit are read apart from then on, and
+        // one that does not fit alone goes behind the others. Otherwise they
+        // keep their place, and go first.
+        if (budgetState.refused) {
+          if (handled === 0) {
+            if (onChain.length > 1) onChain.forEach((group) => readApart(group.key))
+            else markLookedAt(onChain[0]!.key)
+          }
+          return rows.map((row) => recorded.get(row.id) ?? row)
+        }
         for (const group of onChain) {
-          if (!group.rows.some((row) => unread.has(row.id)))
-            await recordGroup(wallet, group, schedules, recorded, spend)
+          const first = handled === 0
+          try {
+            if (!group.rows.some((row) => unread.has(row.id)))
+              await recordGroup(wallet, group, schedules, recorded, spend, first)
+          } catch (e) {
+            if (e instanceof BudgetSpent) {
+              readApart(group.key)
+              if (first) markLookedAt(group.key)
+            }
+            throw e
+          }
           markLookedAt(group.key)
+          handled++
         }
       }
     }
