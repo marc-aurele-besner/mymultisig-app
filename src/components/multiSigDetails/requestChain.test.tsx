@@ -272,6 +272,22 @@ describe('the steps of a batch on another network', () => {
   it.each([
     ['empty', []],
     ['absent', undefined]
+  ])('are said to be unreadable for a batch call that is not canonical, stored list %s', async (_, batchSteps) => {
+    const text = await textFor({ data: `${encode(steps)}00`, batchSteps })
+    expect(text).toContain('cannot be read as a batch')
+    expect(text).not.toContain(DIFFERS)
+    expect(text).not.toContain('Batch steps')
+  })
+
+  it('say nothing about a call that is no batch', async () => {
+    const text = await textFor({ data: '0xdeadbeef' })
+    expect(text).not.toContain('cannot be read as a batch')
+    expect(text).not.toContain(DIFFERS)
+  })
+
+  it.each([
+    ['empty', []],
+    ['absent', undefined]
   ])('are said to be none when the signed batch is empty and the stored list is %s', async (_, batchSteps) => {
     const text = await textFor({ data: encode([]), batchSteps })
     expect(text).toContain(EMPTY)

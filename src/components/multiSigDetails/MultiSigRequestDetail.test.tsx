@@ -849,6 +849,25 @@ describe('the batch steps', () => {
     })
   }
 
+  for (const [what, batchSteps] of [
+    ['is empty', []],
+    ['is absent', undefined]
+  ] as const) {
+    it(`are said to be unreadable when the batch call is not canonical and the stored list ${what}`, async () => {
+      const text = await textOf({ data: `${data}00`, batchSteps: batchSteps && [] })
+      expect(text).toContain('cannot be read as a batch')
+      expect(text).toContain(`${data}00`)
+      expect(text).not.toContain(DIFFERS)
+      expect(text).not.toContain('Batch steps')
+    })
+  }
+
+  it('say nothing about a call that is no batch', async () => {
+    const text = await textOf({ data: '0xdeadbeef', batchSteps: undefined })
+    expect(text).not.toContain('cannot be read as a batch')
+    expect(text).not.toContain(DIFFERS)
+  })
+
   for (const [what, args] of [
     ['is another call', { data: '0xdeadbeef' as const }],
     ['has trailing bytes', { data: `${data}00` as const }],

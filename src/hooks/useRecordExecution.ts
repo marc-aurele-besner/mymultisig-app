@@ -10,7 +10,7 @@ import { useNotificationWarning } from './notifications'
 import useMultiSigs from '../states/multiSigs'
 import { patchMultiSigRequest } from '../utils'
 import { applyAdminActionToMultiSig } from '../utils/adminActions'
-import { signedBatchCalls, signedBatchMode } from '../utils/batchSessionKeyGrant'
+import { signedBatchCalls, signedBatchMode, unreadableBatch } from '../utils/batchSessionKeyGrant'
 import persistMultiSigWalletPatch from '../utils/persistWallet'
 
 // Every outcome event any wallet generation can emit: the Extended ABI is a
@@ -104,9 +104,12 @@ const useRecordExecution = (
     // MultiRequestExecuted then comes from a batch one of those steps ran.
     const atomicCalls = signedBatchMode(existingRequest) === 'atomic' ? signedBatchCalls(existingRequest) : null
     // A best-effort batch logs its results after its steps, so the last of these
-    // is its own. Its handler then owns the one status write.
+    // is its own. Its handler then owns the one status write. A batch call that
+    // cannot be read records success only: whose results were logged is unknown.
     const batchEvent =
-      atomicCalls == null ? events.filter((event) => event.eventName === 'MultiRequestExecuted').pop() : undefined
+      atomicCalls == null && !unreadableBatch(existingRequest)
+        ? events.filter((event) => event.eventName === 'MultiRequestExecuted').pop()
+        : undefined
     events.forEach((event) => {
       const { eventName, args: eventArgs } = event
       switch (eventName) {

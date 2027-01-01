@@ -1,4 +1,4 @@
-import { decodeFunctionData, encodeFunctionData, type Abi } from 'viem'
+import { decodeFunctionData, encodeFunctionData, toFunctionSelector, type Abi, type AbiFunction } from 'viem'
 import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import type { MultiSigTransactionRequest } from '../models/MultiSigs'
@@ -16,12 +16,23 @@ export type BatchSessionKeyGrant = {
 // Rows stored before the API checked the call can lack any of these fields.
 const same = (a: unknown, b: string) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase()
 
+const BATCH_SELECTORS: string[] = (MyMultiSigExtended as Abi)
+  .filter(
+    (item): item is AbiFunction =>
+      item.type === 'function' && (item.name === 'multiRequest' || item.name === 'multiRequestStrict')
+  )
+  .map((item) => toFunctionSelector(item))
+
+type SignedCall = { to: string; data: string; operation?: string }
+
+const callsItself = (wallet: string, call: SignedCall) =>
+  same(call.to, wallet) && (call.operation == null || call.operation === '' || call.operation === '0')
+
 // The batch a request signs, or null unless its calldata is exactly one
 // canonically encoded multiRequest / multiRequestStrict the wallet CALLs on
 // itself.
-const signedBatch = (wallet: string, call: { to: string; data: string; operation?: string }) => {
-  if (!same(call.to, wallet)) return null
-  if (call.operation != null && call.operation !== '' && call.operation !== '0') return null
+const signedBatch = (wallet: string, call: SignedCall) => {
+  if (!callsItself(wallet, call)) return null
   try {
     const data = call.data.toLowerCase() as `0x${string}`
     const abi = MyMultiSigExtended as Abi
@@ -63,6 +74,19 @@ type BatchRequest = Pick<MultiSigTransactionRequest, 'multiSigAddress' | 'reques
 export const signedBatchCalls = ({ multiSigAddress, request }: BatchRequest) =>
   signedBatch(multiSigAddress, request)?.calls ?? null
 
+// Whether the wallet calls multiRequest or multiRequestStrict on itself with
+// calldata that is no readable batch. The wallet may still run it, so nothing is
+// known of its steps or of how each one went.
+export const unreadableBatch = ({ multiSigAddress, request }: BatchRequest): boolean => {
+  const data: unknown = request.data
+  return (
+    typeof data === 'string' &&
+    BATCH_SELECTORS.includes(data.slice(0, 10).toLowerCase()) &&
+    callsItself(multiSigAddress, request) &&
+    signedBatch(multiSigAddress, request) == null
+  )
+}
+
 // Compared by value: an amount is stored as typed ('01' signs as 1), and older
 // rows may hold a number.
 const sameAmount = (a: unknown, b: string) =>
@@ -92,15 +116,15 @@ export const batchStepsDiffer = (row: BatchRequest): boolean => {
 }
 
 // What to say about a batch beside its steps: that the stored list says
-// something else, or that the signed batch is empty. null when neither.
+// something else, that the signed batch is empty, or that it cannot be read.
+// null when none of these.
 export const batchStepsNotice = (row: BatchRequest): string | null => {
   const calls = signedBatchCalls(row)
   const empty = calls != null && calls.length === 0 ? 'The signed batch contains no steps.' : null
-  if (!batchStepsDiffer(row)) return empty
+  const unreadable = 'cannot be read as a batch, so no steps are listed. Check the raw calldata.'
+  if (!batchStepsDiffer(row)) return unreadableBatch(row) ? `The signed calldata ${unreadable}` : empty
   const detail =
-    calls == null
-      ? 'That calldata cannot be read as a batch, so no steps are listed. Check the raw calldata.'
-      : (empty ?? 'The steps shown here are read from the signed calldata.')
+    calls == null ? `That calldata ${unreadable}` : (empty ?? 'The steps shown here are read from the signed calldata.')
   return `The step list stored with this request does not match its signed calldata. ${detail}`
 }
 

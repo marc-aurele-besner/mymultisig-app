@@ -112,6 +112,20 @@ describe('a batch that emitted TransactionExecuted', () => {
     expect(patches[0].request.batchResults).toEqual(asResults(true, true))
   })
 
+  // The wallet still runs it, so the batch of one of its steps is all that is logged
+  // for certain: neither its steps nor their results are known.
+  it.each(['multiRequestStrict', 'multiRequest'] as const)(
+    'records success only for a %s call that is not canonically encoded',
+    async (functionName) => {
+      const request = batch(functionName)
+      request.request.data = `${request.request.data}00`
+      const patches = await recorded(request, withBatches([true, false, true]))
+      expect(patches).toHaveLength(1)
+      expect(patches[0].isSuccessful).toBe(true)
+      expect(patches[0].request.batchResults).toBeUndefined()
+    }
+  )
+
   it('signed as best-effort records its own results once, not those of a batch run by one of its steps', async () => {
     const patches = await recorded(batch('multiRequest'), withBatches([false, true, true], [true, true]))
     expect(patches).toHaveLength(1)

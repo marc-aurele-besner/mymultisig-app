@@ -3,7 +3,7 @@ import MyMultiSigExtended from 'mymultisig-contract/abi/MyMultiSigExtended.json'
 
 import { SESSION_KEY_MODULE_ADDRESS } from '../constants/abi/sessionKeyModule'
 import { decodeSessionKeyGrant, encodeGrantSessionKey, grantBreadth, grantRejections } from './sessionKeys'
-import { batchStepsDiffer, decodeBatchSessionKeyGrants } from './batchSessionKeyGrant'
+import { batchStepsDiffer, batchStepsNotice, decodeBatchSessionKeyGrants } from './batchSessionKeyGrant'
 import { encodeUserOpCallData } from './userOp'
 import { decodeUserOpSessionKeyGrant } from './userOpSessionKeyGrant'
 
@@ -118,6 +118,26 @@ describe('decodeBatchSessionKeyGrants', () => {
       expect(differ({ batchSteps })).toBe(true)
     }
     expect(differ({ to: undefined, batchSteps: steps })).toBe(true)
+  })
+
+  it('says that a batch call it cannot read is not readable, whatever is stored', () => {
+    const notice = (changes: object) =>
+      batchStepsNotice({ multiSigAddress: WALLET, request: { ...request, ...changes } as never })
+
+    const unreadable = [`${request.data}00`, `${encode('multiRequestStrict')}00`, encode('multiRequest', [1n])]
+    for (const bad of [...unreadable, request.data.slice(0, 10)]) {
+      for (const batchSteps of [undefined, [], steps]) {
+        expect(notice({ data: bad, batchSteps })).toContain('cannot be read as a batch')
+      }
+    }
+    // Not a batch call of the wallet at all.
+    for (const changes of [{ data: '0x' }, { data: '0xdeadbeef' }, { data: undefined }, { to: OTHER }]) {
+      for (const batchSteps of [undefined, []]) {
+        expect(notice({ data: `${request.data}00`, ...changes, batchSteps })).toBeNull()
+      }
+    }
+    expect(notice({ data: `${request.data}00`, operation: '1' })).toBeNull()
+    expect(notice({})).toBeNull()
   })
 
   it('claims nothing unless the wallet CALLs a well-formed batch on itself', () => {

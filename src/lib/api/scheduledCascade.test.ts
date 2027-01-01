@@ -833,12 +833,17 @@ describe('a schedule executed outside the request page', () => {
     expect(content.find((r) => r.id === 'ran')!.request.batchResults).toEqual(results(true, false))
   })
 
-  const signedBatch = async (functionName: 'multiRequest' | 'multiRequestStrict', strictBatch?: boolean) => {
-    const data = encodeFunctionData({
+  const signedBatch = async (
+    functionName: 'multiRequest' | 'multiRequestStrict',
+    strictBatch?: boolean,
+    trailing = ''
+  ) => {
+    const encoded = encodeFunctionData({
       abi,
       functionName,
       args: [steps.map((s) => s.to), steps.map((s) => BigInt(s.value)), ['0x', '0x'], [35000n, 35000n]]
     })
+    const data: Hex = `${encoded}${trailing}`
     rows[0] = await signedAt('ran', args(WALLET, { value: '0', data, batchSteps: steps, strictBatch }), 3n)
   }
 
@@ -873,6 +878,18 @@ describe('a schedule executed outside the request page', () => {
     await read()
     expect(rows[0]!.request.batchResults).toEqual(results(true, true))
   })
+
+  it.each(['multiRequestStrict', 'multiRequest'] as const)(
+    'records success only for a %s call that is not canonically encoded',
+    async (functionName) => {
+      await signedBatch(functionName, undefined, '00')
+      run()
+      chain.batch = [true, false, true]
+      await read()
+      expect(rows[0]!.isSuccessful).toBe(true)
+      expect(rows[0]!.request.batchResults).toBeUndefined()
+    }
+  )
 
   it('does not take the stored flag for the steps of a best-effort batch', async () => {
     await signedBatch('multiRequest', true)
