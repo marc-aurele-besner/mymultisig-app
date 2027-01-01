@@ -839,18 +839,69 @@ describe('a signature check with more to do than one read allows', () => {
     expect(await check({ recoveries: 1 })).toEqual({ ran: 'holds' })
   })
 
-  it('looks for a bounded number of calls in the timelock, and reaches them all', async () => {
-    rows = [
-      await signed('a', args('1')),
-      await signed('b', args('2')),
-      await signed('ran', args('3')),
-      // Pinned to a used nonce: costs no hashing, so it is not held back.
-      row('spent', args('4', { txnNonce: '1' }))
-    ]
-    ran(args('3'))
-    expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'unknown', ran: 'unknown', spent: 'spent' })
-    expect(await check({ lookups: 1 })).toMatchObject({ a: 'stale', b: 'stale', ran: 'unknown' })
-    expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'stale', ran: 'holds', spent: 'spent' })
+  describe('in the timelock', () => {
+    let now = Date.now()
+    beforeEach(() => {
+      jest.spyOn(Date, 'now').mockImplementation(() => now)
+    })
+    afterEach(() => {
+      jest.restoreAllMocks()
+    })
+
+    it('looks for a bounded number of calls, and reaches them all', async () => {
+      rows = [
+        await signed('a', args('1')),
+        await signed('b', args('2')),
+        await signed('ran', args('3')),
+        // Pinned to a used nonce: costs no hashing, so it is not held back.
+        row('spent', args('4', { txnNonce: '1' }))
+      ]
+      ran(args('3'))
+      expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'unknown', ran: 'unknown', spent: 'spent' })
+      expect(await check({ lookups: 1 })).toMatchObject({ b: 'stale', ran: 'unknown' })
+      expect(await check({ lookups: 1 })).toMatchObject({ ran: 'holds' })
+      now += 61_000
+      await check({ lookups: 1 })
+      await check({ lookups: 1 })
+      expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'stale', ran: 'holds', spent: 'spent' })
+    })
+
+    it('looks again at once after a node that is behind found nothing', async () => {
+      rows = [await signed('ran', args('1'))]
+      expect(await check()).toEqual({ ran: 'stale' })
+      ran(args('1'))
+      expect(await check()).toEqual({ ran: 'holds' })
+    })
+
+    it('remembers that nothing was found once a later read says so too', async () => {
+      rows = [await signed('a', args('1'))]
+      await check()
+      now += 59_000
+      await check()
+      expect(await check({ lookups: 0 })).toEqual({ a: 'unknown' })
+      now += 2_000
+      await check()
+      expect(await check({ lookups: 0 })).toEqual({ a: 'stale' })
+      now += 10 * 60_000
+      expect(await check({ lookups: 0 })).toEqual({ a: 'unknown' })
+    })
+
+    it('hashes a call once however it is spelled', async () => {
+      const schedules = await import('../../utils/queueSchedules')
+      const read = jest.spyOn(schedules, 'readSchedules')
+      const junk = { signatures: ['0x1234'] }
+      rows = [
+        row('a', args('1'), junk),
+        row('b', args('01'), junk),
+        row('c', args('001', { operation: 'other' as never }), junk),
+        await signed('ran', args('0001', { scheduledNonce: '3' }))
+      ]
+      ran(args('1'))
+      expect(await check({ lookups: 1 })).toEqual({ a: 'stale', b: 'stale', c: 'stale', ran: 'holds' })
+      const passed = read.mock.calls[0]![3].map(({ request: { value, operation } }) => `${value}:${operation}`)
+      expect(passed).toHaveLength(4)
+      expect(new Set(passed).size).toBe(1)
+    })
   })
 
   it('is bounded through the list', async () => {

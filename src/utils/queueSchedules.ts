@@ -202,7 +202,7 @@ export const readSchedules = async (
       throw error
     })
   // Identical calls hash once per nonce.
-  const hashes = new Map<string, `0x${string}`>()
+  const hashes = new Map<string, Map<bigint, `0x${string}`>>()
   const now = BigInt(Math.floor(Date.now() / 1000))
   const entries = await Promise.all(
     open.map(async (row) => {
@@ -216,10 +216,11 @@ export const readSchedules = async (
           args
         })
         const call = JSON.stringify([args.to, args.value, args.data, args.txnGas, args.validUntil, args.operation])
+        let ofCall = hashes.get(call)
+        if (ofCall == null) hashes.set(call, (ofCall = new Map()))
         const hashAt = (nonce: bigint) => {
-          const key = `${call}:${nonce}`
-          let hash = hashes.get(key)
-          if (hash == null) hashes.set(key, (hash = computeHash(nonce)))
+          let hash = ofCall.get(nonce)
+          if (hash == null) ofCall.set(nonce, (hash = computeHash(nonce)))
           return hash
         }
         const currentNonce = BigInt(nonce!.result as bigint)

@@ -62,15 +62,19 @@ export const RECOVERIES_PER_READ = 1_000
 // which hashes the call at up to 100 nonces:
 export const LOOKUPS_PER_READ = 50
 // One where nothing was found is not looked for again for a while. A schedule
-// takes the wallet's current nonce, so none appears while the nonce stays.
+// takes the wallet's current nonce, so none appears while the nonce stays. But an
+// RPC node that is behind finds nothing too: only a second such answer at the
+// same nonce, this much later, is remembered.
+const CONFIRM_MS = 60_000
 const REMEMBER_MS = 10 * 60_000
 const MAX_REMEMBERED = 100_000
 
 // Which of a set of signatures recover to their signer over a hash, and which do
 // not: one bit each. This never goes out of date.
 const scans = new Map<string, { matched: bigint; failed: bigint }>()
-// Rows with no schedule of their own, and until when to say so.
-const unscheduled = new Map<string, number>()
+// Rows found with no schedule of their own: since when, and until when not to
+// look again (0 while that is not confirmed).
+const unscheduled = new Map<string, { since: number; until: number }>()
 // When each call was last looked for in the timelock.
 const lookedAt = new Map<string, number>()
 let looks = 0
@@ -85,6 +89,16 @@ export const clearSignatureChecks = () => {
 const keep = <V>(map: Map<string, V>, key: string, value: V) => {
   if (!map.has(key) && map.size >= MAX_REMEMBERED) map.delete(map.keys().next().value!)
   map.set(key, value)
+}
+
+const isRemembered = (key: string) => (unscheduled.get(key)?.until ?? 0) > Date.now()
+
+const foundNothing = (key: string) => {
+  const now = Date.now()
+  const seen = unscheduled.get(key)
+  // One that was remembered and expired is confirmed again.
+  if (seen == null || (seen.until > 0 && seen.until <= now)) keep(unscheduled, key, { since: now, until: 0 })
+  else if (now - seen.since >= CONFIRM_MS) keep(unscheduled, key, { since: seen.since, until: now + REMEMBER_MS })
 }
 
 type Budget = { recoveries: number; lookups: number }
@@ -278,7 +292,7 @@ const keepScheduled = async (
     const entry = signed.get(row.id)
     if (entry == null) continue
     const key = `${entry.hash}:${entry.scan.digest}:${argsOf(row).scheduledNonce ?? ''}`
-    if ((unscheduled.get(key) ?? 0) > Date.now()) continue
+    if (isRemembered(key)) continue
     calls.set(entry.hash, [...(calls.get(entry.hash) ?? []), { row, key }])
   }
   // Those that waited longest go first, so that every one is reached.
@@ -287,9 +301,17 @@ const keepScheduled = async (
   budget.lookups -= taken.length
   for (const [, waiting] of ranked.slice(taken.length))
     waiting.forEach(({ row }) => answers.set(row.id, { status: 'unknown' }))
+  // The same hash can be spelled in many ways, and readSchedules shares hashes by
+  // spelling: a group is given one, so that it is hashed once.
+  const spelling = new Map<string, MultiSigExecTransactionArgs>()
   for (const [hash, found] of taken) {
     keep(lookedAt, hash, ++looks)
-    wanted.push(...found.map(({ row }) => row))
+    const shared = argsOf(found[0]!.row)
+    for (const { row } of found) {
+      const { txnNonce, scheduledNonce } = argsOf(row)
+      spelling.set(row.id, { ...shared, txnNonce, scheduledNonce })
+      wanted.push(row)
+    }
   }
   if (wanted.length === 0) return
 
@@ -306,7 +328,7 @@ const keepScheduled = async (
       wallet,
       wanted.map((row) => ({
         id: row.id,
-        request: argsOf(row),
+        request: spelling.get(row.id) ?? argsOf(row),
         signatures: signaturesOf(row).slice(0, MAX_CHECKED),
         ownerSigners: signersOf(row) as Address[]
       })),
@@ -316,7 +338,8 @@ const keepScheduled = async (
     for (const [, found] of taken) {
       for (const { row, key } of found) {
         const answer = answers.get(row.id)!
-        if (answer !== 'holds' && answer.status !== 'unknown') keep(unscheduled, key, Date.now() + REMEMBER_MS)
+        if (answer === 'holds') unscheduled.delete(key)
+        else if (answer.status !== 'unknown') foundNothing(key)
       }
     }
   } catch {
