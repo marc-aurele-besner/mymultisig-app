@@ -35,10 +35,15 @@ const abi = MyMultiSigExtended as Abi
 
 type Row = Record<string, any>
 let rows: Row[] = []
+// Runs once, just before an execution is recorded: another write landing first.
+let beforeRecord: (() => void) | undefined
 const dialect = new PgDialect()
 const params = (where: any): unknown[] => (where == null ? [] : dialect.sqlToQuery(where).params)
 
 const fakeDb = {
+  // The advisory lock that goes with a guarded write; queries already ran.
+  execute: () => Promise.resolve(),
+  batch: (queries: Promise<unknown>[]) => Promise.all(queries),
   select: (shape?: Record<string, unknown>) => {
     let table: unknown
     let where: any
@@ -86,7 +91,12 @@ const fakeDb = {
           returning: async () => {
             // Recording an execution names one row; the cascade names the rows to spare.
             if (values.isExecuted !== true) return cascade()
-            const hit = rows.filter((r) => r.id === asked[0] && live(r))
+            beforeRecord?.()
+            beforeRecord = undefined
+            const held =
+              dialect.sqlToQuery(where).sql.includes('not exists') &&
+              rows.some((r) => r.id !== asked[0] && r.request.executionTxHash === TX)
+            const hit = held ? [] : rows.filter((r) => r.id === asked[0] && live(r))
             hit.forEach(apply)
             return hit.map((r) => ({ id: r.id }))
           },
@@ -932,6 +942,16 @@ describe('a schedule executed outside the request page', () => {
     run()
     Object.assign(rows[1]!, { isExecuted: true, isSuccessful: true })
     rows[1]!.request.executionTxHash = TX
+    await read()
+    untouched()
+  })
+
+  it('is not recorded when another request takes that transaction just before the write', async () => {
+    run()
+    beforeRecord = () => {
+      Object.assign(rows[1]!, { isExecuted: true, isSuccessful: true })
+      rows[1]!.request.executionTxHash = TX
+    }
     await read()
     untouched()
   })

@@ -12,7 +12,8 @@ import { isAddress, recoverTypedDataAddress, type Address } from 'viem'
 
 import { buildTransactionTypedData } from '@mymultisig/protocol'
 import { isServerChainId, SERVER_CHAINS } from '../chain/rpc'
-import { cachedPositive, filterOwners, hasCode, isOwnerOnChain, readWalletFields } from '../chain/walletChain'
+import type { ExecutionResult } from './executionResult'
+import { filterOwners, hasCode, isOwnerOnChain, readWalletFields } from '../chain/walletChain'
 
 // 'unknown': an RPC did not answer and the answer depends on it.
 export type Verdict = 'owner' | 'not-owner' | 'unknown'
@@ -31,6 +32,8 @@ export type RequestAccess = {
   // The request was seen to execute on chainId and no other supported chain has
   // the wallet, so its rows without a chain can only belong there.
   soleDeployment?: boolean
+  // What the logs say about the execution a non-owner is allowed to record.
+  execution?: ExecutionResult
 }
 
 export const UNVERIFIED_MESSAGE =
@@ -49,7 +52,11 @@ export const ownerOn = async (chainId: number, wallet: Address, account: string)
   }
 }
 
-const checkEverywhere = async (wallet: Address, account: string): Promise<Verdict> => {
+// `ownsNowhere`: every chain answered, and none lists the account.
+const checkEverywhere = async (
+  wallet: Address,
+  account: string
+): Promise<{ verdict: Verdict; ownsNowhere: boolean }> => {
   let unknown = false
   const answers = await Promise.all(
     SERVER_CHAINS.map(async ({ id }) => {
@@ -62,20 +69,17 @@ const checkEverywhere = async (wallet: Address, account: string): Promise<Verdic
       }
     })
   )
+  const ownsNowhere = !unknown && !answers.includes(true)
   // One "no" settles it, whatever the unanswered chains would say.
-  if (answers.includes(false)) return 'not-owner'
-  if (unknown) return 'unknown'
-  return answers.includes(true) ? 'owner' : 'not-owner'
+  if (answers.includes(false)) return { verdict: 'not-owner', ownsNowhere }
+  if (unknown) return { verdict: 'unknown', ownsNowhere }
+  return { verdict: answers.includes(true) ? 'owner' : 'not-owner', ownsNowhere }
 }
 
-export const ownerEverywhere = async (wallet: Address, account: string): Promise<Verdict> => {
-  let verdict: Verdict = 'not-owner'
-  const owns = await cachedPositive(`*:${wallet}:${account}`.toLowerCase(), async () => {
-    verdict = await checkEverywhere(wallet, account)
-    return verdict === 'owner'
-  })
-  return owns ? 'owner' : verdict
-}
+// Not cached as a whole: each chain's answer already is, and caching one built
+// from those would make it outlive them.
+export const ownerEverywhere = async (wallet: Address, account: string): Promise<Verdict> =>
+  (await checkEverywhere(wallet, account)).verdict
 
 export const ECDSA_SIGNATURE = /^0x[0-9a-fA-F]{130}$/
 const MAX_SIGNATURES = 10
@@ -170,9 +174,11 @@ const signatureChains = async (wallet: Address, row: RequestChainFields) => {
 }
 
 const untaggedAccess = async (row: RequestChainFields, wallet: Address, account: string): Promise<RequestAccess> => {
-  const everywhere = await ownerEverywhere(wallet, account)
+  const { verdict: everywhere, ownsNowhere } = await checkEverywhere(wallet, account)
   // Owning it everywhere covers whichever chain the signatures would name.
   if (everywhere === 'owner') return { verdict: 'owner', chainId: null }
+  // Nor can they help an account that owns it on none of them.
+  if (ownsNowhere) return { verdict: 'not-owner', chainId: null }
   const { matches, unanswered } = await signatureChains(wallet, row)
   if (matches.length > 1) return { verdict: everywhere, chainId: null }
   if (matches.length === 1) {

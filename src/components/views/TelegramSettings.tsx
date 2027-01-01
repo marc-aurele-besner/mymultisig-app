@@ -10,7 +10,7 @@ import { CheckIcon, DeleteIcon, ExternalLinkIcon, WarningIcon } from '../icons/C
 type Status =
   | { kind: 'loading' }
   | { kind: 'signedOut' }
-  | { kind: 'ready'; installations: TelegramInstallation[]; bindings: TelegramChatConfig[] }
+  | { kind: 'ready'; installations: TelegramInstallation[]; bindings: TelegramChatConfig[]; canInstall: boolean }
   | { kind: 'error'; message: string }
 
 const formatDate = (iso: string | null): string => {
@@ -49,9 +49,10 @@ const TelegramSettings: React.FC = () => {
         setStatus({ kind: 'error', message: `Failed to load installations (${instRes.status}): ${text}` })
         return
       }
-      const instBody = (await instRes.json()) as { installations: TelegramInstallation[] }
+      const instBody = (await instRes.json()) as { installations: TelegramInstallation[]; canInstall: boolean }
       const bindings = bindRes.ok ? ((await bindRes.json()) as { bindings: TelegramChatConfig[] }).bindings : []
-      setStatus({ kind: 'ready', installations: instBody.installations, bindings })
+      const { installations, canInstall } = instBody
+      setStatus({ kind: 'ready', installations, bindings, canInstall })
     } catch (e) {
       setStatus({ kind: 'error', message: (e as Error).message })
     }
@@ -158,9 +159,7 @@ const TelegramSettings: React.FC = () => {
               Telegram
             </h1>
             <p className='mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground'>
-              Bring slash commands to any Telegram chat where your bot is a member. Create a bot with{' '}
-              <span className='font-mono'>@BotFather</span>, paste the token below, and the app registers the webhook
-              and slash commands for you.
+              Bring slash commands to any Telegram chat where the bot is a member.
             </p>
           </div>
 
@@ -182,42 +181,46 @@ const TelegramSettings: React.FC = () => {
 
           {status.kind === 'ready' && (
             <div className='flex flex-col gap-3'>
-              <form
-                onSubmit={(e) => void onInstall(e)}
-                className='flex flex-col gap-3 rounded-lg border border-border p-4'
-              >
-                <div className='flex flex-col gap-1'>
-                  <span className='text-sm font-semibold text-foreground'>Register a bot</span>
-                  <span className='text-xs text-muted-foreground'>
-                    Open <span className='font-mono'>@BotFather</span>, send{' '}
-                    <span className='font-mono'>/newbot</span>, and paste the token here. The token never leaves your
-                    server-side encryption — only your wallet sees it in this list.
-                  </span>
-                </div>
-                <div className='flex flex-col gap-2 sm:flex-row'>
-                  <input
-                    type='text'
-                    inputMode='text'
-                    autoComplete='off'
-                    spellCheck={false}
-                    value={installToken}
-                    onChange={(e) => setInstallToken(e.target.value)}
-                    placeholder='123456789:ABC-DEF1234ghIkl-zyx57W2v1u123ew11'
-                    className='flex-1 rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary'
-                    disabled={installing}
-                  />
-                  <Button type='submit' disabled={installing || installToken.trim() === ''} className='gap-2'>
-                    <ExternalLinkIcon className='h-4 w-4' />
-                    {installing ? 'Installing…' : 'Install'}
-                  </Button>
-                </div>
-                {installError != null && (
-                  <div className='flex items-start gap-2 rounded-md border border-destructive bg-destructive/10 p-2 text-xs text-destructive'>
-                    <WarningIcon className='mt-0.5 h-3 w-3 shrink-0' />
-                    <span>{installError}</span>
+              {status.canInstall ? (
+                <form
+                  onSubmit={(e) => void onInstall(e)}
+                  className='flex flex-col gap-3 rounded-lg border border-border p-4'
+                >
+                  <div className='flex flex-col gap-1'>
+                    <span className='text-sm font-semibold text-foreground'>Register a bot</span>
+                    <span className='text-xs text-muted-foreground'>
+                      Open <span className='font-mono'>@BotFather</span>, send{' '}
+                      <span className='font-mono'>/newbot</span>, and paste the token here. The app registers the webhook
+                      and slash commands for you, and stores the token encrypted.
+                    </span>
                   </div>
-                )}
-              </form>
+                  <div className='flex flex-col gap-2 sm:flex-row'>
+                    <input
+                      type='text'
+                      inputMode='text'
+                      autoComplete='off'
+                      spellCheck={false}
+                      value={installToken}
+                      onChange={(e) => setInstallToken(e.target.value)}
+                      placeholder='123456789:ABC-DEF1234ghIkl-zyx57W2v1u123ew11'
+                      className='flex-1 rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary'
+                      disabled={installing}
+                    />
+                    <Button type='submit' disabled={installing || installToken.trim() === ''} className='gap-2'>
+                      <ExternalLinkIcon className='h-4 w-4' />
+                      {installing ? 'Installing…' : 'Install'}
+                    </Button>
+                  </div>
+                  {installError != null && (
+                    <div className='flex items-start gap-2 rounded-md border border-destructive bg-destructive/10 p-2 text-xs text-destructive'>
+                      <WarningIcon className='mt-0.5 h-3 w-3 shrink-0' />
+                      <span>{installError}</span>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <p className='text-sm text-muted-foreground'>MyMultiSig admins manage the bot.</p>
+              )}
 
               <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4'>
                 <div className='flex flex-col gap-1'>
@@ -323,10 +326,12 @@ const TelegramSettings: React.FC = () => {
               present to receive new-request notifications there. <span className='font-mono'>/unbind</span> removes the
               binding.
             </p>
-            <p className='mt-2'>
-              <b>One bot at a time:</b> Telegram&apos;s webhook URL is global per bot, so registering a new bot
-              auto-disables the previous one. Uninstall first if you want to keep the old bot intact.
-            </p>
+            {status.kind === 'ready' && status.canInstall && (
+              <p className='mt-2'>
+                <b>One bot at a time:</b> Telegram&apos;s webhook URL is global per bot, so registering a new bot
+                auto-disables the previous one. Uninstall first if you want to keep the old bot intact.
+              </p>
+            )}
           </div>
         </div>
       </BigCard>

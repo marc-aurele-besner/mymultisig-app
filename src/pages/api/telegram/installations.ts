@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import type { NextApiRequest, NextApiResponse } from 'next'
 
+import { isVerifiedAdmin } from '../../../lib/auth/siwe'
 import { withSession } from '../../../lib/api/middleware'
 import { getDb } from '../../../lib/db/neon'
 import { rowToTelegramInstallation } from '../../../lib/db/mappers'
@@ -11,8 +12,10 @@ import { generateWebhookSecret } from '../../../lib/telegram/secret'
 import { telegramApi, TelegramApiError } from '../../../lib/telegram/telegramApi'
 import { isTelegramConfigured, webhookUrl } from '../../../lib/telegram/config'
 
-// GET  /api/telegram/installations         — list the bots the verified wallet registered
-// POST /api/telegram/installations         — register a new bot (paste-token flow)
+// GET  /api/telegram/installations         — list the bots the verified wallet registered,
+//                                            and whether it can register one (canInstall)
+// POST /api/telegram/installations         — register a new bot (paste-token flow),
+//                                            admins only (ADMIN_ADDRESSES)
 //
 // Telegram has no OAuth. The user creates a bot via @BotFather, pastes
 // the token here, and the server validates via getMe, registers the
@@ -24,7 +27,7 @@ import { isTelegramConfigured, webhookUrl } from '../../../lib/telegram/config'
 // enforces this at the DB level.
 //
 // 503 when TELEGRAM_TOKEN_ENCRYPTION_KEY is unset; 401 when the session
-// cookie is missing; 400 when the token is invalid or getMe fails.
+// cookie is missing; 403 when the wallet is not an admin; 400 when the token is invalid or getMe fails.
 
 const handler = withSession(async (req, res, verified) => {
   if (!isTelegramConfigured()) {
@@ -38,11 +41,16 @@ const handler = withSession(async (req, res, verified) => {
       .from(telegramInstallations)
       .where(sql`LOWER(${telegramInstallations.installedByWallet}) = LOWER(${verified})`)
     return res.status(200).json({
-      installations: rows.map(rowToTelegramInstallation)
+      installations: rows.map(rowToTelegramInstallation),
+      canInstall: isVerifiedAdmin(req)
     })
   }
 
   if (req.method === 'POST') {
+    if (!isVerifiedAdmin(req)) {
+      return res.status(403).json({ error: 'Only MyMultiSig admins can register the bot' })
+    }
+
     const body = (req.body ?? {}) as { token?: unknown }
     const token = typeof body.token === 'string' ? body.token.trim() : ''
     if (token === '') {

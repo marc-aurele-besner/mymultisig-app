@@ -16,7 +16,7 @@ export async function getStaticProps() {
     props: {
       title: 'MyMultiSig - Telegram settings',
       description:
-        'Register a Telegram bot with MyMultiSig so slash commands work in any chat where the bot is a member, and remove the bot when you no longer need it.',
+        'Bring MyMultiSig slash commands to any Telegram chat where the bot is a member. MyMultiSig admins manage the bot.',
       noIndex: true,
       path: '/settings/telegram'
     }
