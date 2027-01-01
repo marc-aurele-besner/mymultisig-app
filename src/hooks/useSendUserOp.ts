@@ -148,6 +148,19 @@ const useSendUserOp = ({
       setState({ status: 'estimating' })
       toast.info('Checking the signed UserOp...')
 
+      // A receipt is looked up and recorded only under the hash of the stored op.
+      if (publicClient == null) throw new Error('No RPC client for this chain.')
+      const hash = await publicClient.readContract({
+        address: entryPoint,
+        abi: EntryPointAbi,
+        functionName: 'getUserOpHash',
+        args: [{ ...op, signature: '0x' }]
+      })
+      if (String(hash).toLowerCase() !== request.request.userOpHash.toLowerCase()) {
+        setState({ status: 'failed', reason: STALE_USEROP_MESSAGE })
+        return
+      }
+
       // Before any check that could advise signing again: that would run a mined
       // call a second time.
       const signedUserOpHash = request.request.userOpHash
@@ -160,17 +173,6 @@ const useSendUserOp = ({
         return
       }
 
-      if (publicClient == null) throw new Error('No RPC client for this chain.')
-      const hash = await publicClient.readContract({
-        address: entryPoint,
-        abi: EntryPointAbi,
-        functionName: 'getUserOpHash',
-        args: [{ ...op, signature: '0x' }]
-      })
-      if (String(hash).toLowerCase() !== request.request.userOpHash.toLowerCase()) {
-        setState({ status: 'failed', reason: STALE_USEROP_MESSAGE })
-        return
-      }
       const low = await lowGasFields(op)
       if (low.length > 0) {
         setState({ status: 'failed', reason: lowGasMessage(low) })

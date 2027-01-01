@@ -3,6 +3,7 @@ import type { StoryFn, Meta } from '@storybook/react'
 
 import UserOpRequestCard from './UserOpRequestCard'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
+import { DEFAULT_USEROP_GAS, buildPackedUserOp, encodeUserOpCallData, userOpToJson } from '../../utils/userOp'
 
 const meta: Meta<typeof UserOpRequestCard> = {
   title: 'MultiSig/UserOpRequestCard',
@@ -37,7 +38,20 @@ const sampleRequest: MultiSigTransactionRequest = {
     mode: 'userop',
     userOpHash: '0x1111111111111111111111111111111111111111111111111111111111111111',
     userOpSigningHash: '0x2222222222222222222222222222222222222222222222222222222222222222',
-    bundlerUrl: 'https://api.pimlico.io/v2/sepolia/rpc'
+    bundlerUrl: 'https://api.pimlico.io/v2/sepolia/rpc',
+    userOpJson: userOpToJson(
+      buildPackedUserOp({
+        sender: '0x2222222222222222222222222222222222222222',
+        nonce: 0n,
+        callData: encodeUserOpCallData({
+          wallet: '0x2222222222222222222222222222222222222222',
+          to: '0x3333333333333333333333333333333333333333',
+          value: 1000000000000000n,
+          data: '0x'
+        }),
+        gas: DEFAULT_USEROP_GAS
+      })
+    )
   }
 }
 

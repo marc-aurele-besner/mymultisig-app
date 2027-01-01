@@ -12,10 +12,12 @@ import CancelRequestButton from './CancelRequestButton'
 import SignaturesLockedNotice from './SignaturesLockedNotice'
 import SessionKeyGrantDetails from './SessionKeyGrantDetails'
 import { decodeUserOpSessionKeyGrant } from '../../utils/userOpSessionKeyGrant'
+import { readStoredUserOp } from '../../utils/storedUserOp'
 import useMultiSigDetails from '../../hooks/useMultiSigDetails'
 import useAdvancedFeatures from '../../hooks/useAdvancedFeatures'
 import useEntryPointNonce from '../../hooks/useEntryPointNonce'
 import useUserOpApprovalState from '../../hooks/useUserOpApprovalState'
+import useUserOpDigest from '../../hooks/useUserOpDigest'
 import useBundlerConfig from '../../states/bundlerConfig'
 import { MultiSigTransactionRequest } from '../../models/MultiSigs'
 import { formatRequestDate } from '../../utils/requestDate'
@@ -38,7 +40,10 @@ interface UserOpRequestCardProps {
 // Dedicated card for a UserOp request. The standard request detail view
 // already covers the multisig path; this card mirrors its layout but uses
 // personal_sign votes, on-chain approveHash(userOpSigningHash), and the
-// bundler-submit flow.
+// bundler-submit flow. The page approves the operation it shows: only a hash
+// derived on chain from a stored op that is that call can be approved, counted
+// or sent. The stored hashes are compared with the derived ones; a stored hash
+// that differs can only be withdrawn.
 const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
   request,
   threshold,
@@ -57,8 +62,22 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
   const { multiSigDetails } = useMultiSigDetails(request.multiSigAddress, address || '0x')
   const { supportsAdvanced, entryPoint } = useAdvancedFeatures(request.multiSigAddress)
   const { nonce: entryPointNonce } = useEntryPointNonce(entryPoint, request.multiSigAddress)
-  const userOpSigningHash = request.request.userOpSigningHash
-  const { approvedOwners, refetchApprovals } = useUserOpApprovalState(request.multiSigAddress, userOpSigningHash)
+  const stored = readStoredUserOp(request)
+  const digest = useUserOpDigest(request.multiSigAddress, entryPoint, stored.status === 'ok' ? stored.op : undefined)
+  const storedHash = request.request.userOpSigningHash
+  const differs = (kept: string | undefined, derived: string | undefined) =>
+    kept != null && derived != null && kept.toLowerCase() !== derived.toLowerCase()
+  const opHashDiffers = differs(request.request.userOpHash, digest.userOpHash)
+  const signingHashDiffers = differs(storedHash, digest.signingHash)
+  const hashDiffers = opHashDiffers || signingHashDiffers
+  const verifiedHash = hashDiffers ? undefined : digest.signingHash
+  const mismatch = hashDiffers || (stored.status !== 'ok' && stored.status !== 'missing')
+  const derivedApprovals = useUserOpApprovalState(request.multiSigAddress, digest.signingHash)
+  const storedApprovals = useUserOpApprovalState(request.multiSigAddress, storedHash)
+  const refetchApprovals = () => {
+    void derivedApprovals.refetchApprovals()
+    void storedApprovals.refetchApprovals()
+  }
   const getBundlerUrl = useBundlerConfig((s) => s.getBundlerUrl)
   const getPaymasterUrl = useBundlerConfig((s) => s.getPaymasterUrl)
   const cfgBundlerUrl = chainId != null ? getBundlerUrl(chainId) : undefined
@@ -66,12 +85,29 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
   const bundlerUrl = request.request.bundlerUrl ?? cfgBundlerUrl
   const paymasterUrl = request.request.paymasterUrl ?? cfgPaymasterUrl
 
-  const signerSet = new Set(request.ownerSigners.map((s) => s.toLowerCase()))
-  const approverSet = new Set(approvedOwners.map((s) => s.toLowerCase()))
+  // Stored signatures cover the stored hash, so they count only once it is the
+  // derived one.
+  const signaturesCount = verifiedHash != null && storedHash != null
+  const signerSet = new Set(signaturesCount ? request.ownerSigners.map((s) => s.toLowerCase()) : [])
+  const approverSet = new Set(verifiedHash != null ? derivedApprovals.approvedOwners.map((s) => s.toLowerCase()) : [])
   const combined = new Set([...signerSet, ...approverSet])
   const hasSigned = address != null && signerSet.has(address.toLowerCase())
   const hasApproved = address != null && approverSet.has(address.toLowerCase())
-  const thresholdReached = combined.size >= threshold
+  const thresholdReached = verifiedHash != null && combined.size >= threshold
+  const approvedByMe = (owners: string[]) =>
+    address != null && owners.some((o) => o.toLowerCase() === address.toLowerCase())
+  // Hashes the connected owner has approved, whether or not they still match.
+  const revocable = [
+    ...new Set(
+      [
+        approvedByMe(derivedApprovals.approvedOwners) ? digest.signingHash : undefined,
+        approvedByMe(storedApprovals.approvedOwners) ? storedHash : undefined
+      ].flatMap((hash) => (hash != null ? [hash.toLowerCase() as `0x${string}`] : []))
+    )
+  ]
+  // A first signature is over a UserOp built from what is shown. Adding to
+  // stored ones needs them to be for this op.
+  const canSign = !incomplete && !mismatch && (request.signatures.length === 0 || verifiedHash != null)
   const receipt = request.request.userOpReceipt
   // Loaded without raw signatures (viewer is not a signed-in owner): the
   // UserOp can be neither signed nor sent from this copy.
@@ -86,9 +122,43 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
     </div>
   )
 
+  const hashRow = (label: string, hash: string | undefined) =>
+    hash != null && (
+      <div className='flex flex-wrap items-start gap-2 px-2 pt-2'>
+        <span className='text-xl font-bold text-foreground'>{label}</span>
+        <span className='break-all font-mono text-sm text-foreground'>{hash}</span>
+      </div>
+    )
+
   if (multiSigDetails == null) return null
 
-  const grant = isCallComplete(request.request) ? decodeUserOpSessionKeyGrant(request) : null
+  const grant = verifiedHash != null && isCallComplete(request.request) ? decodeUserOpSessionKeyGrant(request) : null
+  // Where what the op runs is not evident from the rows above, show it raw.
+  const storedCallData = request.request.userOpJson?.callData
+  const showStoredCallData =
+    storedCallData != null &&
+    (stored.status !== 'ok' || (grant == null && decodeUserOpSessionKeyGrant(request) != null))
+
+  const problem = mismatch
+    ? {
+        sender: 'The stored UserOp is for another account than this multisig.',
+        call: 'The stored UserOp does not make the call shown here (target, value and data).',
+        unreadable: 'The stored UserOp cannot be read.',
+        missing: '',
+        ok: `The stored ${opHashDiffers ? 'UserOp' : 'signing'} hash differs from the hash of this UserOp.`
+      }[stored.status] + ' It cannot be signed, approved or sent. Cancel or delete it and build a new one.'
+    : stored.status === 'missing'
+      ? 'This request stores no UserOp, so there is nothing to approve on-chain or send.' +
+        (request.signatures.length > 0 ? ' Reset the signatures, then sign again.' : '')
+      : verifiedHash != null
+        ? null
+        : entryPoint == null
+          ? 'No on-chain approval yet: the EntryPoint of this wallet is not known.'
+          : digest.failed === 'entryPoint'
+            ? 'Could not read the UserOp hash from the EntryPoint (no contract there on this network, or the RPC call failed), so it cannot be approved or sent.'
+            : digest.failed === 'wallet'
+              ? 'Could not read the signing hash from the wallet, so this UserOp cannot be approved or sent.'
+              : 'Checking the signing hash of this UserOp…'
 
   return (
     <Fragment>
@@ -113,7 +183,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
             <span className='px-2 pt-2 text-xl font-bold text-foreground'>Data</span>
             <Textarea
               readOnly
-              defaultValue={isMissing(request.request.data) ? 'Missing' : request.request.data}
+              value={isMissing(request.request.data) ? 'Missing' : request.request.data}
               className='min-h-[80px] flex-1'
             />
           </div>
@@ -133,21 +203,23 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
         {row('Mode', 'UserOp via bundler (ERC-4337)')}
         {supportsAdvanced && entryPoint != null && row('EntryPoint', entryPoint)}
         {entryPointNonce != null && row('EntryPoint nonce', entryPointNonce.toString())}
-        {request.request.userOpHash != null && (
-          <div className='flex flex-wrap items-start gap-2 px-2 pt-2'>
-            <span className='text-xl font-bold text-foreground'>UserOp hash</span>
-            <span className='break-all font-mono text-sm text-foreground'>{request.request.userOpHash}</span>
+        {showStoredCallData && (
+          <div className='flex flex-wrap items-start gap-2'>
+            <span className='px-2 pt-2 text-xl font-bold text-foreground'>Stored UserOp calldata</span>
+            <Textarea readOnly value={storedCallData} className='min-h-[80px] flex-1' />
           </div>
         )}
-        {userOpSigningHash != null && (
-          <div className='flex flex-wrap items-start gap-2 px-2 pt-2'>
-            <span className='text-xl font-bold text-foreground'>UserOp signing hash</span>
-            <span className='break-all font-mono text-sm text-foreground'>{userOpSigningHash}</span>
-          </div>
-        )}
+        {digest.userOpHash != null
+          ? hashRow('UserOp hash', digest.userOpHash)
+          : hashRow('Stored UserOp hash', request.request.userOpHash)}
+        {opHashDiffers && hashRow('Stored UserOp hash', request.request.userOpHash)}
+        {hashRow('UserOp signing hash', digest.signingHash)}
+        {(digest.signingHash == null || signingHashDiffers) && hashRow('Stored signing hash', storedHash)}
         {row(
           'Approvals / Threshold',
-          `${combined.size} / ${threshold} (${signerSet.size} personal_sign, ${approverSet.size} on-chain)`
+          verifiedHash != null
+            ? `${combined.size} / ${threshold} (${signerSet.size} personal_sign, ${approverSet.size} on-chain)`
+            : `Not counted / ${threshold}`
         )}
         {bundlerUrl != null && bundlerUrl !== '' && row('Bundler', bundlerUrl)}
         {paymasterUrl != null && paymasterUrl !== '' && row('Paymaster', paymasterUrl)}
@@ -176,6 +248,11 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
             )}
             {row('Block', receipt.blockNumber)}
           </Fragment>
+        )}
+        {!request.isExecuted && problem != null && (
+          <p className={`px-2 pt-2 text-lg font-bold ${mismatch ? 'text-destructive' : 'text-muted-foreground'}`}>
+            {problem}
+          </p>
         )}
         {request.isExecuted ? (
           <div className='px-2 pt-2 text-xl font-bold text-primary'>
@@ -211,7 +288,7 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
                   />
                 </div>
               )}
-            {!thresholdReached && !incomplete && (
+            {!thresholdReached && canSign && (
               <div className='flex flex-wrap items-center gap-2'>
                 <span className='px-2 pt-2 text-xl font-bold text-foreground'>Sign this UserOp</span>
                 {hasSigned ? (
@@ -239,28 +316,33 @@ const UserOpRequestCard: React.FC<UserOpRequestCardProps> = ({
                 )}
               </div>
             )}
-            {userOpSigningHash != null && entryPoint != null && !incomplete && !hasApproved && !hasSigned && (
+            {verifiedHash != null && !incomplete && !hasApproved && !hasSigned && (
               <div className='flex flex-wrap items-center gap-2'>
                 <span className='px-2 pt-2 text-xl font-bold text-foreground'>Or approve on-chain</span>
                 <ApproveUserOpRequest
+                  key={verifiedHash}
                   multiSigAddress={request.multiSigAddress}
-                  userOpSigningHash={userOpSigningHash}
+                  userOpSigningHash={verifiedHash}
                   requestChainId={recordedChainId(request)}
-                  onApproved={() => refetchApprovals()}
+                  onApproved={refetchApprovals}
                 />
               </div>
             )}
-            {userOpSigningHash != null && hasApproved && (
-              <div className='flex flex-wrap items-center gap-2'>
-                <span className='px-2 pt-2 text-xl font-bold text-foreground'>Withdraw your approval</span>
+            {revocable.map((hash) => (
+              <div key={hash} className='flex flex-wrap items-center gap-2'>
+                <span className='px-2 pt-2 text-xl font-bold text-foreground'>
+                  {hash === verifiedHash?.toLowerCase()
+                    ? 'Withdraw your approval'
+                    : `Withdraw your approval of ${hash.slice(0, 10)}…`}
+                </span>
                 <RevokeUserOpApproval
                   multiSigAddress={request.multiSigAddress}
-                  userOpSigningHash={userOpSigningHash}
+                  userOpSigningHash={hash}
                   requestChainId={recordedChainId(request)}
-                  onRevoked={() => refetchApprovals()}
+                  onRevoked={refetchApprovals}
                 />
               </div>
-            )}
+            ))}
             <div className='flex flex-wrap items-center gap-2'>
               <span className='px-2 pt-2 text-xl font-bold text-foreground'>Reset signatures</span>
               <Button variant='outline' className='mx-2 mt-2' onClick={onReset}>

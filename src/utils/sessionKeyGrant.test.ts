@@ -64,14 +64,17 @@ describe('decodeSessionKeyGrant', () => {
 
 describe('decodeUserOpSessionKeyGrant', () => {
   const request = { to: SESSION_KEY_MODULE_ADDRESS, data, value: '0', txnGas: '1', signatures: '' }
-  const json = (to: `0x${string}`) =>
-    ({ callData: encodeUserOpCallData({ wallet: WALLET, to, value: 0n, data }) }) as never
+  const json = (to: `0x${string}`, sender: `0x${string}` = WALLET) =>
+    ({ sender, callData: encodeUserOpCallData({ wallet: WALLET, to, value: 0n, data }) }) as never
 
   it('requires the stored UserOp to make the same call', () => {
     const same = { ...request, userOpJson: json(SESSION_KEY_MODULE_ADDRESS) }
     expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: same })).not.toBeNull()
     const differs = { ...request, userOpJson: json(OTHER) }
     expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: differs })).toBeNull()
+    const elsewhere = { ...request, userOpJson: json(SESSION_KEY_MODULE_ADDRESS, OTHER) }
+    expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request: elsewhere })).toBeNull()
+    expect(decodeUserOpSessionKeyGrant({ multiSigAddress: WALLET, request })).toBeNull()
   })
 })
 
