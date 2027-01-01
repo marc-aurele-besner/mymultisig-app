@@ -43,6 +43,7 @@ import {
   UNCHECKED_SIGNATURE_MESSAGE,
   WRONG_CHAIN_SIGNATURE_MESSAGE
 } from '../../../lib/api/signatureChain'
+import { signatureArraysError } from '../../../lib/api/signatureArrays'
 
 // Per-request endpoints under /api/multisig-requests/[id]:
 //   GET    getMultiSigRequestById     (public read; returns {content: [row]},
@@ -113,6 +114,9 @@ const patchHandler = withVerifiedAsOwner(parseIdParam, async (req, res, callerAd
   ) {
     return res.status(409).json({ message: 'The chain of a request cannot be changed' })
   }
+
+  const signatureError = signatureArraysError(patch, existing)
+  if (signatureError != null) return res.status(400).json({ message: signatureError })
 
   // State-machine guards. Once a request is cancelled or executed, those
   // flags are terminal — letting callers flip them off lets a stale
