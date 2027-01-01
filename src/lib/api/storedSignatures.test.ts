@@ -32,6 +32,8 @@ const abi = MyMultiSigExtended as Abi
 // Anvil's first public dev key; nothing here ever reaches a real chain.
 const signer = privateKeyToAccount('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80')
 const OWNER = signer.address
+// A second owner: anvil's second public dev key.
+const second = privateKeyToAccount('0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d')
 // A mixed-case address with its case flipped, so the checksum is wrong.
 const BAD_CHECKSUM = OWNER.replace(/[a-fA-F]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))
 
@@ -157,7 +159,9 @@ const read = (data: Hex): Hex => {
     timelockDelay: 60n,
     getApprovedOwners: [],
     allowOnlyOwnerRequest: false,
-    isOwner: functionName === 'isOwner' && String(args![0]).toLowerCase() === OWNER.toLowerCase(),
+    isOwner:
+      functionName === 'isOwner' &&
+      [OWNER, second.address].some((owner) => owner.toLowerCase() === String(args![0]).toLowerCase()),
     scheduledReadyAt:
       functionName === 'scheduledReadyAt'
         ? (chain.schedules.get(args![0] as Hex) ?? (chain.allScheduled ? 100_000_000_000n : 0n))
@@ -449,6 +453,7 @@ describe('a request stored with malformed signatures', () => {
     ['signers that only look like an array', { ownerSigners: { length: 1 } }],
     ['a signer with a wrong checksum', { ownerSigners: [BAD_CHECKSUM] }],
     ['a signer that is a number', { ownerSigners: [5] }],
+    ['a negative nonce', { request: args('1', { txnNonce: '-1' }), signatures: [`0x${'ab'.repeat(65)}`] }],
     ['no stored call', { request: null }]
   ]
   for (const [what, extra] of spoiled) {
@@ -507,6 +512,124 @@ describe('identical requests and a long queue', () => {
   })
 })
 
+// --- many identical requests ---------------------------------------------------
+
+describe('however many identical requests exist', () => {
+  const request = args('1')
+  // Well formed, by an owner, and for something else.
+  let elsewhere: Hex
+  beforeAll(async () => {
+    elsewhere = await signer.sign({ hash: `0x${'07'.repeat(32)}` })
+  })
+
+  // `count` identical requests, the signed one at `at`.
+  const among = async (count: number, at: number, copy: (i: number) => Row = () => ({})) => {
+    const found = Array.from({ length: count - 1 }, (_, i) => row(`copy-${i}`, request, copy(i)))
+    found.splice(at, 0, await signed('ran', request))
+    return found
+  }
+  // No two alike: the end of `s` is counted up.
+  const junk =
+    (signatures: number) =>
+    (i: number): Row => ({
+      signatures: Array.from({ length: signatures }, (_, j) => {
+        const count = (i * signatures + j).toString(16).padStart(8, '0')
+        return `${elsewhere.slice(0, -10)}${count}${elsewhere.slice(-2)}`
+      }),
+      ownerSigners: Array.from({ length: signatures }, () => OWNER)
+    })
+
+  for (const count of [201, 1_000]) {
+    for (const [where, at] of [
+      ['first', 0],
+      ['in the middle', count >> 1],
+      ['last', count - 1]
+    ] as const) {
+      for (const [what, copy] of [
+        ['without evidence', () => ({})],
+        ['signed for something else', junk(1)]
+      ] as const) {
+        const name = `the one that ran, ${where} of ${count}, the others ${what}`
+        it(`records through the list ${name}`, async () => {
+          rows = await among(count, at, copy)
+          ran(request)
+          expect((await list()).status).toBe(200)
+          expect(executed()).toEqual(['ran'])
+        }, 60_000)
+
+        it(`records by id ${name}`, async () => {
+          rows = await among(count, at, copy)
+          ran(request)
+          expect((await one('ran')).status).toBe(200)
+          expect(executed()).toEqual(['ran'])
+        }, 60_000)
+      }
+    }
+  }
+
+  it('records the one whose schedule nonce is recorded', async () => {
+    rows = Array.from({ length: 1_000 }, (_, i) => row(`copy-${i}`, request, junk(100)(i)))
+    rows.push(row('ran', { ...request, scheduledNonce: '3' }))
+    ran(request)
+    await one('ran')
+    expect(executed()).toEqual(['ran'])
+  }, 60_000)
+
+  // More signatures than one read recovers.
+  it('goes on in a later read, and decides only once all were looked at', async () => {
+    rows = await among(1_000, 999, junk(3))
+    ran(request)
+    await list()
+    expect(executed()).toEqual([])
+    await list()
+    expect(executed()).toEqual(['ran'])
+  }, 60_000)
+
+  it('marks neither of two with good evidence, however far apart', async () => {
+    rows = [await signed('first', request), ...(await among(1_000, 999, junk(3)))]
+    ran(request)
+    for (let i = 0; i < 4; i++) await list()
+    await one('first')
+    await one('ran')
+    expect(executed()).toEqual([])
+  }, 60_000)
+
+  it('goes by the signature when the recorded nonce is not borne out', async () => {
+    // Says nonce 3, and is signed for the wallet's current one.
+    const now = await signer.sign({ hash: hashAt(request, 5n) })
+    const ranRow = row('ran', request, {
+      signatures: [await second.sign({ hash: hashAt(request, 3n) })],
+      ownerSigners: [second.address]
+    })
+    rows = [row('later', { ...request, scheduledNonce: '3' }, { signatures: [now] }), ranRow]
+    ran(request)
+    await list()
+    expect(executed()).toEqual(['ran'])
+  })
+
+  it('reads the nonces that identical requests name over several reads', async () => {
+    chain.nonce = 20_000n
+    const pinned = (nonce: string) => ({ ...request, txnNonce: nonce })
+    rows = Array.from({ length: 3_000 }, (_, i) => row(`copy-${i}`, pinned(String(100 + i)), junk(1)(i)))
+    rows.push(await signed('ran', pinned('3')))
+    ran(request)
+    expect(await recordingCalls()).toBeLessThanOrEqual(60)
+    expect(executed()).toEqual([])
+    for (let i = 0; i < 5 && executed().length === 0; i++) await recordingCalls()
+    expect(executed()).toEqual(['ran'])
+  }, 60_000)
+
+  it('does not keep another request from being recorded', async () => {
+    const small = args('2')
+    rows = [...(await among(1_000, 999, junk(100))), await signed('small', small), row('asked', args('3'))]
+    ran(request)
+    ran(small)
+    // By id of a third request, so that neither of the two goes first for it.
+    for (let i = 0; i < 3 && !executed().includes('small'); i++) await one('asked')
+    expect(executed()).toEqual(['small'])
+  }, 120_000)
+})
+
 // --- the cost of a read --------------------------------------------------------
 
 // Reads asked of the chain by one read of the queue, the signature check of the
@@ -551,6 +674,24 @@ describe('the cost of one read', () => {
     expect((await list()).status).toBe(200)
     expect(executed()).toEqual([])
   })
+
+  // Every claimed signer has to be asked about, and every nonce has a schedule.
+  it('stays within the budget with 1,000 identical requests of many signers', async () => {
+    const request = args('1')
+    const signature = await signer.sign({ hash: `0x${'07'.repeat(32)}` })
+    rows = Array.from({ length: 1_000 }, (_, i) =>
+      row(`copy-${i}`, request, {
+        signatures: Array.from({ length: 100 }, () => signature),
+        ownerSigners: Array.from({ length: 100 }, (_, j) => `0x${(i * 100 + j + 1).toString(16).padStart(40, '0')}`)
+      })
+    )
+    rows.push(await signed('ran', request))
+    chain.nonce = 100n
+    chain.allScheduled = true
+    ran(request)
+    for (let i = 0; i < 15 && executed().length === 0; i++) expect(await recordingCalls()).toBeLessThanOrEqual(BUDGET)
+    expect(executed()).toEqual(['ran'])
+  }, 120_000)
 })
 
 describe('requests that ask more than one read can give', () => {
