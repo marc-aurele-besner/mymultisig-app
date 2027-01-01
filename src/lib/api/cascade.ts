@@ -8,8 +8,9 @@
 // address (case-insensitive), with the cascade predicate inlined as
 // SQL. This is atomic, bounded by the (multi_sig_address, is_active)
 // index, and avoids the round-trip-plus-JS-filter alternative that
-// would race against concurrent cascades. UserOp requests are excluded
-// (they use the EntryPoint nonce, not the wallet's transaction nonce).
+// would race against concurrent cascades. UserOp requests are left out on
+// both sides (they use the EntryPoint nonce, not the wallet's transaction
+// nonce): none is cancelled, and none cancels another request.
 //
 // Execution ('executed' / 'failed' — a TxFailure still consumes the nonce):
 //   every other request is cancelled. Executing at effective nonce E moves
@@ -55,8 +56,9 @@ export type CascadeSource = {
   id: string
   multiSigAddress: string
   txnNonce: string | null | undefined
-  // The stored call plus its executionTxHash, for an execution trigger.
-  request?: unknown
+  // The stored call, never one sent by the caller: its mode says whether the
+  // request cascades at all. An execution trigger adds its executionTxHash.
+  request: unknown
 }
 
 const DIGITS = /^\d+$/
@@ -115,7 +117,11 @@ export const cascadeInvalidate = async (
   walletNonce: number | bigint | null,
   scope: CascadeScope
 ): Promise<CascadeResult> => {
-  if (source.request != null && (trigger === 'executed' || trigger === 'failed')) {
+  // A UserOp uses the EntryPoint nonce: whatever happens to it, the wallet
+  // nonce the other requests are signed at is not its business.
+  if ((source.request as MultiSigExecTransactionArgs).mode === 'userop') return { cancelledIds: [] }
+
+  if (trigger === 'executed' || trigger === 'failed') {
     const path = await executionPath(
       source.multiSigAddress,
       source.request as MultiSigExecTransactionArgs,

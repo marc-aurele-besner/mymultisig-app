@@ -63,7 +63,8 @@ const cancelHandler = withVerifiedAsOwner(parseIdParam, async (req, res, address
     {
       id: existing.id,
       multiSigAddress: existing.multiSigAddress,
-      txnNonce: existing.txnNonce ?? null
+      txnNonce: existing.txnNonce ?? null,
+      request: existing.request
     },
     'cancelled',
     (await findWalletRow(existing.multiSigAddress, scope.chainId))?.nonce ?? null,

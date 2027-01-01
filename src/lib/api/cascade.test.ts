@@ -34,7 +34,7 @@ import {
 const dialect = new PgDialect()
 const render = (...args: Parameters<typeof cascadePredicate>) => dialect.sqlToQuery(cascadePredicate(...args))
 
-const source = (txnNonce: string | null) => ({ id: 'src', multiSigAddress: '0xabc', txnNonce })
+const source = (txnNonce: string | null) => ({ id: 'src', multiSigAddress: '0xabc', txnNonce, request: {} })
 
 describe('cascadePredicate', () => {
   it('cancels every other request after an execution, pinned or not', () => {
