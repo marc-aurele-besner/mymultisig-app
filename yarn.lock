@@ -18943,9 +18943,9 @@ verkit@^0.5.0:
   integrity sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g==
 
 viem@>=2.45.0, viem@^2.1.1, viem@^2.31.7, viem@^2.43.3, viem@^2.47.0:
-  version "2.58.18"
-  resolved "https://registry.yarnpkg.com/viem/-/viem-2.58.18.tgz#c675d11eefcc4d0d44dbb2c8ef39e2aadee34f8a"
-  integrity sha512-/vx1/laIZc9BIiO3846inv0odvmCOCPDblNSL0/aRR7cR5DN0GadRoRN36e9nG1RRwPGz/xFk/ewMDjqDYrW9w==
+  version "2.58.19"
+  resolved "https://registry.yarnpkg.com/viem/-/viem-2.58.19.tgz#33f40d1aaa1e67fb953b393caff271065de5e879"
+  integrity sha512-gIijPHVSsFefv4V4hddDGB4p6D/7SRnqpnKGZavBjA5Vdu0GibikDwPLl6BWEhlO2XMhjzXpgfsfEyWSIs8Q1Q==
   dependencies:
     "@noble/curves" "1.9.1"
     "@noble/hashes" "1.8.0"
@@ -18954,7 +18954,7 @@ viem@>=2.45.0, viem@^2.1.1, viem@^2.31.7, viem@^2.43.3, viem@^2.47.0:
     abitype "1.2.3"
     isows "1.0.7"
     ox "0.16.9"
-    ws "8.23.1"
+    ws "8.23.4"
 
 viem@^2.27.2:
   version "2.57.4"
@@ -19502,10 +19502,10 @@ ws@8.21.0:
   resolved "https://registry.yarnpkg.com/ws/-/ws-8.21.0.tgz#012e413fc07429945121b0c153158c4343086951"
   integrity sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==
 
-ws@8.23.1:
-  version "8.23.1"
-  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.1.tgz#7e32c1948f0a77872fa2fd0580970683986b5fdc"
-  integrity sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==
+ws@8.23.4, ws@^8.18.3, ws@^8.19.0:
+  version "8.23.4"
+  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.4.tgz#b941c4bfdb8c3c2388b522115b31de6044acc734"
+  integrity sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==
 
 ws@^7.3.1:
   version "7.5.16"
@@ -19516,11 +19516,6 @@ ws@^7.5.1:
   version "7.5.15"
   resolved "https://registry.yarnpkg.com/ws/-/ws-7.5.15.tgz#f2ebeb429ad5c96c14324e3df46126aec7d8486c"
   integrity sha512-BJnqpJuX9+Jc4vWQXoqKT7rjr5k5kc6PfFjtc8MeMgZGRaEBVcMwOpXqh5JIfSnm27PDlllxHggyUvB8CSMM1g==
-
-ws@^8.18.3, ws@^8.19.0:
-  version "8.23.4"
-  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.4.tgz#b941c4bfdb8c3c2388b522115b31de6044acc734"
-  integrity sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==
 
 ws@^8.21.3:
   version "8.23.2"
